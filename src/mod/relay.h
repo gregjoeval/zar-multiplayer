@@ -1,4 +1,4 @@
-﻿// relay.h - pure (no Windows) frame logic for the stage-4A relay: three machines (host, guest 1, guest 2) in one lockstep battle.
+// relay.h (stage 5: + pool3 mode negotiation / control-channel frames / POOL3CHECK) - pure (no Windows) frame logic for the stage-4A relay: three machines (host, guest 1, guest 2) in one lockstep battle.
 // Used by zarhook.c (in the game) and by test\test.c (offline unit tests).
 //
 // Topology (all on 127.0.0.1):  host game <-S1-> guest 1 game ;   host DLL <-S2-> guest 2 game.
@@ -35,6 +35,11 @@ static const char *kind_name(unsigned k) {
     return k < sizeof n / sizeof *n ? n[k] : "?";
 }
 
+// Stage 5 control channel (separate loopback connection guest DLL -> host DLL, 127.0.0.1:27017; never touches a game stream):
+#define K_P3_HELLO 0x30   // guest->host: u8 gidx, u8 want, u8 verified, u32 tag
+#define K_P3_MODE  0x31   // host->guest: u8 final, u8 mode
+#define K_P3_HASH  0x32   // guest->host: u64 tick, u64 hash of P_g2's 39 stock floats
+#define K_P3_FAULT 0x33   // guest->host: u8 code (informational)
 #define K_FOREIGN_MENU_OFF 0xF5
 #define K_ORIGIN 0xF7
 #define RELAY_MAX_FRAME 0x800000u
@@ -194,6 +199,8 @@ typedef struct Relay {
     MapEnt hmap[4096];      // merged seq -> (origin guest, original seq): consumed by the host's lockstep_remote_cmd post-hook
     HEnt hostH[256], g1H[256], g2H[256];
     long match, mismatch, match_g1, mismatch_g1;
+    int p3_on, p3_g2_ok;   // stage 5: pool3 latched ON for the session; G2 announced a matching pool3 setup on the control channel
+    struct { int64_t tick; uint64_t h[3]; int have[3]; int done; } p3h[256]; long p3_match, p3_mismatch;
     uint64_t n_menuoff_g1, n_cmd_host, n_cmd_g1, n_cmd_g2, n_seal_out, n_seal_host, n_seal_g1, n_starts, n_g2_dropped;
     uint64_t cnt_g1[K_COUNT], cnt_g2[K_COUNT];
     int64_t now_ms, stallB, stallT, stall_last; int stall_logs;
@@ -208,7 +215,7 @@ static void relay_battle_reset(Relay *R) {
     R->sentA_g2 = R->sentB_g2 = R->sentA_host = R->sentA_g1 = -1;
     R->hseq = R->gseq = R->g2seq = 0; R->g1_raw_next = R->host_raw_next = 0;
     memset(R->hostH, 0, sizeof R->hostH); memset(R->g1H, 0, sizeof R->g1H); memset(R->g2H, 0, sizeof R->g2H);
-    memset(R->hmap, 0, sizeof R->hmap);
+    memset(R->hmap, 0, sizeof R->hmap); memset(R->p3h, 0, sizeof R->p3h);
     R->stallB = -1; R->stallT = R->now_ms; R->stall_logs = 0; R->stall_last = -1000000;
 }
 static void relay_init(Relay *R, void *ud, void (*emit)(void *, int, const uint8_t *, uint32_t), void (*logf)(void *, const char *, ...)) {
@@ -333,6 +340,47 @@ static void r_hash_check(Relay *R, int64_t tick) {
     }
 }
 
+// ---- stage 5: POOL3CHECK. P_g2 is outside the game's own hash, so every machine hashes P_g2's 39 stock floats at the ticks the game hashes;
+// guests send {tick,hash} on the control channel; the host DLL compares host / g1 / g2 here. who: 0 host, 1 g1, 2 g2.
+static void relay_p3_note(Relay *R, int who, int64_t tick, uint64_t hash) {
+    if (who < 0 || who > 2) return;
+    int ix = (int)(tick & 255);
+    if (R->p3h[ix].tick != tick) { memset(&R->p3h[ix], 0, sizeof R->p3h[ix]); R->p3h[ix].tick = tick; }
+    R->p3h[ix].h[who] = hash; R->p3h[ix].have[who] = 1;
+    if (R->p3h[ix].done) return;
+    int need_g2 = R->g2_live;
+    if (!R->p3h[ix].have[0] || !R->p3h[ix].have[1] || (need_g2 && !R->p3h[ix].have[2])) return;
+    int ok = R->p3h[ix].h[0] == R->p3h[ix].h[1] && (!need_g2 || R->p3h[ix].h[0] == R->p3h[ix].h[2]);
+    R->p3h[ix].done = 1;
+    if (ok) R->p3_match++; else R->p3_mismatch++;
+    char g2s[24]; if (need_g2) snprintf(g2s, sizeof g2s, "%016llx", (unsigned long long)R->p3h[ix].h[2]); else snprintf(g2s, sizeof g2s, "-");
+    RLOG(R, "POOL3CHECK tick=%lld host=%016llx g1=%016llx g2=%s %s", (long long)tick, (unsigned long long)R->p3h[ix].h[0], (unsigned long long)R->p3h[ix].h[1], g2s, ok ? "MATCH" : "MISMATCH");
+}
+
+// ---- stage 5: mode negotiation (pure). Every machine must agree on pool3 on/off; any disagreement => OFF on all three (stage 4 behaviour).
+typedef struct { int present, want, ok; uint32_t tag; } P3Peer;
+typedef struct { int host_want, host_ok; uint32_t tag; P3Peer g[3]; } P3Neg;      // g[1], g[2] used
+// returns 1 = ON. s1_up: the host game has a guest-1 connection; g2_joined: G2 is joined to the relay. why: text for the log
+static int p3neg_decide(const P3Neg *N, int s1_up, int g2_joined, char *why, size_t wn) {
+    if (!N->host_want) { snprintf(why, wn, "host has ZAR_POOL3 off"); return 0; }
+    if (!N->host_ok) { snprintf(why, wn, "host runtime verification of the game code failed"); return 0; }
+    for (int i = 1; i <= 2; i++) {
+        int need = i == 1 ? s1_up : g2_joined;
+        const P3Peer *p = &N->g[i];
+        if (!need && !p->present) continue;
+        if (!p->present) { snprintf(why, wn, "guest %d is connected to the game but sent no pool3 hello (its ZAR_POOL3 is off or it runs an older DLL)", i); return 0; }
+        if (!p->want) { snprintf(why, wn, "guest %d has ZAR_POOL3 off", i); return 0; }
+        if (!p->ok) { snprintf(why, wn, "guest %d runtime verification of the game code failed", i); return 0; }
+        if (p->tag != N->tag) { snprintf(why, wn, "guest %d runs a different pool3 build (tag %08x vs %08x)", i, p->tag, N->tag); return 0; }
+    }
+    snprintf(why, wn, "host and %s%s%s agree", N->g[1].present || s1_up ? "guest 1" : "(no guest 1)", g2_joined || N->g[2].present ? " and guest 2" : "", "");
+    return 1;
+}
+static int p3neg_peer_ok(const P3Neg *N, int i) { const P3Peer *p = &N->g[i]; return p->present && p->want && p->ok && p->tag == N->tag; }
+// control frames
+static uint32_t p3_enc_hello(uint8_t *f, unsigned gidx, int want, int ok, uint32_t tag) { f[0] = K_P3_HELLO; f[1] = (uint8_t)gidx; f[2] = (uint8_t)want; f[3] = (uint8_t)ok; wr32(f + 4, tag); return 8; }
+static uint32_t p3_enc_mode(uint8_t *f, int final_, int mode) { f[0] = K_P3_MODE; f[1] = (uint8_t)final_; f[2] = (uint8_t)mode; return 3; }
+static uint32_t p3_enc_hash(uint8_t *f, int64_t tick, uint64_t h) { f[0] = K_P3_HASH; wr64(f + 1, (uint64_t)tick); wr64(f + 9, h); return 17; }
 // ---- stall diagnostics: call periodically (any thread holding the relay lock) ----
 static void relay_tick(Relay *R, int64_t now_ms) {
     R->now_ms = now_ms;
@@ -387,11 +435,11 @@ static void r_host_frame(Relay *R, const uint8_t *f, uint32_t n) {
     case K_START: {
         R->n_starts++;
         relay_battle_reset(R);
-        R->merge = R->allow_merge && R->g2_joined && !R->g2_reject;
+        R->merge = R->allow_merge && R->g2_joined && !R->g2_reject && (!R->p3_on || R->p3_g2_ok);
         R->g2_live = R->merge;
         if (R->merge) R->g2_holding = !(R->rx_eng && R->tx_eng);
         RLOG(R, "host Start #%llu: seq counters + seal/hash state reset; merge=%d (G2 %s%s)", (unsigned long long)R->n_starts, R->merge,
-             R->g2_joined ? "joined" : "not joined", R->g2_joined && !R->allow_merge ? ", but host hooks not verified -> spectator only" : "");
+             R->g2_joined ? "joined" : "not joined", R->g2_joined && !R->allow_merge ? ", but host hooks not verified -> spectator only" : (R->g2_joined && R->p3_on && !R->p3_g2_ok ? ", but pool3 is ON and G2 did not announce a matching pool3 setup -> spectator only" : ""));
         if (R->g2_joined && !R->merge) RLOG(R, "G2 is not part of this battle's merge (joined too late or merge not allowed): G2 input ignored");
         break;
     }

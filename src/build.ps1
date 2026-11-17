@@ -1,5 +1,4 @@
-﻿# Stage 4A: builds the proxy dbghelp.dll and copies it into game-copy (the copy only; never the Steam install).
-# zarlaunch.c is kept on disk but intentionally not built (Defender flagged the injector).
+﻿# Stage 5: builds the proxy dbghelp.dll and copies it into game-copy (the copy only; never the Steam install).
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $bin  = 'tools\llvm-mingw\llvm-mingw-20261104-ucrt-x86_64\bin'
@@ -12,5 +11,3 @@ $out  = "$here\dbghelp.dll"
 if ($LASTEXITCODE -ne 0) { throw 'dbghelp.dll proxy build failed' }
 Copy-Item $out 'game-copy\dbghelp.dll' -Force
 Get-Item $out | Format-Table Name,Length
-
-

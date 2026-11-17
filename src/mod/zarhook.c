@@ -1,4 +1,4 @@
-﻿// zarhook.dll (stage 4A) - Winsock logger + in-process three-player relay for the zombies-arent-real co-op experiment.
+// zarhook.dll (stage 4A) - Winsock logger + in-process three-player relay for the zombies-arent-real co-op experiment.
 // ZAR_ROLE: unset/passive = log only (every hook calls the original unchanged);
 //           host   = relay: owns 127.0.0.1:27016 for guest 2, merges guest 1 + guest 2 into the host game's inbound stream,
 //                    rewrites the host->guest 1 stream, mirrors to guest 2; hooks lockstep_remote_cmd (sort-key patch);
@@ -14,6 +14,7 @@
 #include <stdint.h>
 #include "MinHook.h"
 #include "relay.h"
+#include "pool3.h"
 
 #define DUMP_CAP 256
 #define LINK_SEND_RVA 0x44BF0
@@ -147,6 +148,10 @@ static volatile int g_hio_fault;               // an exception happened inside t
 static GRx g_rx;
 static SOCKET g_rxsock = INVALID_SOCKET;
 static unsigned g_gidx = 1;                    // 1 = guest 1 (connected to the game's own port), 2 = guest 2 (connected to 27016)
+static volatile LONG g_gidx_known;              // set once the game's connection to its host was identified
+// stage 5 session state (see the pool3 block further down). Without ZAR_POOL3=1 none of this is ever touched: the DLL is stage 4.
+static int g_p3_flag, g_p3_verified;
+static volatile LONG g_p3_latched, g_p3_mode;   // mode is latched at the first battle Start of the session (all three machines)
 static void (*o_cmd)(int64_t, int32_t, void *, void *);
 static uint64_t (*o_stamp)(uint8_t, void *, int64_t, void *);
 static uint64_t g_fixups, g_foreign_rejected, g_keyfix;
@@ -278,7 +283,7 @@ static int is_rx_sock(SOCKET s) {
     struct sockaddr_in a; int l = sizeof a;
     if (getpeername(s, (struct sockaddr *)&a, &l) == 0 && a.sin_family == AF_INET && a.sin_addr.s_addr == htonl(INADDR_LOOPBACK)) {
         g_rxsock = s; rb_free(&g_rx.in.b); rb_free(&g_rx.outq); memset(&g_rx, 0, sizeof g_rx); g_rx.logf = logf_;
-        g_gidx = ntohs(a.sin_port) == G2_PORT ? 2 : 1;
+        g_gidx = ntohs(a.sin_port) == G2_PORT ? 2 : 1; InterlockedExchange(&g_gidx_known, 1);
         logf_("GRX: game socket %llu is the connection to 127.0.0.1:%u: I am guest %u; whole-frame recv + private-kind/foreign-bit handling active", (unsigned long long)s, ntohs(a.sin_port), g_gidx);
         return 1;
     }
@@ -319,9 +324,16 @@ static void hk_cmd(int64_t tick, int32_t seq, void *payload, void *ctx) {
                 uint8_t mine = *(volatile uint8_t *)(g_base + G_MYSIDE_RVA);
                 int64_t et = *(int64_t *)e; int32_t es = *(int32_t *)(e + 0xc); uint8_t old = e[8];
                 if (et == tick && es == seq) {
-                    e[8] = mine; g_fixups++;
-                    logf_("FIXUP foreign cmd tick=%lld seq=%d origin=g%u orig_seq=%u: queue entry side %u -> %u (my_side) [queue count %lld, fixups=%llu]", (long long)tick, seq, fidx, forig, old, mine, (long long)after, (unsigned long long)g_fixups);
-                    patch_entry_key(before, tick, seq, mine, canon_key(fidx, forig), "foreign");
+                    uint8_t nside = mine; const char *why = "my_side (stage 4)";
+                    if (InterlockedCompareExchange(&g_p3_latched, 1, 1) && InterlockedCompareExchange(&g_p3_mode, 1, 1)) {   // stage 5 attribution: only DEPLOY commands change tag
+                        uint8_t *pl = *(uint8_t **)(e + 0x10); int64_t pn = *(int64_t *)(e + 0x18);
+                        int is_deploy = pn >= 1 && pl && pl[0] == 0;
+                        int s = p3_foreign_side((int)g_gidx, (int)fidx, is_deploy);
+                        if (s >= 0) { nside = (uint8_t)s; why = "pool3 origin tag"; }
+                    }
+                    e[8] = nside; g_fixups++;
+                    logf_("FIXUP foreign cmd tick=%lld seq=%d origin=g%u orig_seq=%u: queue entry side %u -> %u (%s) [queue count %lld, fixups=%llu]", (long long)tick, seq, fidx, forig, old, nside, why, (long long)after, (unsigned long long)g_fixups);
+                    patch_entry_key(before, tick, seq, nside, canon_key(fidx, forig), "foreign");
                 } else logf_("FIXUP-SKIPPED tick=%lld seq=%d: new queue entry has tick=%lld seq=%d", (long long)tick, seq, (long long)et, es);
             } else { g_foreign_rejected++; logf_("FOREIGN cmd tick=%lld seq=%d was NOT queued by the game (count %lld -> %lld): rejected (broken-link flag?)", (long long)tick, seq, (long long)before, (long long)after); }
         }
@@ -575,6 +587,362 @@ static DWORD WINAPI label_thread(LPVOID unused) {
     }
 }
 
+// =====================================================================================
+// stage 5: pool3 = a true third battle-ability pool (G2 gets its own charges). Everything below is inert unless ZAR_POOL3=1 AND the
+// runtime verification of the game code passed AND all three machines agreed (control channel) at the first battle Start.
+// Design: see pool3.h. Hooks (MinHook, function entries only):
+//   FUN_1402f0f30 (the seat swap)      asm detour p3_swap_detour -> p3c_swap_pre/post (site identified from the return address, RBX = batch entry)
+//   FUN_1402e62b0 (battle Start)       hk_start: reset before, mode latch + pool init after
+//   lockstep_my_hash 0x362820          hk_myhash: canonical (P_host, P_g1) presentation + hash of P_g2 for POOL3CHECK
+// =====================================================================================
+#define P3_CTL_PORT 27017
+#define P3_TAG 0x35504c33u      // "3LP5": change when wire format / semantics change; peers with a different tag disagree => pool3 off
+#define RVA_SWAP 0x2F0F30
+#define RVA_TICKFN 0x188D00
+#define RVA_START 0x2E62B0
+#define RVA_MYHASH 0x362820
+#define G_BA9_RVA 0x6c7ba9
+#define G_TICKNO_RVA 0x6c7d38
+#define G_BATCH_RVA 0x6c7ea0
+#define G_BATCHN_RVA 0x6c7ea8
+#define G_KIND2ITEM_RVA 0x608a50
+
+static P3 g_p3;
+static P3Neg g_neg;                       // host: what the guests announced (guarded by g_rcs)
+static void (*o_start)(uint64_t, void *, void *);
+static void (*o_myhash)(void *);
+void *g_p3_orig_swap;                     // MinHook trampoline of FUN_1402f0f30 (non-static: referenced from the asm stub)
+static volatile LONG g_ctl_connected, g_mode_final, g_mode_val, g_ctl_final_sent;
+static uint64_t g_n_hash_p3;
+
+// ---- runtime verification: exact bytes of every function / call site this logic assumes (FNV-64 of the file's windows, computed offline
+// from game-copy\zombies-arent-real.exe). A different build => pool3 stays off and says why. ----
+typedef struct { const char *name; uint32_t rva, len; uint64_t fnv; } P3Win;
+static const P3Win g_p3wins[] = {
+    { "swap FUN_1402f0f30", 0x2F0F30, 0x477, 0xB5B35F281B8F6826ULL },
+    { "tick FUN_140188d00", 0x188D00, 0x3B4, 0x3016F7BF521014D0ULL },
+    { "lockstep_my_hash", 0x362820, 0x419, 0x27C73F1502761961ULL },
+    { "start FUN_1402e62b0 prologue", 0x2E62B0, 0x60, 0x27D535ADAE01F5F5ULL },
+    { "Start swap site A (2E6CAA)", 0x2E6C90, 0x30, 0x3B1BC827DBE3CDBEULL },
+    { "Start swap site B (2E6ED0)", 0x2E6EC6, 0x20, 0xEF8B38451400B62EULL },
+    { "tick swap sites (3DD16F/3DD179)", 0x3DD14E, 0x38, 0x33B7E05D6AD68525ULL },
+    { "batch entry load (RBX=entry, 3DD3BF)", 0x3DD3B1, 0x16, 0x1F41419CB38BBC64ULL },
+    { "exec swap sites (3DD7AF/3DD7C6) + side compare", 0x3DD70B, 0xCE, 0x1097B29FD812B40EULL },
+};
+static uint64_t fnv64(const uint8_t *p, size_t n) { uint64_t h = 14695981039346656037ULL; for (size_t i = 0; i < n; i++) { h ^= p[i]; h *= 1099511628211ULL; } return h; }
+static int p3_verify(char *why, size_t wn) {
+    for (unsigned i = 0; i < sizeof g_p3wins / sizeof *g_p3wins; i++) {
+        const P3Win *w = &g_p3wins[i]; uint64_t h = 0;
+        __try { h = fnv64(g_base + w->rva, w->len); } __except (1) { snprintf(why, wn, "access violation reading window '%s'", w->name); return 0; }
+        if (h != w->fnv) { snprintf(why, wn, "code window '%s' @rva 0x%x differs (fnv %016llx, expected %016llx): not the build this was written for", w->name, w->rva, (unsigned long long)h, (unsigned long long)w->fnv); return 0; }
+        logf_("POOL3 verify: window '%s' rva=0x%x len=0x%x fnv=%016llx OK", w->name, w->rva, w->len, (unsigned long long)h);
+    }
+    return 1;
+}
+
+// ---- Env for pool3.h on the game's real memory ----
+#define SL_LOADOUT(s) ((s) == 0 ? 0x6b7b38 : 0x6c8040)
+#define SL_STOCK(s)   ((s) == 0 ? 0x6b8038 : 0x6c80d8)
+#define SL_RECH(s)    ((s) == 0 ? 0x6b80d8 : 0x6c8178)
+#define SL_SPENT(s)   ((s) == 0 ? 0x6b8170 : 0x6c8210)
+static void env_rd(void *ud, int s, PoolImg *o) {
+    (void)ud; memset(o, 0, sizeof *o);
+    memcpy(o->loadout, g_base + SL_LOADOUT(s), sizeof o->loadout); memcpy(o->stock, g_base + SL_STOCK(s), sizeof o->stock);
+    memcpy(o->rech, g_base + SL_RECH(s), sizeof o->rech); memcpy(o->spent, g_base + SL_SPENT(s), sizeof o->spent);
+}
+static void env_wr(void *ud, int s, const PoolImg *i) {
+    (void)ud;
+    memcpy(g_base + SL_LOADOUT(s), i->loadout, sizeof i->loadout); memcpy(g_base + SL_STOCK(s), i->stock, sizeof i->stock);
+    memcpy(g_base + SL_RECH(s), i->rech, sizeof i->rech); memcpy(g_base + SL_SPENT(s), i->spent, sizeof i->spent);
+}
+static void env_swap(void *ud) { (void)ud; ((void (*)(void))g_p3_orig_swap)(); }
+static void env_tick(void *ud) { (void)ud; ((void (*)(void))(g_base + RVA_TICKFN))(); }
+static void env_log(void *ud, const char *fmt, ...) { (void)ud; va_list ap; va_start(ap, fmt); vlogf_(fmt, ap); va_end(ap); }
+
+// the swap's footprint must be exactly the four field pairs of PoolImg (checked once, on the real memory, at the first Start)
+static int p3_swap_selftest(char *why, size_t wn) {
+    const size_t b0 = 0x6b7b38, sz = 0x6c8260 - 0x6b7b38;
+    uint8_t *mem = g_base + b0, *buf = (uint8_t *)malloc(sz * 2);
+    if (!buf) { snprintf(why, wn, "out of memory"); return 0; }
+    uint8_t *snap = buf, *exp = buf + sz;
+    memcpy(snap, mem, sz); memcpy(exp, snap, sz);
+    static const struct { size_t m, p, n; } f[4] = { { 0x6b7b38, 0x6c8040, 152 }, { 0x6b8038, 0x6c80d8, 156 }, { 0x6b80d8, 0x6c8178, 152 }, { 0x6b8170, 0x6c8210, 76 } };
+    for (int i = 0; i < 4; i++) { memcpy(exp + (f[i].m - b0), snap + (f[i].p - b0), f[i].n); memcpy(exp + (f[i].p - b0), snap + (f[i].m - b0), f[i].n); }
+    int ok = 1;
+    ((void (*)(void))g_p3_orig_swap)();
+    if (memcmp(mem, exp, sz)) { size_t k = 0; while (k < sz && mem[k] == exp[k]) k++; snprintf(why, wn, "swap footprint differs from the model at rva 0x%zx", b0 + k); ok = 0; }
+    ((void (*)(void))g_p3_orig_swap)();
+    if (memcmp(mem, snap, sz)) { if (ok) snprintf(why, wn, "swap twice is not the identity"); ok = 0; }
+    free(buf); return ok;
+}
+
+static const char *pname(int id) { return p3_name(id); }
+static void p3_log_pools(const char *what) {
+    for (int id = 0; id < 3; id++) {
+        float st[P3_NS]; char b[700]; int k = 0;
+        p3_stock_of(&g_p3, id, st);
+        for (int i = 0; i < P3_NS; i++) k += snprintf(b + k, sizeof b - k, "%s%g", i ? "," : "", (double)st[i]);
+        logf_("POOL3 %s pool=%s%s stock[39]=%s (hash %016llx)", what, pname(id), id == g_p3.local ? "(local)" : "", b, (unsigned long long)p3_stock_hash(st));
+    }
+}
+
+// ---- the swap detour: asm stub captures the return address (which of the six call sites) and RBX (the batch entry at the exec sites) ----
+extern void p3_swap_detour(void);
+__asm__(
+    ".intel_syntax noprefix\n"
+    ".text\n"
+    ".globl p3_swap_detour\n"
+    "p3_swap_detour:\n"
+    "  push rbx\n  push rcx\n  push rdx\n  push r8\n  push r9\n"      // rsp+0 r9, +8 r8, +16 rdx, +24 rcx, +32 rbx, +40 return address
+    "  sub rsp, 32\n"
+    "  mov rcx, [rsp+72]\n"                                           // arg1 = return address
+    "  mov rdx, rbx\n"                                                // arg2 = caller's RBX
+    "  call p3c_swap_pre\n"
+    "  add rsp, 32\n"
+    "  mov r9, [rsp]\n  mov r8, [rsp+8]\n  mov rdx, [rsp+16]\n  mov rcx, [rsp+24]\n"
+    "  sub rsp, 32\n"
+    "  call qword ptr [rip + g_p3_orig_swap]\n"                       // the game's own swap, unchanged
+    "  add rsp, 32\n"
+    "  sub rsp, 32\n"
+    "  mov rcx, [rsp+72]\n"
+    "  mov rdx, [rsp+64]\n"                                           // saved RBX
+    "  call p3c_swap_post\n"
+    "  add rsp, 32\n"
+    "  pop r9\n  pop r8\n  pop rdx\n  pop rcx\n  pop rbx\n"
+    "  ret\n"
+    ".att_syntax\n"
+);
+
+static int p3_site(uint64_t ret) {
+    switch ((uint32_t)(ret - (uint64_t)g_base)) {
+    case 0x2E6CAF: return SITE_START1;
+    case 0x2E6ED5: return SITE_START2;
+    case 0x3DD174: return SITE_TICK_IN;
+    case 0x3DD17E: return SITE_TICK_OUT;
+    case 0x3DD7B4: return SITE_EXEC_IN;
+    case 0x3DD7CB: return SITE_EXEC_OUT;
+    default: return SITE_NONE;
+    }
+}
+static struct { int origin; unsigned kind, item, side; uint32_t key; float before; } g_ex;
+static uint64_t g_n_exec_all;
+
+// RBX at the exec swap-in must be an entry of the batch array, a partner-path entry (side != my side) carrying a Deploy payload, with
+// a canonical key whose origin is allowed for this machine. Anything else => violation (the command would hit the wrong pool).
+static int p3_exec_lookup(uint64_t rbx, int *origin, char *why, size_t wn) {
+    const char *w = "";
+    uint8_t *batch = *(uint8_t **)(g_base + G_BATCH_RVA); int64_t bn = *(int64_t *)(g_base + G_BATCHN_RVA);
+    if (!batch || rbx < (uint64_t)batch || ((rbx - (uint64_t)batch) & 31) || (int64_t)((rbx - (uint64_t)batch) >> 5) >= bn) {
+        snprintf(why, wn, "RBX %p is not an entry of the batch array (data=%p n=%lld)", (void *)rbx, (void *)batch, (long long)bn); return 0; }
+    uint8_t *e = (uint8_t *)rbx; unsigned side = e[8]; uint32_t key = *(uint32_t *)(e + 0xc);
+    uint8_t *pl = *(uint8_t **)(e + 0x10); int64_t pn = *(int64_t *)(e + 0x18);
+    if (pn < 0x1e || !pl || pl[0] != 0) { snprintf(why, wn, "entry payload is not a Deploy (len %lld)", (long long)pn); return 0; }
+    unsigned ba9 = *(volatile uint8_t *)(g_base + G_BA9_RVA);
+    if (!p3_exec_origin(g_p3.local, side, key, ba9, origin, &w)) { snprintf(why, wn, "%s (side=%u key=0x%08x ba9=%u)", w, side, key, ba9); return 0; }
+    g_ex.origin = *origin; g_ex.side = side; g_ex.key = key; g_ex.kind = pl[1];
+    g_ex.item = g_ex.kind < 22 ? (unsigned)*(g_base + G_KIND2ITEM_RVA + g_ex.kind) : 255u;
+    return 1;
+}
+void p3c_swap_pre(uint64_t ret, uint64_t rbx) {
+    __try {
+        if (!g_p3.ready || g_p3.broken) return;
+        int site = p3_site(ret), origin = -1;
+        if (site == SITE_NONE) { p3_violation(&g_p3, "FUN_1402f0f30 called from unexpected return address rva 0x%x", (unsigned)(ret - (uint64_t)g_base)); return; }
+        if (site == SITE_EXEC_IN) {
+            char why[240];
+            if (!p3_exec_lookup(rbx, &origin, why, sizeof why)) { p3_violation(&g_p3, "exec swap-in: %s", why); return; }
+        }
+        p3_swap_pre(&g_p3, site, origin);
+    } __except (1) { logf_("EXCEPTION in p3c_swap_pre: pool3 substitution disabled"); g_p3.broken = 1; }
+}
+void p3c_swap_post(uint64_t ret, uint64_t rbx) {
+    (void)rbx;
+    __try {
+        if (!g_p3.ready || g_p3.broken) return;
+        int site = p3_site(ret);
+        p3_swap_post(&g_p3, site);
+        if (g_p3.broken) return;
+        if (site == SITE_EXEC_IN) g_ex.before = g_ex.item < P3_NS ? *(float *)(g_base + SL_STOCK(0) + 4 * g_ex.item) : -1.f;   // mine slot now holds the origin's pool
+        else if (site == SITE_EXEC_OUT) {
+            float after = g_ex.item < P3_NS ? *(float *)(g_base + SL_STOCK(1) + 4 * g_ex.item) : -1.f;                             // partner slot holds it again
+            g_n_exec_all++;
+            if (g_n_exec_all <= 400 || (g_n_exec_all % 10) == 0)
+                logf_("POOL3 EXEC origin=%s kind=%u item=%u pool=%s side=%u key=0x%08x stock %g -> %g (n=%llu)", pname(g_ex.origin), g_ex.kind, g_ex.item, pname(g_ex.origin), g_ex.side, g_ex.key,
+                      (double)g_ex.before, (double)after, (unsigned long long)g_n_exec_all);
+        }
+    } __except (1) { logf_("EXCEPTION in p3c_swap_post: pool3 substitution disabled"); g_p3.broken = 1; }
+}
+
+// ---- control channel (127.0.0.1:27017, separate from every game stream): mode negotiation + P_g2 hashes from the guests ----
+typedef struct { SOCKET s; FrameAsm in; int gidx; int sent_final; } CtlConn;
+static CtlConn g_ctl[3];
+static void ctl_send(SOCKET s, const uint8_t *f, uint32_t n) { uint8_t h[4]; wr32(h, n); o_send(s, (const char *)h, 4, 0); o_send(s, (const char *)f, (int)n, 0); }
+static void ctl_close(CtlConn *c) {
+    if (c->s == INVALID_SOCKET) return;
+    o_closesocket(c->s);
+    EnterCriticalSection(&g_rcs); if (c->gidx >= 1 && c->gidx <= 2) { g_neg.g[c->gidx].present = 0; if (c->gidx == 2) g_R.p3_g2_ok = 0; } LeaveCriticalSection(&g_rcs);
+    logf_("POOL3 CTL: connection of guest %d closed", c->gidx);
+    c->s = INVALID_SOCKET; c->gidx = 0; c->sent_final = 0; fa_reset(&c->in);
+}
+static void ctl_host_frame(CtlConn *c, const uint8_t *f, uint32_t n) {
+    if (f[0] == K_P3_HELLO && n >= 8) {
+        unsigned gi = f[1]; if (gi < 1 || gi > 2) { logf_("POOL3 CTL: hello with bad guest index %u ignored", gi); return; }
+        EnterCriticalSection(&g_rcs);
+        g_neg.g[gi].present = 1; g_neg.g[gi].want = f[2]; g_neg.g[gi].ok = f[3]; g_neg.g[gi].tag = rd32(f + 4);
+        if (gi == 2) g_R.p3_g2_ok = p3neg_peer_ok(&g_neg, 2);
+        LeaveCriticalSection(&g_rcs);
+        c->gidx = (int)gi; c->sent_final = 0;
+        logf_("POOL3 CTL: guest %u hello want=%u verified=%u tag=%08x (host tag %08x)", gi, f[2], f[3], rd32(f + 4), P3_TAG);
+        uint8_t m[3]; int fin = InterlockedCompareExchange(&g_p3_latched, 1, 1), mode = fin ? (int)InterlockedCompareExchange(&g_p3_mode, 1, 1) : 0;
+        if (fin && mode && !p3neg_peer_ok(&g_neg, (int)gi)) { mode = 0; logf_("POOL3 CTL: mode is latched ON but guest %u does not agree (flag/verification/tag): it is told OFF and cannot take part consistently", gi); }
+        uint32_t k = p3_enc_mode(m, fin, mode); ctl_send(c->s, m, k); if (fin) c->sent_final = 1;
+    } else if (f[0] == K_P3_HASH && n >= 17 && c->gidx) {
+        EnterCriticalSection(&g_rcs); relay_p3_note(&g_R, c->gidx, (int64_t)rd64(f + 1), rd64(f + 9)); LeaveCriticalSection(&g_rcs);
+    } else if (f[0] == K_P3_FAULT && n >= 2) {
+        logf_("POOL3 FAULT reported by guest %d: code %u (see that guest's log)", c->gidx, f[1]);
+    }
+}
+static DWORD WINAPI ctl_host_thread(LPVOID unused) {
+    (void)unused;
+    WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd);
+    for (int i = 0; i < 3; i++) { g_ctl[i].s = INVALID_SOCKET; g_ctl[i].gidx = 0; }
+    SOCKET L = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons(P3_CTL_PORT); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);   // 127.0.0.1 ONLY
+    if (L == INVALID_SOCKET || o_bind(L, (struct sockaddr *)&a, sizeof a) != 0 || o_listen(L, 4) != 0) { logf_("POOL3 CTL: cannot listen on 127.0.0.1:%d (err %d): guests cannot announce pool3 -> mode will be OFF", P3_CTL_PORT, WSAGetLastError()); return 1; }
+    u_long nb = 1; ioctlsocket(L, FIONBIO, &nb);
+    logf_("POOL3 CTL: listening on 127.0.0.1:%d (loopback only)", P3_CTL_PORT);
+    for (;;) {
+        SOCKET n = o_accept(L, NULL, NULL);
+        if (n != INVALID_SOCKET) {
+            int slot = -1; for (int i = 0; i < 3; i++) if (g_ctl[i].s == INVALID_SOCKET) { slot = i; break; }
+            if (slot < 0) { o_closesocket(n); logf_("POOL3 CTL: too many connections: refused"); }
+            else { ioctlsocket(n, FIONBIO, &nb); int one = 1; setsockopt(n, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one); g_ctl[slot].s = n; g_ctl[slot].gidx = 0; g_ctl[slot].sent_final = 0; fa_reset(&g_ctl[slot].in); logf_("POOL3 CTL: connection accepted (slot %d)", slot); }
+        }
+        for (int i = 0; i < 3; i++) {
+            CtlConn *c = &g_ctl[i]; if (c->s == INVALID_SOCKET) continue;
+            char buf[4096]; int r = o_recv(c->s, buf, sizeof buf, 0);
+            if (r > 0) {
+                fa_feed(&c->in, buf, (size_t)r);
+                const uint8_t *f; uint32_t fl; int rr;
+                while ((rr = fa_next(&c->in, &f, &fl)) == 1) if (fl >= 1) ctl_host_frame(c, f, fl);
+                if (rr < 0) { logf_("POOL3 CTL: stream desync, closing"); ctl_close(c); continue; }
+            } else if (r == 0 || WSAGetLastError() != WSAEWOULDBLOCK) { ctl_close(c); continue; }
+            if (c->gidx && !c->sent_final && InterlockedCompareExchange(&g_p3_latched, 1, 1)) {
+                uint8_t m[3]; int mode = (int)InterlockedCompareExchange(&g_p3_mode, 1, 1);
+                if (mode && !p3neg_peer_ok(&g_neg, c->gidx)) mode = 0;
+                uint32_t k = p3_enc_mode(m, 1, mode); ctl_send(c->s, m, k); c->sent_final = 1;
+                logf_("POOL3 CTL: final mode %d announced to guest %d", mode, c->gidx);
+            }
+        }
+        Sleep(4);
+    }
+}
+// guest side: P_g2 hashes queued by the game thread, sent by the control thread
+static CRITICAL_SECTION g_hq_cs; static struct { int64_t t; uint64_t h; } g_hq[256]; static unsigned g_hq_w, g_hq_r;
+static DWORD WINAPI ctl_guest_thread(LPVOID unused) {
+    (void)unused;
+    WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd);
+    for (;;) {
+        while (!InterlockedCompareExchange(&g_gidx_known, 1, 1)) Sleep(100);
+        SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        struct sockaddr_in a; memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_port = htons(P3_CTL_PORT); a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        if (s == INVALID_SOCKET || o_connect(s, (struct sockaddr *)&a, sizeof a) != 0) { if (s != INVALID_SOCKET) o_closesocket(s); Sleep(500); continue; }
+        u_long nb = 1; ioctlsocket(s, FIONBIO, &nb); int one = 1; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
+        uint8_t h[8]; uint32_t k = p3_enc_hello(h, g_gidx, g_p3_flag, g_p3_verified, P3_TAG); ctl_send(s, h, k);
+        EnterCriticalSection(&g_hq_cs); g_hq_r = g_hq_w; LeaveCriticalSection(&g_hq_cs);
+        InterlockedExchange(&g_ctl_connected, 1);
+        logf_("POOL3 CTL: connected to the host control channel as guest %u (want=%d verified=%d)", g_gidx, g_p3_flag, g_p3_verified);
+        FrameAsm in; memset(&in, 0, sizeof in); int dead = 0;
+        while (!dead) {
+            char buf[512]; int r = o_recv(s, buf, sizeof buf, 0);
+            if (r > 0) {
+                fa_feed(&in, buf, (size_t)r); const uint8_t *f; uint32_t fl; int rr;
+                while ((rr = fa_next(&in, &f, &fl)) == 1) if (fl >= 3 && f[0] == K_P3_MODE) {
+                    InterlockedExchange(&g_mode_val, f[2]); if (f[1]) InterlockedExchange(&g_mode_final, 1);
+                    logf_("POOL3 CTL: host announced mode=%u final=%u", f[2], f[1]);
+                }
+            } else if (r == 0 || WSAGetLastError() != WSAEWOULDBLOCK) dead = 1;
+            for (;;) {
+                int64_t t = 0; uint64_t hh = 0; int have = 0;
+                EnterCriticalSection(&g_hq_cs); if (g_hq_r != g_hq_w) { t = g_hq[g_hq_r & 255].t; hh = g_hq[g_hq_r & 255].h; g_hq_r++; have = 1; } LeaveCriticalSection(&g_hq_cs);
+                if (!have) break;
+                uint8_t m[17]; uint32_t n = p3_enc_hash(m, t, hh); ctl_send(s, m, n);
+            }
+            Sleep(4);
+        }
+        InterlockedExchange(&g_ctl_connected, 0);
+        o_closesocket(s); logf_("POOL3 CTL: host control channel lost; reconnecting");
+        Sleep(500);
+    }
+}
+
+// ---- session mode: latched at the first battle Start ----
+static void p3_latch_mode(void) {
+    char why[300]; int mode = 0;
+    if (g_role == ROLE_HOST) {
+        for (int w = 0; w < 300; w++) {    // give guests up to 3 s to announce themselves on the control channel
+            EnterCriticalSection(&g_rcs);
+            int s1 = g_s1 != INVALID_SOCKET, g2 = g_R.g2_joined;
+            int ready = (!s1 || g_neg.g[1].present) && (!g2 || g_neg.g[2].present);
+            LeaveCriticalSection(&g_rcs);
+            if (ready) break;
+            Sleep(10);
+        }
+        EnterCriticalSection(&g_rcs);
+        g_neg.host_want = g_p3_flag; g_neg.host_ok = g_p3_verified; g_neg.tag = P3_TAG;
+        mode = p3neg_decide(&g_neg, g_s1 != INVALID_SOCKET, g_R.g2_joined, why, sizeof why);
+        g_R.p3_on = mode; g_R.p3_g2_ok = p3neg_peer_ok(&g_neg, 2);
+        LeaveCriticalSection(&g_rcs);
+    } else {
+        if (!InterlockedCompareExchange(&g_ctl_connected, 1, 1)) snprintf(why, sizeof why, "no control channel to the host (host has pool3 off / older DLL / not reachable)");
+        else {
+            for (int w = 0; w < 300 && !InterlockedCompareExchange(&g_mode_final, 1, 1); w++) Sleep(10);
+            if (!InterlockedCompareExchange(&g_mode_final, 1, 1)) snprintf(why, sizeof why, "the host did not announce a final mode within 3 s");
+            else { mode = InterlockedCompareExchange(&g_mode_val, 1, 1) == 1; snprintf(why, sizeof why, mode ? "host and this guest agree (guest %u)" : "host decided OFF (see host log for the reason)", g_gidx); }
+        }
+    }
+    InterlockedExchange(&g_p3_mode, mode); InterlockedExchange(&g_p3_latched, 1);
+    logf_("POOL3 %s (%s)%s", mode ? "enabled" : "disabled", why, mode ? "" : ": stage 4 behaviour (shared guest pool) on this machine");
+}
+static void p3_after_start(void) {
+    if (!InterlockedCompareExchange(&g_p3_latched, 1, 1)) p3_latch_mode();
+    if (!InterlockedCompareExchange(&g_p3_mode, 1, 1)) return;
+    static int tested;
+    if (!tested) {
+        char why[200];
+        if (!p3_swap_selftest(why, sizeof why)) { logf_("POOL3 INVARIANT VIOLATION: swap self-test failed: %s -> pool3 NOT active on this machine (it will desync from pool3 machines)", why); g_p3.broken = 1; g_p3.ready = 0; tested = -1; return; }
+        tested = 1; logf_("POOL3 swap self-test passed: FUN_1402f0f30 footprint == the four field pairs of the pool image, swap twice == identity");
+    }
+    if (tested < 0) return;
+    int local = g_role == ROLE_HOST ? POOL_H : (g_gidx == 2 ? POOL_G2 : POOL_G1);
+    p3_init(&g_p3, local);
+    logf_("POOL3 INIT at Start: I am %s (mine slot = %s); P_g2 = exact copy of the Guest seat's fresh pool", pname(local), pname(local));
+    p3_log_pools("INIT");
+}
+static void hk_start(uint64_t id, void *payload, void *ctx) {
+    p3_reset(&g_p3);
+    o_start(id, payload, ctx);
+    __try { p3_after_start(); } __except (1) { logf_("EXCEPTION in pool3 Start post-processing: pool3 off"); g_p3.broken = 1; g_p3.ready = 0; }
+}
+static void hk_myhash(void *ctx) {
+    int on = g_p3.ready && !g_p3.broken;
+    if (on) __try { p3_hash_pre(&g_p3); } __except (1) { logf_("EXCEPTION in p3_hash_pre"); g_p3.broken = 1; }
+    o_myhash(ctx);
+    if (on && g_p3.hash_open) __try {
+        int64_t tick = *(volatile int64_t *)(g_base + G_TICKNO_RVA);
+        uint64_t h2 = p3_pool_hash(&g_p3, POOL_G2), hh = p3_pool_hash(&g_p3, POOL_H), h1 = p3_pool_hash(&g_p3, POOL_G1);
+        p3_hash_post(&g_p3);
+        g_n_hash_p3++;
+        if (g_role == ROLE_HOST) { EnterCriticalSection(&g_rcs); relay_p3_note(&g_R, 0, tick, h2); LeaveCriticalSection(&g_rcs); }
+        else { EnterCriticalSection(&g_hq_cs); g_hq[g_hq_w & 255].t = tick; g_hq[g_hq_w & 255].h = h2; g_hq_w++; LeaveCriticalSection(&g_hq_cs); }
+        if (g_n_hash_p3 <= 5 || (g_n_hash_p3 % 20) == 0)
+            logf_("POOL3 HASH tick=%lld p_g2=%016llx (p_host=%016llx p_g1=%016llx) canonical pair presented; swaps=%llu places=%llu third-pool ticks=%llu exec h/g1/g2=%llu/%llu/%llu",
+                  (long long)tick, (unsigned long long)h2, (unsigned long long)hh, (unsigned long long)h1, (unsigned long long)g_p3.n_swap, (unsigned long long)g_p3.n_place,
+                  (unsigned long long)g_p3.n_tick_third, (unsigned long long)g_p3.n_exec[0], (unsigned long long)g_p3.n_exec[1], (unsigned long long)g_p3.n_exec[2]);
+    } __except (1) { logf_("EXCEPTION in hk_myhash post-processing"); g_p3.broken = 1; }
+}
+
+
 static DWORD WINAPI init_thread(LPVOID unused) {
     (void)unused;
     wchar_t dll[MAX_PATH], dir[MAX_PATH], exe[MAX_PATH];
@@ -583,7 +951,7 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     wchar_t *sl = wcsrchr(dir, L'\\'); if (sl) *sl = 0;
     wcscat(dir, L"\\logs");
 #ifdef PROXY_DBGHELP
-    wcscpy(dir, L"stage4\\logs");  // not the game's own logs folder
+    wcscpy(dir, L"stage5\\logs");  // not the game's own logs folder
 #endif
     CreateDirectoryW(dir, NULL);
     wchar_t path[MAX_PATH];
@@ -595,7 +963,7 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     char exe8[MAX_PATH * 3], cmd8[4096];
     WideCharToMultiByte(CP_UTF8, 0, exe, -1, exe8, sizeof exe8, NULL, NULL);
     WideCharToMultiByte(CP_UTF8, 0, GetCommandLineW(), -1, cmd8, sizeof cmd8, NULL, NULL);
-    logf_("zarhook stage4A loaded pid=%lu exe=%s", GetCurrentProcessId(), exe8);
+    logf_("zarhook stage5 (pool3 capable; stage 4 behaviour unless ZAR_POOL3=1) loaded pid=%lu exe=%s", GetCurrentProcessId(), exe8);
     logf_("cmdline=%s", cmd8);
     logf_("image base=%p", (void *)GetModuleHandleW(NULL));
     {   char rb[32] = {0}; GetEnvironmentVariableA("ZAR_ROLE", rb, sizeof rb - 1);
@@ -614,6 +982,22 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     (void)sig_link;
     int sig_cmd = (g_role != ROLE_PASSIVE) ? scan_signature("lockstep_remote_cmd", CMD_SIG, CMD_RVA) : 0;
     int sig_stamp = (g_role == ROLE_GUEST) ? scan_signature("lockstep_stamp", STAMP_SIG, STAMP_RVA) : 0;
+    {   // stage 5: pool3 flag + runtime verification of every code window the logic assumes
+        char pb[8] = {0}; GetEnvironmentVariableA("ZAR_POOL3", pb, sizeof pb - 1);
+        InitializeCriticalSection(&g_hq_cs);
+        P3Env ev = { NULL, env_rd, env_wr, env_swap, env_tick, env_log }; g_p3.env = ev;
+        g_p3_flag = pb[0] == '1' && g_role != ROLE_PASSIVE;
+        {   char sb[8] = {0}; GetEnvironmentVariableA("ZAR_POOL3_STRICT", sb, sizeof sb - 1); g_p3.lenient = sb[0] == '0'; if (g_p3_flag) logf_("POOL3 strict=%d (ZAR_POOL3_STRICT=%s): %s", !g_p3.lenient, sb[0] ? sb : "(unset, default 1)", !g_p3.lenient ? "a failed image comparison disables substitution" : "a failed image comparison is logged with a diff and substitution continues; structural violations still disable"); }
+        if (pb[0] == '1' && g_role == ROLE_PASSIVE) logf_("POOL3 disabled (ZAR_POOL3=1 but ZAR_ROLE is unset/passive)");
+        else if (!g_p3_flag) logf_("POOL3 disabled (ZAR_POOL3 is not 1): stage 4 behaviour, no pool3 hook is installed");
+        else {
+            char why[400];
+            if (!sig_cmd || (g_role == ROLE_GUEST && !sig_stamp)) { snprintf(why, sizeof why, "the stage 4 hooks (lockstep_remote_cmd%s) did not verify", g_role == ROLE_GUEST ? "/lockstep_stamp" : ""); g_p3_verified = 0; }
+            else g_p3_verified = p3_verify(why, sizeof why);
+            if (!g_p3_verified) { logf_("POOL3 disabled (%s)", why); InterlockedExchange(&g_p3_mode, 0); InterlockedExchange(&g_p3_latched, 1); }
+            else logf_("POOL3 runtime verification passed: ZAR_POOL3=1, role %s", g_role == ROLE_HOST ? "host" : "guest");
+        }
+    }
 
     HMODULE ws = LoadLibraryA("ws2_32.dll");
     if (!ws) { logf_("ws2_32.dll not loadable"); return 1; }
@@ -635,6 +1019,17 @@ static DWORD WINAPI init_thread(LPVOID unused) {
             logf_("hook lockstep_stamp @ base+0x%x: create=%s", STAMP_RVA, MH_StatusToString(st)); stamp_hooked = st == MH_OK;
         } else logf_("lockstep_stamp hook REFUSED: signature did not match exactly once at base+0x%x (own commands will not get canonical keys)", STAMP_RVA);
     }
+    if (g_p3_flag && g_p3_verified) {
+        MH_STATUS s1 = MH_CreateHook((LPVOID)(g_base + RVA_SWAP), (LPVOID)p3_swap_detour, (LPVOID *)&g_p3_orig_swap);
+        MH_STATUS s2 = MH_CreateHook((LPVOID)(g_base + RVA_START), (LPVOID)hk_start, (LPVOID *)&o_start);
+        MH_STATUS s3 = MH_CreateHook((LPVOID)(g_base + RVA_MYHASH), (LPVOID)hk_myhash, (LPVOID *)&o_myhash);
+        logf_("POOL3 hooks: swap FUN_1402f0f30=%s start FUN_1402e62b0=%s lockstep_my_hash=%s", MH_StatusToString(s1), MH_StatusToString(s2), MH_StatusToString(s3));
+        if (s1 != MH_OK || s2 != MH_OK || s3 != MH_OK) {
+            if (s1 == MH_OK) MH_RemoveHook((LPVOID)(g_base + RVA_SWAP)); if (s2 == MH_OK) MH_RemoveHook((LPVOID)(g_base + RVA_START)); if (s3 == MH_OK) MH_RemoveHook((LPVOID)(g_base + RVA_MYHASH));
+            g_p3_verified = 0; InterlockedExchange(&g_p3_mode, 0); InterlockedExchange(&g_p3_latched, 1);
+            logf_("POOL3 disabled (could not create all hooks): stage 4 behaviour");
+        }
+    }
     st = MH_EnableHook(MH_ALL_HOOKS);
     logf_("MH_EnableHook(all)=%s", MH_StatusToString(st));
     logf_("link_send hook: not installed (params unknown; passive only)");
@@ -643,6 +1038,10 @@ static DWORD WINAPI init_thread(LPVOID unused) {
         g_R.allow_merge = cmd_hooked && st == MH_OK && nm[0] != '1';
         logf_("host: merging of guest 2 into battles %s (remote_cmd hook %s%s)", g_R.allow_merge ? "ALLOWED" : "DISABLED: guest 2 can only spectate", cmd_hooked ? "ok" : "NOT installed", nm[0] == '1' ? ", ZAR_NO_MERGE=1" : "");
         HANDLE th = CreateThread(NULL, 0, g2_worker, NULL, 0, NULL); if (th) CloseHandle(th);
+    }
+    if (g_p3_flag) {   // control channel: host listens, guests connect (always, so the host can tell "agrees" from "absent"/"disagrees")
+        HANDLE th = CreateThread(NULL, 0, g_role == ROLE_HOST ? ctl_host_thread : ctl_guest_thread, NULL, 0, NULL); if (th) CloseHandle(th);
+        logf_("POOL3 flag is ON: hooks %s; mode is negotiated and latched at the first battle Start", g_p3_verified ? "installed" : "NOT installed");
     }
     if (g_role == ROLE_GUEST && (!cmd_hooked || !stamp_hooked)) logf_("WARNING guest: remote_cmd hooked=%d stamp hooked=%d - a three-player battle needs both", cmd_hooked, stamp_hooked);
     {   // tell zarlaunch hooks are live (it keeps the game suspended until then)

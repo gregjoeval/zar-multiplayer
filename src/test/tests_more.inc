@@ -1,8 +1,13 @@
-﻿// included by test.c: randomized three-machine battles (sort-key consistency), transitions, hook corner cases, GRx
+// included by test.c: randomized three-machine battles (sort-key consistency), transitions, hook corner cases, GRx
 #include <stdlib.h>
+#include "../pool3.h"
+static int G_P3, G_P3_MUTANT;                       // stage 5: attribution mode of the random battles (0 = stage 4 tags)
+static int deploy_of(uint32_t id) { return ((id * 2654435761u) >> 7) % 3 != 0; }   // which synthetic commands count as Deploy (op 0)
+static long compare_orders_p3(long *groups, long *viol);
+static void t_pool3(void);
 
 // ------------------------------------------------------------------ machine views for the same-tick ordering test
-typedef struct { int64_t tick; int side; uint32_t key; uint32_t naive; uint32_t id; } Ent;
+typedef struct { int64_t tick; int side; uint32_t key; uint32_t naive; uint32_t id; int dep, org; } Ent;
 static Ent ents[3][8192]; static int nent[3];
 static int ent_cmp(const void *a, const void *b) {
     const Ent *x = (const Ent *)a, *y = (const Ent *)b;
@@ -19,7 +24,7 @@ static int ent_cmp_naive(const void *a, const void *b) {
     return 0;
 }
 static void add_ent(int m, int64_t tick, int side, uint32_t key, uint32_t naive, uint32_t id) {
-    if (nent[m] >= 8192) return; Ent *e = &ents[m][nent[m]++]; e->tick = tick; e->side = side; e->key = key; e->naive = naive; e->id = id;
+    if (nent[m] >= 8192) return; Ent *e = &ents[m][nent[m]++]; e->tick = tick; e->side = side; e->key = key; e->naive = naive; e->id = id; e->dep = deploy_of(id); e->org = id >= 0x20000 ? 2 : id >= 0x10000 ? 1 : 0;
 }
 // what a guest machine does with the bytes it receives from its host-side link: GRx + foreign lookup, exactly as the hooks do
 static void guest_machine_receive(int m, const uint8_t *bytes, size_t len) {
@@ -35,7 +40,11 @@ static void guest_machine_receive(int m, const uint8_t *bytes, size_t len) {
                 if (f[0] != K_CMD) continue;
                 int64_t tick = (int64_t)rd64(f + 1); uint32_t seq = rd32(f + 9), id = rd32(f + 17);
                 unsigned idx; uint32_t orig;
-                if (grx_is_foreign(x, tick, (int32_t)seq, &idx, &orig)) add_ent(m, tick, 1, canon_key(idx, orig), seq, id);
+                if (grx_is_foreign(x, tick, (int32_t)seq, &idx, &orig)) {
+                    int ps = G_P3 ? p3_foreign_side(m, (int)idx, deploy_of(id)) : -1;
+                    if (G_P3 && G_P3_MUTANT && m == 1 && ps == 2) ps = 0;                    // control: a wrong attribution must be detected
+                    add_ent(m, tick, ps >= 0 ? ps : 1, canon_key(idx, orig), seq, id);
+                }
                 else add_ent(m, tick, 0, seq, seq, id);
             }
             got = 1;
@@ -127,8 +136,9 @@ static BattleStat run_random_battle(uint64_t seed, int steps, int rc, int sm, in
     }
     free_frs(rx, nrx); free_frs(tx, ntx); free_frs(g2, ng2);
     if (g2_active) {
-        long g = 0; bs.bad_patched = compare_orders(0, &g); bs.same_tick_groups = g;
-        bs.bad_naive = compare_orders(1, &g);
+        long g = 0, viol = 0;
+        if (G_P3) { bs.bad_patched = compare_orders_p3(&g, &viol); bs.same_tick_groups = g; bs.bad_naive = viol; }
+        else { bs.bad_patched = compare_orders(0, &g); bs.same_tick_groups = g; bs.bad_naive = compare_orders(1, &g); }
     }
     return bs;
 }
@@ -399,6 +409,7 @@ static void run_all_tests(void) {
     for (uint64_t seed = 1; seed <= 40; seed++) run_random_battle(seed * 104729, 300, (int)(seed % 4), (int)(seed % 4), (int)(seed % 4), 0, 0);   // G2 joined but silent
     printf("T3b 40 battles with an idle (sealing-only) G2 done\n");
     t_transitions(); t_corner(); t_grx(); t_misc();
+    t_pool3();
 }
 
 
