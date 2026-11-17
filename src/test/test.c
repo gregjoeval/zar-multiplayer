@@ -1,12 +1,13 @@
-﻿// Offline unit test for relay.h using the stage-2 captured traffic.
-// usage: test.exe dump <log> <sock>   |   test.exe <hostlog> <hostsock> <guestlog> <guestsock>
+﻿// Offline unit tests for relay.h (stage 4A) using the stage-3 captured three-instance session plus synthetic traffic.
+// usage: test.exe <host-log> <S1-socket>      (e.g. test.exe ..\..\stage3\logs\zarhook-6156.log 2688)
+//        test.exe dump <log> <sock>
 #include "../relay.h"
 #include <ctype.h>
 #include <time.h>
 
+// ------------------------------------------------------------------ capture loading
 typedef struct { int is_send; RBuf d; int line; int truncated; } Chunk;
 static Chunk *chunks; static int nch;
-
 static char *slurp(const char *path, size_t *n) {
     FILE *f = fopen(path, "rb"); if (!f) { perror(path); exit(2); }
     fseek(f, 0, SEEK_END); long sz = ftell(f); fseek(f, 0, SEEK_SET);
@@ -25,7 +26,7 @@ static void load(const char *path, int sock) {
                 Chunk *c = &chunks[nch++]; c->is_send = snd; c->line = line;
                 char *d = strstr(s, " data=");
                 if (d) { d += 6; while (isxdigit((unsigned char)d[0]) && isxdigit((unsigned char)d[1])) { char h[3] = { d[0], d[1], 0 }; uint8_t v = (uint8_t)strtoul(h, 0, 16); rb_add(&c->d, &v, 1); d += 2; if (*d == ' ') d++; else break; } }
-                if (c->d.len < (size_t)res) c->truncated = 1;   // capture cut at 256 bytes: lost tail is repaired in feed_fix()
+                if (c->d.len < (size_t)res) c->truncated = 1;
             }
         }
         p = e + 1;
@@ -33,258 +34,134 @@ static void load(const char *path, int sock) {
     free(b);
 }
 
-// ---- collectors ----
+// repaired reference streams (capture cut at 256 bytes/call: the rest of the frame in progress is zero-filled; later frames in that call are lost)
+static RBuf S_ref, R_ref;                   // host->G1, G1->host
+typedef struct { int is_send; size_t off, len; } Ev; static Ev *evs; static int nev;
+static void build_ref(void) {
+    FrameAsm a[2]; memset(a, 0, sizeof a); evs = (Ev *)calloc(nch + 1, sizeof(Ev));
+    for (int i = 0; i < nch; i++) {
+        Chunk *c = &chunks[i]; int d = c->is_send ? 0 : 1; RBuf *ref = d == 0 ? &S_ref : &R_ref;
+        size_t off = ref->len; rb_add(ref, c->d.p, c->d.len); fa_feed(&a[d], c->d.p, c->d.len);
+        const uint8_t *f; uint32_t n; while (fa_next(&a[d], &f, &n) == 1) {}
+        if (c->truncated) {
+            size_t avail = a[d].b.len - a[d].pos;
+            if (avail >= 4) { uint32_t L = rd32(a[d].b.p + a[d].pos); if (4 + (size_t)L > avail) { size_t need = 4 + L - avail; uint8_t *z = (uint8_t *)calloc(1, need); rb_add(ref, z, need); fa_feed(&a[d], z, need); free(z); while (fa_next(&a[d], &f, &n) == 1) {} } }
+            else if (avail) { uint8_t z[4] = {0}; rb_add(ref, z, 4 - avail); fa_feed(&a[d], z, 4 - avail); }
+        }
+        evs[nev].is_send = c->is_send; evs[nev].off = off; evs[nev].len = ref->len - off; nev++;
+    }
+}
+
+// ------------------------------------------------------------------ frames helpers
 typedef struct { uint8_t *p; uint32_t n; } Fr;
-static Fr *outf; static int nout, capout;
-static void emit_cb(void *ud, const uint8_t *f, uint32_t n) {
-    (void)ud; if (nout == capout) { capout = capout ? capout * 2 : 1024; outf = (Fr *)realloc(outf, capout * sizeof(Fr)); }
-    outf[nout].p = (uint8_t *)malloc(n); memcpy(outf[nout].p, f, n); outf[nout].n = n; nout++;
+static int parse_all(const uint8_t *d, size_t len, Fr **out, int *cnt) {   // 1 = clean parse, no remainder
+    FrameAsm a; memset(&a, 0, sizeof a); fa_feed(&a, d, len);
+    int cap = 64, k = 0; Fr *v = (Fr *)malloc(cap * sizeof(Fr)); const uint8_t *f; uint32_t n; int r;
+    while ((r = fa_next(&a, &f, &n)) == 1) { if (k == cap) { cap *= 2; v = (Fr *)realloc(v, cap * sizeof(Fr)); } v[k].p = (uint8_t *)malloc(n ? n : 1); memcpy(v[k].p, f, n); v[k].n = n; k++; }
+    int clean = (r == 0 && a.b.len == a.pos); rb_free(&a.b); *out = v; *cnt = k; return clean;
 }
-static int quiet = 1; static FILE *logfile;
+static void free_frs(Fr *v, int n) { for (int i = 0; i < n; i++) free(v[i].p); free(v); }
+static void put_frame(RBuf *b, const uint8_t *f, uint32_t n) { uint8_t h[4]; wr32(h, n); rb_add(b, h, 4); rb_add(b, f, n); }
+static void mk_seal(RBuf *b, int64_t A, int64_t B) { uint8_t f[17]; f[0] = K_SEAL; wr64(f + 1, (uint64_t)A); wr64(f + 9, (uint64_t)B); put_frame(b, f, 17); }
+static void mk_cmd(RBuf *b, int64_t tick, uint32_t seq, uint32_t id) { uint8_t f[25]; f[0] = K_CMD; wr64(f + 1, (uint64_t)tick); wr32(f + 9, seq); wr32(f + 13, 8); wr32(f + 17, id); wr32(f + 21, 0xC0DE); put_frame(b, f, 25); }
+static void mk_hash(RBuf *b, int64_t t, uint64_t h) { uint8_t f[17]; f[0] = K_HASH; wr64(f + 1, (uint64_t)t); wr64(f + 9, h); put_frame(b, f, 17); }
+static void mk_simple(RBuf *b, uint8_t kind, uint64_t v) { uint8_t f[9]; f[0] = kind; wr64(f + 1, v); put_frame(b, f, 9); }
+static void mk_start(RBuf *b) { uint8_t f[13]; memset(f, 0, 13); f[0] = K_START; f[1] = 7; put_frame(b, f, 13); }
+static void mk_blob(RBuf *b, uint8_t kind, int n) { uint8_t f[300]; memset(f, 0x5a, sizeof f); f[0] = kind; put_frame(b, f, (uint32_t)n); }
+
+static int fails; static int nchecks;
+#define CHECK(c, ...) do { nchecks++; if (!(c)) { fails++; printf("FAIL(%s:%d): ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+// ------------------------------------------------------------------ simulated kernel + game around HostIO
+typedef struct {
+    RBuf kin; size_t kin_pos; RBuf kout; RBuf game_rx; RBuf g2out;
+    int recv_cap_mode, send_mode, rx_buf_mode; uint64_t rng; long nsend; int recv_eof; long wb_seen, send_calls, send_short;
+} Sim;
+static Sim SM; static Relay *RL; static HostIO HI;
+static FILE *logfile; static int quiet = 1;
+static char logbuf[1 << 16]; static size_t loglen;     // last log lines (for stall test)
 static void log_cb(void *ud, const char *fmt, ...) {
-    (void)ud; if (quiet && !logfile) return; va_list ap; va_start(ap, fmt); vfprintf(logfile ? logfile : stdout, fmt, ap); va_end(ap); fputc('\n', logfile ? logfile : stdout);
+    (void)ud; va_list ap; va_start(ap, fmt);
+    if (logfile) { vfprintf(logfile, fmt, ap); fputc('\n', logfile); }
+    va_end(ap);
+    va_start(ap, fmt); char t[600]; int n = vsnprintf(t, sizeof t, fmt, ap); va_end(ap);
+    if (n > 0) { if (loglen + n + 2 > sizeof logbuf) loglen = 0; memcpy(logbuf + loglen, t, n); loglen += n; logbuf[loglen++] = '\n'; logbuf[loglen] = 0; }
 }
-static int fails;
-#define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
-
-// After a truncated capture chunk: zero-fill the rest of the frame that is in progress (the frames after it are lost).
-static void feed_fix(FrameAsm *a, void (*feed)(Relay *, const void *, size_t), Relay *R) {
-    size_t avail = a->b.len - a->pos; if (avail < 4) { uint8_t z[4] = {0}; if (avail) feed(R, z, 4 - avail); return; }
-    uint32_t L = rd32(a->b.p + a->pos); if (4 + (size_t)L > avail) { size_t need = 4 + L - avail; uint8_t *z = (uint8_t *)calloc(1, need); feed(R, z, need); free(z); }
+static uint64_t rnd(void) { SM.rng = SM.rng * 6364136223846793005ULL + 1442695040888963407ULL; return SM.rng >> 33; }
+static int sim_real_recv(void *ud, char *b, int len, int *err) {
+    (void)ud; size_t avail = SM.kin.len - SM.kin_pos;
+    if (!avail) { if (SM.recv_eof) return 0; *err = HIO_WOULDBLOCK; return -1; }
+    size_t n = avail < (size_t)len ? avail : (size_t)len;
+    switch (SM.recv_cap_mode) { case 1: n = 1; break; case 2: if (n > 5) n = 5; break; case 3: n = 1 + rnd() % n; break; default: break; }
+    memcpy(b, SM.kin.p + SM.kin_pos, n); SM.kin_pos += n; if (SM.kin_pos == SM.kin.len) { SM.kin.len = 0; SM.kin_pos = 0; }
+    return (int)n;
 }
-// feed a chunk in pieces of pattern-dependent size
-static size_t rng_state = 12345;
-static size_t pick(int mode, size_t remaining) {
-    switch (mode) {
-    case 0: return remaining;                              // as captured
-    case 1: return 1;                                      // byte at a time
-    case 2: return remaining > 3 ? 3 : remaining;          // 3-byte slices (splits inside every header)
-    case 3: rng_state = rng_state * 6364136223846793005ULL + 1442695040888963407ULL; return 1 + (rng_state >> 33) % (remaining < 7 ? remaining : 7);
-    default: return remaining > 5 ? 5 : remaining;
+static int sim_real_send(void *ud, const char *b, int len, int *err) {
+    (void)ud; size_t n = (size_t)len;
+    switch (SM.send_mode) { case 1: if (n > 5) n = 5; break; case 2: n = rnd() % (n + 1); break; case 3: if ((SM.nsend++ % 3) != 0) n = 0; break; case 4: n = 0; break; default: break; }
+    if (n == 0) { *err = HIO_WOULDBLOCK; SM.wb_seen++; return -1; }
+    rb_add(&SM.kout, b, n); return (int)n;
+}
+static void sim_emit_g2(void *ud, const uint8_t *f, uint32_t n) { (void)ud; put_frame(&SM.g2out, f, n); }
+static void sim_setup(int recv_cap, int send_mode, int rxbuf, int allow_merge, uint64_t seed) {
+    if (RL) { free(RL); } rb_free(&SM.kin); rb_free(&SM.kout); rb_free(&SM.game_rx); rb_free(&SM.g2out); rb_free(&HI.rxq); rb_free(&HI.txq);
+    memset(&SM, 0, sizeof SM); SM.recv_cap_mode = recv_cap; SM.send_mode = send_mode; SM.rx_buf_mode = rxbuf; SM.rng = seed;
+    RL = (Relay *)calloc(1, sizeof *RL); relay_init(RL, NULL, NULL, log_cb);
+    hio_init(&HI, RL, NULL, sim_real_recv, sim_real_send, sim_emit_g2);
+    RL->allow_merge = allow_merge; RL->now_ms = 1000;
+}
+static int sim_bufsize(void) { switch (SM.rx_buf_mode) { case 1: return 1; case 2: return 7; case 3: return 1 + (int)(rnd() % 40); default: return 16384; } }
+static char gbuf[16384];
+static void sim_drain(void) {       // the game's recv loop until the kernel queue and the DLL queue are empty
+    for (long it = 0; it < 20000000; it++) {
+        int len = sim_bufsize(), err = 0; int r = hio_recv(&HI, gbuf, len, &err);
+        if (r > 0) { CHECK(r <= len, "recv returned more than the caller buffer (%d > %d)", r, len); rb_add(&SM.game_rx, gbuf, (size_t)r); }
+        else if (r == 0) break;
+        else { CHECK(err == HIO_WOULDBLOCK, "recv error %d", err); if (SM.kin.len == SM.kin_pos && HI.rxq.len == HI.rxpos) break; }
     }
 }
-
-static void run_relay(Relay *R, int mode, int host_is_send_dir) {
-    for (int i = 0; i < nch; i++) {
-        Chunk *c = &chunks[i]; size_t off = 0;
-        int to_host_out = (c->is_send == host_is_send_dir);
-        while (off < c->d.len) {
-            size_t k = pick(mode, c->d.len - off);
-            if (to_host_out) relay_feed_host_out(R, c->d.p + off, k); else relay_feed_g1_in(R, c->d.p + off, k);
-            off += k;
-        }
-        if (c->truncated) { if (to_host_out) feed_fix(&R->host_out, relay_feed_host_out, R); else feed_fix(&R->g1_in, relay_feed_g1_in, R); }
+static void sim_game_send(const uint8_t *b, size_t n) {       // the game's send loop: retries the unsent remainder
+    size_t off = 0; long guard = 0;
+    while (off < n) {
+        int err = 0; SM.send_calls++;
+        int r = hio_send(&HI, (const char *)b + off, (int)(n - off), &err);
+        if (RL->tx_eng) CHECK(r == (int)(n - off) || (r < 0 && err == HIO_WOULDBLOCK), "engaged send reported %d for %zu requested", r, n - off);
+        if (r > 0) off += (size_t)r;
+        else { CHECK(err == HIO_WOULDBLOCK, "send error %d", err); hio_flush_tx(&HI); }
+        if (++guard > 5000000) { CHECK(0, "send loop stuck"); return; }
     }
 }
-
-// summary of frames from a stream: kinds histogram + digest
-static void dump_stream(int want_send) {
-    FrameAsm a; memset(&a, 0, sizeof a);
-    for (int i = 0; i < nch; i++) {
-        if (chunks[i].is_send != want_send) continue;
-        fa_feed(&a, chunks[i].d.p, chunks[i].d.len);
-        const uint8_t *f; uint32_t n; int r;
-        int pass = 0;
-    again:
-        while ((r = fa_next(&a, &f, &n)) == 1) {
-            if (f[0] == K_PING || f[0] == K_PONG || f[0] == K_CURSOR) continue;
-            printf("L%d %s kind=%s(%u) len=%u", chunks[i].line, want_send ? "SEND" : "RECV", kind_name(f[0]), f[0], n);
-            if (f[0] == K_SEAL && n >= 17) printf(" A=%lld B=%lld", (long long)rd64(f + 1), (long long)rd64(f + 9));
-            if (f[0] == K_CMD && n >= 17) printf(" tick=%lld seq=%u plen=%u", (long long)rd64(f + 1), rd32(f + 9), rd32(f + 13));
-            if (f[0] == K_HASH && n >= 17) printf(" tick=%lld hash=%llx", (long long)rd64(f + 1), (unsigned long long)rd64(f + 9));
-            printf("\n");
-        }
-        if (r < 0) { printf("desync at line %d\n", chunks[i].line); break; }
-        if (chunks[i].truncated && !pass) {
-            pass = 1; size_t avail = a.b.len - a.pos;
-            if (avail >= 4) { uint32_t L = rd32(a.b.p + a.pos); if (4 + (size_t)L > avail) { size_t need = 4 + L - avail; uint8_t *z = (uint8_t *)calloc(1, need); fa_feed(&a, z, need); free(z); printf("   (truncated capture at L%d: zero-filled %zu bytes)\n", chunks[i].line, need); goto again; } }
-        }
-    }
+static void sim_g2_feed(const uint8_t *b, size_t n, int mode) {   // bytes arriving from G2 (worker thread): mode 0 whole, 1 byte at a time, 3 random
+    size_t off = 0; while (off < n) { size_t k = mode == 0 ? n - off : mode == 1 ? 1 : 1 + rnd() % (n - off < 9 ? n - off : 9); hio_feed_g2(&HI, b + off, k); off += k; }
 }
+static void sim_flush(void) { for (int i = 0; i < 100000 && HI.txq.len > HI.txpos && !HI.tx_err; i++) hio_flush_tx(&HI); }
+
+// ------------------------------------------------------------------ T1: passthrough invariant over the captured session
+static void run_capture_plain(int rc, int sm, int rb) {
+    sim_setup(rc, sm, rb, 1, 777 + rc * 7 + sm * 13 + rb);
+    for (int i = 0; i < nev; i++) {
+        Ev *e = &evs[i];
+        if (e->is_send) { sim_game_send(S_ref.p + e->off, e->len); }
+        else { rb_add(&SM.kin, R_ref.p + e->off, e->len); sim_drain(); }
+        CHECK(!RL->rx_eng && !RL->tx_eng, "engaged with no G2 (event %d)", i);
+        if (fails > 20) return;
+    }
+    sim_drain(); sim_flush();
+    CHECK(SM.game_rx.len == R_ref.len && !memcmp(SM.game_rx.p, R_ref.p, R_ref.len), "passthrough RX bytes differ (modes %d/%d/%d): %zu vs %zu", rc, sm, rb, SM.game_rx.len, R_ref.len);
+    CHECK(SM.kout.len == S_ref.len && !memcmp(SM.kout.p, S_ref.p, S_ref.len), "passthrough TX bytes differ (modes %d/%d/%d): %zu vs %zu", rc, sm, rb, SM.kout.len, S_ref.len);
+    CHECK(HI.rxq.len == 0 && HI.txq.len == 0, "queues not empty in passthrough");
+    CHECK(SM.g2out.len == 0, "bytes emitted to G2 with no G2");
+}
+
+#include "tests_merge.inc"
+#include "tests_more.inc"
 
 int main(int argc, char **argv) {
-    if (argc >= 4 && !strcmp(argv[1], "dump")) { load(argv[2], atoi(argv[3])); printf("chunks=%d\n", nch); dump_stream(1); dump_stream(0); return 0; }
-    if (argc < 5) { puts("usage"); return 2; }
-    load(argv[1], atoi(argv[2]));   // host log: send = host->G1, recv = G1->host
-    printf("host log: %d chunks\n", nch);
-
-    // 1. framing: result identical regardless of how the stream is split
-    unsigned long long ref_digest = 0; long ref_frames = 0, ref_cmds = 0, ref_g1cmds = 0;
-    for (int mode = 0; mode < 5; mode++) {
-        Relay *R = (Relay *)malloc(sizeof *R); relay_init(R, NULL, emit_cb, log_cb);
-        nout = 0; R->g2_joined = 1;            // pretend G2 is live from the start (counters only)
-        R->have_hello = 1;
-        run_relay(R, mode, 1);
-        unsigned long long dig = 1469598103934665603ULL;
-        for (int i = 0; i < nout; i++) { for (uint32_t j = 0; j < outf[i].n; j++) { dig ^= outf[i].p[j]; dig *= 1099511628211ULL; } dig ^= 0xff; dig *= 1099511628211ULL; }
-        printf("split mode %d: frames_out=%d host_cmds=%llu g1_cmds=%llu seals_out=%llu digest=%016llx\n", mode, nout,
-               (unsigned long long)R->n_cmd_host, (unsigned long long)R->n_cmd_g1, (unsigned long long)R->n_seal_out, dig);
-        if (mode == 0) { ref_digest = dig; ref_frames = nout; ref_cmds = (long)R->n_cmd_host; ref_g1cmds = (long)R->n_cmd_g1; }
-        else { CHECK(dig == ref_digest, "digest differs for split mode %d", mode); CHECK(nout == ref_frames, "frame count differs"); }
-        CHECK(!R->host_out.bad && !R->g1_in.bad, "stream desync flagged");
-        CHECK(R->host_out.b.len == R->host_out.pos || 1, "");
-        if (mode == 0) {
-            // 2. invariants of the output stream
-            int64_t lastA = -1; uint32_t expect_seq = 0; int bad = 0; long ncmd = 0, nforeign = 0, nseal = 0;
-            int64_t maxcmd_tick = -1;
-            for (int i = 0; i < nout; i++) {
-                uint8_t *f = outf[i].p; uint32_t n = outf[i].n;
-                CHECK(f[0] != K_PING && f[0] != K_PONG, "Ping/Pong mirrored");
-                if (f[0] == K_START) { lastA = -1; expect_seq = 0; maxcmd_tick = -1; }
-                if (f[0] == K_SEAL) { int64_t A = (int64_t)rd64(f + 1); nseal++;
-                    if (A < lastA) { bad++; CHECK(0, "seal A went backwards %lld -> %lld at out #%d", (long long)lastA, (long long)A, i); }
-                    lastA = A; }
-                if (f[0] == K_CMD) {
-                    uint32_t seq = rd32(f + 9); int fo = (seq & FOREIGN_BIT) != 0; seq &= ~FOREIGN_BIT; ncmd++; nforeign += fo;
-                    int64_t t = (int64_t)rd64(f + 1);
-                    if (seq != expect_seq) { CHECK(0, "seq %u expected %u (out #%d)", seq, expect_seq, i); expect_seq = seq; }
-                    expect_seq++;
-                    if (t <= lastA) { CHECK(0, "Cmd tick %lld arrives after Seal A=%lld (out #%d)", (long long)t, (long long)lastA, i); }
-                    (void)maxcmd_tick;
-                    CHECK(n >= 17 && (uint64_t)rd32(f + 13) + 17 == n, "cmd frame length");
-                }
-            }
-            { int nmo = 0, nsp = 0, nre = 0, nrt = 0, nmoplain = 0; for (int i = 0; i < nout; i++) { uint8_t k = outf[i].p[0]; nmo += k == K_FOREIGN_MENU_OFF; nmoplain += k == K_MENU_OFF; nsp += k == K_SPEED; nre += k == K_RESUME; nrt += k == K_RETRY; }
-              printf("output kinds: foreign_menu_off=%d plain_menu_off(host-origin)=%d speed=%d resume=%d retry=%d\n", nmo, nmoplain, nsp, nre, nrt);
-              CHECK(nmo == (int)R->n_menuoff_g1, "foreign menu_off count"); }
-            printf("output check: cmds=%ld (foreign %ld) seals=%ld; expected cmds host=%ld g1=%ld (sum %ld)\n", ncmd, nforeign, nseal, ref_cmds, ref_g1cmds, ref_cmds + ref_g1cmds);
-            CHECK(ncmd == ref_cmds + ref_g1cmds, "cmd count mismatch");
-            CHECK(nforeign == ref_g1cmds, "foreign count mismatch");
-        }
-        for (int i = 0; i < nout; i++) free(outf[i].p);
-        free(R);
-    }
-
-    // 3. handshake + HASHCHECK + G2 Ping/Plan_Want, built from the same stream with G2 joining after Hello/Where/Rules are cached
-    {
-        Relay *R = (Relay *)malloc(sizeof *R); relay_init(R, NULL, emit_cb, log_cb); nout = 0; quiet = 0;
-        char lp[260]; snprintf(lp, sizeof lp, "%s", "relay-test-log.txt"); logfile = fopen(lp, "w");
-        // G2 hello before anything: must reject
-        uint8_t hello[] = { 0x15, 0, 0, 0, 1, 9, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 4, 0, 0, 0, 'G', 'u', 'e', 's', 't' };
-        hello[0] = 22;
-        relay_feed_g2_in(R, hello, 4);                       // header only (partial frame)
-        relay_feed_g2_in(R, hello + 4, sizeof hello - 4);
-        CHECK(R->g2_reject == 1, "G2 hello with no cache must be rejected");
-        relay_g2_reset(R); nout = 0;
-        run_relay(R, 3, 1);  // whole session passes with g2 not joined: no output at all
-        CHECK(nout == 0, "output while G2 not joined: %d", nout);
-        // caches filled by now; join
-        relay_s1_reset(R);   // forget all, then rebuild from the start of the capture up to the first Start
-        nout = 0;
-        int joined_at = -1; size_t n_before = 0; (void)n_before;
-        for (int i = 0; i < nch; i++) {
-            Chunk *c = &chunks[i];
-            if (c->is_send) relay_feed_host_out(R, c->d.p, c->d.len); else relay_feed_g1_in(R, c->d.p, c->d.len);
-            if (c->truncated) { if (c->is_send) feed_fix(&R->host_out, relay_feed_host_out, R); else feed_fix(&R->g1_in, relay_feed_g1_in, R); }
-            if (joined_at < 0 && R->have_where && R->have_rules && R->have_plan) {
-                joined_at = i;
-                // G2 Hello (byte-wise)
-                for (size_t j = 0; j < sizeof hello; j++) relay_feed_g2_in(R, hello + j, 1);
-                CHECK(R->g2_joined, "g2 not joined");
-                CHECK(nout >= 4 && outf[0].p[0] == K_HELLO && outf[1].p[0] == K_WHERE && outf[2].p[0] == K_RULES && outf[3].p[0] == K_PLAN, "handshake frame order wrong (nout=%d)", nout);
-                int n0 = nout;
-                uint8_t ping[] = { 9, 0, 0, 0, K_PING, 1, 2, 3, 4, 5, 6, 7, 8 }; relay_feed_g2_in(R, ping, sizeof ping);
-                CHECK(nout == n0 + 1 && outf[n0].p[0] == K_PONG && !memcmp(outf[n0].p + 1, ping + 5, 8), "pong echo");
-                uint8_t pw[] = { 1, 0, 0, 0, K_PLAN_WANT }; relay_feed_g2_in(R, pw, sizeof pw);
-                CHECK(nout == n0 + 2 && outf[n0 + 1].p[0] == K_PLAN, "plan_want reply");
-                uint8_t cm[] = { 17, 0, 0, 0, K_CMD, 0,0,0,0,0,0,0,0, 0,0,0,0, 0,0,0,0 }; int n1 = nout; relay_feed_g2_in(R, cm, sizeof cm);
-                CHECK(nout == n1, "G2 Cmd leaked into output");
-            }
-        }
-        // hash check: use hashes the host really sent; feed matching and one mismatching G2 hash
-        int ntest = 0;
-        for (int t = 0; t < 256 && ntest < 3; t++) { (void)t; }
-        // find two host hash ticks from the ring
-        int64_t ticks[2] = { -1, -1 }; uint64_t hh[2] = { 0, 0 }; int k = 0;
-        for (int i = 0; i < 256 && k < 2; i++) if (R->hostH[i].valid) { ticks[k] = R->hostH[i].tick; hh[k] = R->hostH[i].hash; k++; }
-        CHECK(k == 2, "expected host hashes in ring (got %d)", k);
-        if (k == 2) {
-            uint8_t hf[21]; wr32(hf, 17); hf[4] = K_HASH; wr64(hf + 5, (uint64_t)ticks[0]); wr64(hf + 13, hh[0]);
-            relay_feed_g2_in(R, hf, sizeof hf);
-            wr64(hf + 5, (uint64_t)ticks[1]); wr64(hf + 13, hh[1] ^ 1);
-            relay_feed_g2_in(R, hf, sizeof hf);
-            CHECK(R->match == 1 && R->mismatch == 1, "hashcheck counts match=%ld mismatch=%ld", R->match, R->mismatch);
-        }
-        printf("handshake joined at chunk %d, hostH checks ok\n", joined_at);
-        if (logfile) { fclose(logfile); logfile = NULL; }
-    }
-
-    // 4. guest2 receive side: foreign marking over awkward splits
-    {
-        for (int mode = 0; mode < 4; mode++) {
-            G2Rx *x = (G2Rx *)calloc(1, sizeof *x); x->logf = NULL;
-            uint8_t s[200]; int sn = 0;
-            #define PUTFRAME(...) do { uint8_t fr[] = { __VA_ARGS__ }; wr32(s + sn, sizeof fr); memcpy(s + sn + 4, fr, sizeof fr); sn += 4 + (int)sizeof fr; } while (0)
-            PUTFRAME(K_CMD, 5,0,0,0,0,0,0,0, 0,0,0,0, 1,0,0,0, 0xAA);                 // host cmd tick5 seq0 len1
-            PUTFRAME(K_CMD, 9,0,0,0,0,0,0,0, 1,0,0,0x80, 1,0,0,0, 0xBB);             // foreign tick9 seq1
-            PUTFRAME(K_START, 1,2,3,4,5,6,7,8, 0,0,0,0);
-            PUTFRAME(K_CMD, 9,0,0,0,0,0,0,0, 1,0,0,0x80, 1,0,0,0, 0xCC);             // foreign tick9 seq1 in new battle
-            uint8_t got[400]; int gn = 0; int off = 0; int start_seen_boundary = 0;
-            while (off < sn || 1) {
-                size_t k = off < sn ? pick(mode, sn - off) : 0; if (k) { g2rx_feed(x, s + off, k); off += (int)k; }
-                int r; while ((r = g2rx_take(x, got + gn, 3 + mode)) > 0) {
-                    gn += r;
-                    // a Start frame must end a delivery: after a delivered Start, nothing else in the same call
-                }
-                (void)start_seen_boundary;
-                if (off >= sn && gn >= sn) break;
-                if (off >= sn) { int r2 = g2rx_take(x, got + gn, 400 - gn); if (r2 <= 0) break; gn += r2; }
-            }
-            CHECK(gn == sn, "g2rx mode %d delivered %d of %d", mode, gn, sn);
-            // seq bit31 must be gone in delivered data, every frame whole
-            FrameAsm a; memset(&a, 0, sizeof a); fa_feed(&a, got, gn); const uint8_t *f; uint32_t n; int nf = 0, fe = 0;
-            while (fa_next(&a, &f, &n) == 1) { nf++; if (f[0] == K_CMD) { CHECK(!(rd32(f + 9) & FOREIGN_BIT), "bit31 still set"); fe++; } }
-            CHECK(nf == 4, "frames delivered %d", nf);
-            // foreign: first foreign (tick9,seq1) consumed once; second battle's: set was cleared at Start, so entry for new one must exist
-            // (marks were made at process time: 1st mark (9,1); Start pauses processing; 2nd mark (9,1) made after clear)
-            CHECK(g2rx_is_foreign(x, 9, 1) == 1, "mode %d: foreign (9,1) not found", mode);
-            CHECK(g2rx_is_foreign(x, 9, 1) == 0, "mode %d: foreign consumed twice", mode);
-            CHECK(g2rx_is_foreign(x, 5, 0) == 0, "mode %d: host cmd wrongly foreign", mode);
-            free(x);
-        }
-        printf("g2rx tests done\n");
-    }
-    // 4b. Menu_Off private kind: stripped, release action deferred until earlier frames were handed over
-    {
-        for (int mode = 0; mode < 4; mode++) {
-            G2Rx *x = (G2Rx *)calloc(1, sizeof *x);
-            uint8_t s[100]; int sn = 0;
-            PUTFRAME(K_CMD, 5,0,0,0,0,0,0,0, 0,0,0,0, 1,0,0,0, 0x02);
-            PUTFRAME(K_FOREIGN_MENU_OFF, 0x5a,3,0,0,0,0,0,0);
-            PUTFRAME(K_RESUME, 9,0,0,0,0,0,0,0);
-            uint8_t got[200]; int gn = 0, off = 0; int64_t mt = -1; int fired_at = -1;
-            for (int it = 0; it < 1000 && (off < sn || x->outq.len > x->opos || gn == 0); it++) {
-                int64_t t2; if (g2rx_pop_action(x, &t2)) { mt = t2; fired_at = gn; }   // start of a "recv call"
-                size_t k = off < sn ? pick(mode, sn - off) : 0; if (k) { g2rx_feed(x, s + off, k); off += (int)k; }
-                int r = g2rx_take(x, got + gn, 2 + mode); if (r > 0) gn += r;
-            }
-            { int64_t t2; if (g2rx_pop_action(x, &t2)) { mt = t2; fired_at = gn; } }
-            FrameAsm a; memset(&a, 0, sizeof a); fa_feed(&a, got, gn); const uint8_t *f; uint32_t n; int nf = 0, ok = 1;
-            while (fa_next(&a, &f, &n) == 1) { nf++; if (f[0] == K_FOREIGN_MENU_OFF || f[0] == K_MENU_OFF) ok = 0; }
-            CHECK(nf == 2 && ok, "mode %d: frames delivered %d (private kind must be stripped)", mode, nf);
-            CHECK(mt == 0x35a, "mode %d: release tick %lld", mode, (long long)mt);
-            CHECK(fired_at >= 22, "mode %d: release fired before the preceding Cmd frame was delivered (at %d)", mode, fired_at);
-            free(x);
-        }
-        printf("menu_off g2rx tests done\n");
-    }
-    // 5. synthetic host-origin Cmds interleaved with G1 Cmds: one counter, bit31 only on G1-origin, Start resets
-    {
-        Relay *R = (Relay *)malloc(sizeof *R); relay_init(R, NULL, emit_cb, log_cb); nout = 0; R->g2_joined = 1;
-        uint8_t hc[22]; wr32(hc, 18); hc[4] = K_CMD; wr64(hc + 5, 50); wr32(hc + 13, 7); wr32(hc + 17, 1); hc[21] = 0x55;
-        uint8_t gc[22]; memcpy(gc, hc, 22); wr64(gc + 5, 51); wr32(gc + 13, 0);
-        relay_feed_host_out(R, hc, 22); relay_feed_g1_in(R, gc, 22); wr32(hc + 13, 8); relay_feed_host_out(R, hc, 22);
-        CHECK(nout == 3, "synthetic cmd count %d", nout);
-        if (nout == 3) { CHECK(rd32(outf[0].p + 9) == 0 && rd32(outf[1].p + 9) == (1u | FOREIGN_BIT) && rd32(outf[2].p + 9) == 2, "synthetic seq/bit31: %u %u %u", rd32(outf[0].p + 9), rd32(outf[1].p + 9), rd32(outf[2].p + 9)); }
-        uint8_t st[4 + 13]; wr32(st, 13); st[4] = K_START; memset(st + 5, 0, 12); relay_feed_host_out(R, st, sizeof st); nout = 0;
-        relay_feed_host_out(R, hc, 22); CHECK(nout == 1 && rd32(outf[0].p + 9) == 0, "seq not reset after Start");
-        printf("synthetic host-cmd test done\n"); free(R);
-    }
-    printf(fails ? "RESULT: %d FAILURES\n" : "RESULT: ALL PASSED\n", fails);
+    if (argc < 3) { puts("usage: test.exe <host-log> <S1 socket>"); return 2; }
+    load(argv[1], atoi(argv[2])); build_ref();
+    printf("capture: %d chunks, %d events, host->G1 %zu bytes, G1->host %zu bytes\n", nch, nev, S_ref.len, R_ref.len);
+    run_all_tests();
+    printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks);
     return fails ? 1 : 0;
 }
-
-
-
-
 
