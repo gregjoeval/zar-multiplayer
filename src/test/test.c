@@ -1,4 +1,4 @@
-// Offline unit tests for relay.h (stage 4A) using the stage-3 captured three-instance session plus synthetic traffic.
+﻿// Offline unit tests for relay.h (stage 4A) using the stage-3 captured three-instance session plus synthetic traffic.
 // usage: test.exe <host-log> <S1-socket>      (e.g. test.exe ..\..\stage3\logs\zarhook-6156.log 2688)
 //        test.exe dump <log> <sock>
 #include "../relay.h"
@@ -158,6 +158,8 @@ static void run_capture_plain(int rc, int sm, int rb) {
 #include "tests_more.inc"
 #include "tests_pool3.inc"
 #include "tests_plan3.inc"
+#include "../bar7.h"
+#include "tests_bar7.inc"
 
 int main(int argc, char **argv) {
     if (argc < 3) { puts("usage: test.exe <host-log> <S1 socket>"); return 2; }

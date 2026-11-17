@@ -1,4 +1,4 @@
-// zarhook.dll (stage 4A) - Winsock logger + in-process three-player relay for the zombies-arent-real co-op experiment.
+﻿// zarhook.dll (stage 4A) - Winsock logger + in-process three-player relay for the zombies-arent-real co-op experiment.
 // ZAR_ROLE: unset/passive = log only (every hook calls the original unchanged);
 //           host   = relay: owns 127.0.0.1:27016 for guest 2, merges guest 1 + guest 2 into the host game's inbound stream,
 //                    rewrites the host->guest 1 stream, mirrors to guest 2; hooks lockstep_remote_cmd (sort-key patch);
@@ -15,6 +15,7 @@
 #include "MinHook.h"
 #include "relay.h"
 #include "pool3.h"
+#include "bar7.h"
 
 #define DUMP_CAP 256
 #define LINK_SEND_RVA 0x44BF0
@@ -966,6 +967,45 @@ static void p3_after_start(void) {
     logf_("POOL3 INIT at Start: I am %s (mine slot = %s); P_g2 = %s", pname(local), pname(local), g_p3.g2_src ? "built from G2's own loadout (stage 6)" : "exact copy of the Guest seat's fresh pool");
     p3_log_pools("INIT");
 }
+// ---- stage 7: the battle ability bar must show the LOCAL player's own abilities (bar7.h, analysis\bar-slot.md) ----
+#define RVA_BARFN 0x8BB20            // FUN_14008bb20: reconcile the 7-slot battle bar (0x6b7dd7) with the mine loadout levels (0x6b7b38)
+#define G_BAR_RVA 0x6b7dd7
+#define G_ITEM2TOOL_RVA 0x60b0c0     // Loadout_Item -> main.Tool
+static void bar_rd_lv(void *ud, int64_t *o) { (void)ud; memcpy(o, g_base + SL_LOADOUT(0), BAR7_LV * 8); }
+static void bar_wr_lv(void *ud, const int64_t *i) { (void)ud; memcpy(g_base + SL_LOADOUT(0), i, BAR7_LV * 8); }
+static void bar_reconcile(void *ud) { (void)ud; ((void (*)(void))(g_base + RVA_BARFN))(); }
+static int g_barfix_on = 1;          // ZAR_BARFIX=0 switches the repair off (the BAR log lines stay)
+static int bar_code_ok(void) {       // the exact bytes of FUN_14008bb20's first 0x120 bytes (FNV-64 of game-copy\zombies-arent-real.exe, computed offline)
+    static int state;                // 0 unknown, 1 ok, -1 mismatch
+    if (!state) { uint64_t h = 0; __try { h = fnv64(g_base + RVA_BARFN, 0x120); } __except (1) { h = 0; }
+        state = h == 0x8C3EDE7193D93BC4ULL ? 1 : -1;
+        if (state < 0) logf_("BAR fix DISABLED: FUN_14008bb20 differs from the build this was written for (fnv %016llx)", (unsigned long long)h); }
+    return state > 0;
+}
+static void bar_log(const char *role, const char *extra) {
+    uint8_t slots[BAR7_SLOTS], i2t[BAR7_LV], i2s[BAR7_LV]; int64_t lv[BAR7_LV]; float st[P3_NS]; char b[900];
+    memcpy(slots, g_base + G_BAR_RVA, sizeof slots); memcpy(i2t, g_base + G_ITEM2TOOL_RVA, sizeof i2t); bar_rd_lv(NULL, lv);
+    memcpy(st, g_base + SL_STOCK(0), sizeof st); i2s[0] = 8; for (int k = 1; k < BAR7_LV; k++) i2s[k] = g_base[0x60b74c + k - 1];
+    bar7_fmt(b, sizeof b, role, slots, lv, i2t, i2s, st, P3_NS);
+    logf_("%s%s%s", b, extra && extra[0] ? " " : "", extra ? extra : "");
+}
+static void bar_after_start(const int64_t pre[BAR7_LV]) {
+    const char *role = g_role == ROLE_HOST ? "host" : g_role == ROLE_GUEST ? (g_gidx == 2 ? "g2" : "g1") : "passive";
+    int64_t cur[BAR7_LV]; bar_rd_lv(NULL, cur);
+    if (memcmp(cur, pre, sizeof cur)) {                       // the pool install changed the mine levels: the game built the bar from the OTHER levels
+        char lb[500], lp[500]; plan3_lv_str(pre, lp, sizeof lp); plan3_lv_str(cur, lb, sizeof lb);
+        bar_log(role, "(the bar the game's own Start built, before the repair)");
+        logf_("BAR %s: mine loadout levels changed by the pool install: game's Start used levels{%s}; now levels{%s}", role, lp, lb);
+        if (!g_barfix_on) { logf_("BAR fix is OFF (ZAR_BARFIX=0)"); }
+        else if (!bar_code_ok()) { }
+        else {
+            Bar7Env e; e.ud = NULL; e.rd_lv = bar_rd_lv; e.wr_lv = bar_wr_lv; e.reconcile = bar_reconcile;
+            int r = bar7_fix(&e, pre);
+            logf_("BAR %s: repair %s", role, r == 0 ? "not needed" : r == 1 ? "done (the game's own bar reconcile FUN_14008bb20 re-run on the final mine levels)" : "done; the reconcile zeroed a level (bar full), the levels were put back so the pool image is unchanged");
+        }
+    }
+    bar_log(role, "");
+}
 static void hk_start(uint64_t id, void *payload, void *ctx) {
     p3_reset(&g_p3);
     if (g_role == ROLE_HOST && g_plan3_flag) {      // freeze G2's loadout decision now: the Start frame to the guests may be written before or after this function returns
@@ -974,7 +1014,10 @@ static void hk_start(uint64_t id, void *payload, void *ctx) {
         LeaveCriticalSection(&g_rcs);
     }
     o_start(id, payload, ctx);
+    int64_t bar_pre[BAR7_LV]; int bar_have = 0;
+    __try { bar_rd_lv(NULL, bar_pre); bar_have = 1; } __except (1) { }
     __try { p3_after_start(); } __except (1) { logf_("EXCEPTION in pool3 Start post-processing: pool3 off"); g_p3.broken = 1; g_p3.ready = 0; }
+    if (bar_have) __try { bar_after_start(bar_pre); } __except (1) { logf_("EXCEPTION in the BAR post-processing (bar left as the game built it)"); }
 }
 static void hk_myhash(void *ctx) {
     int on = g_p3.ready && !g_p3.broken;
@@ -1003,7 +1046,7 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     wchar_t *sl = wcsrchr(dir, L'\\'); if (sl) *sl = 0;
     wcscat(dir, L"\\logs");
 #ifdef PROXY_DBGHELP
-    wcscpy(dir, L"stage6\\logs");  // not the game's own logs folder
+    wcscpy(dir, L"stage7\\logs");  // not the game's own logs folder
 #endif
     CreateDirectoryW(dir, NULL);
     wchar_t path[MAX_PATH];
@@ -1015,7 +1058,7 @@ static DWORD WINAPI init_thread(LPVOID unused) {
     char exe8[MAX_PATH * 3], cmd8[4096];
     WideCharToMultiByte(CP_UTF8, 0, exe, -1, exe8, sizeof exe8, NULL, NULL);
     WideCharToMultiByte(CP_UTF8, 0, GetCommandLineW(), -1, cmd8, sizeof cmd8, NULL, NULL);
-    logf_("zarhook stage6 (pool3 + plan3 capable; stage 4 behaviour unless ZAR_POOL3=1; stage 5 behaviour unless ZAR_PLAN3=1) loaded pid=%lu exe=%s", GetCurrentProcessId(), exe8);
+    logf_("zarhook stage7 (pool3 + plan3 capable; stage 4 behaviour unless ZAR_POOL3=1; stage 5 behaviour unless ZAR_PLAN3=1) loaded pid=%lu exe=%s", GetCurrentProcessId(), exe8);
     logf_("cmdline=%s", cmd8);
     logf_("image base=%p", (void *)GetModuleHandleW(NULL));
     {   char rb[32] = {0}; GetEnvironmentVariableA("ZAR_ROLE", rb, sizeof rb - 1);
@@ -1051,6 +1094,8 @@ static DWORD WINAPI init_thread(LPVOID unused) {
         }
     }
 
+    {   char bb[8] = {0}; GetEnvironmentVariableA("ZAR_BARFIX", bb, sizeof bb - 1); g_barfix_on = bb[0] != '0';
+        if (g_p3_flag) logf_("BAR fix (stage 7): %s (ZAR_BARFIX=%s); a 'BAR local=..' line is logged at every battle Start", g_barfix_on ? "ON" : "OFF", bb[0] ? bb : "(unset, default on)"); }
     {   // stage 6: ZAR_PLAN3 (G2 takes part in planning). Off = exactly stage 5.
         char pb[8] = {0}; GetEnvironmentVariableA("ZAR_PLAN3", pb, sizeof pb - 1);
         g_plan3_flag = pb[0] == '1' && g_role != ROLE_PASSIVE;

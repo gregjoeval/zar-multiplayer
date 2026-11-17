@@ -1,4 +1,4 @@
-// included by test.c: randomized three-machine battles (sort-key consistency), transitions, hook corner cases, GRx
+﻿// included by test.c: randomized three-machine battles (sort-key consistency), transitions, hook corner cases, GRx
 #include <stdlib.h>
 #include "../pool3.h"
 static int G_P3, G_P3_MUTANT;                       // stage 5: attribution mode of the random battles (0 = stage 4 tags)
@@ -6,6 +6,7 @@ static int deploy_of(uint32_t id) { return ((id * 2654435761u) >> 7) % 3 != 0; }
 static long compare_orders_p3(long *groups, long *viol);
 static void t_pool3(void);
 static void t_plan3(void);
+static void t_bar7(void);
 
 // ------------------------------------------------------------------ machine views for the same-tick ordering test
 typedef struct { int64_t tick; int side; uint32_t key; uint32_t naive; uint32_t id; int dep, org; } Ent;
@@ -412,6 +413,7 @@ static void run_all_tests(void) {
     t_transitions(); t_corner(); t_grx(); t_misc();
     t_pool3();
     t_plan3();
+    t_bar7();
 }
 
 

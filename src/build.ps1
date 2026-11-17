@@ -1,4 +1,4 @@
-﻿# Stage 5: builds the proxy dbghelp.dll and copies it into game-copy (the copy only; never the Steam install).
+﻿# Stage 7: builds the proxy dbghelp.dll and copies it into game-copy (the copy only; never the Steam install).
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $bin  = 'tools\llvm-mingw\llvm-mingw-20261104-ucrt-x86_64\bin'
