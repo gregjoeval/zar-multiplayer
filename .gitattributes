@@ -1,0 +1,3 @@
+# The files in this repository have mixed line endings (some LF, some CRLF, a few mixed) and the
+# shipped DLLs are built byte-identically from them. Git must therefore never convert anything.
+* -text

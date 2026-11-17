@@ -1,0 +1,24 @@
+# Tools and the game copy are NOT part of the repository (get them with scripts\get-tools.ps1 / copy your own game folder)
+/tools/
+/game-copy/
+
+# Build output, packages, logs, captures, throwaway game copies
+out/
+dist/
+logs/
+capture/
+gc/
+gc18/
+*.exe
+*.dll
+*.o
+*.obj
+*.res
+*.pdb
+*.zip
+*.log
+
+# Test output files (written by the test scripts)
+src/test/out*.txt
+src/test/relay-test-log.txt
+reporttool/test/out/
