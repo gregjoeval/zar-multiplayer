@@ -5,6 +5,7 @@ static int G_P3, G_P3_MUTANT;                       // stage 5: attribution mode
 static int deploy_of(uint32_t id) { return ((id * 2654435761u) >> 7) % 3 != 0; }   // which synthetic commands count as Deploy (op 0)
 static long compare_orders_p3(long *groups, long *viol);
 static void t_pool3(void);
+static void t_plan3(void);
 
 // ------------------------------------------------------------------ machine views for the same-tick ordering test
 typedef struct { int64_t tick; int side; uint32_t key; uint32_t naive; uint32_t id; int dep, org; } Ent;
@@ -410,6 +411,7 @@ static void run_all_tests(void) {
     printf("T3b 40 battles with an idle (sealing-only) G2 done\n");
     t_transitions(); t_corner(); t_grx(); t_misc();
     t_pool3();
+    t_plan3();
 }
 
 

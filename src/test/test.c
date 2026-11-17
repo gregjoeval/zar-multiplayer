@@ -78,6 +78,7 @@ typedef struct {
     int recv_cap_mode, send_mode, rx_buf_mode; uint64_t rng; long nsend; int recv_eof; long wb_seen, send_calls, send_short;
 } Sim;
 static Sim SM; static Relay *RL; static HostIO HI;
+static int G_PLAN3_SETUP;     // stage 6: sim_setup sets RL->plan3_ok to this (0 = flag off = stage 5 behaviour)
 static FILE *logfile; static int quiet = 1;
 static char logbuf[1 << 16]; static size_t loglen;     // last log lines (for stall test)
 static void log_cb(void *ud, const char *fmt, ...) {
@@ -108,7 +109,7 @@ static void sim_setup(int recv_cap, int send_mode, int rxbuf, int allow_merge, u
     memset(&SM, 0, sizeof SM); SM.recv_cap_mode = recv_cap; SM.send_mode = send_mode; SM.rx_buf_mode = rxbuf; SM.rng = seed;
     RL = (Relay *)calloc(1, sizeof *RL); relay_init(RL, NULL, NULL, log_cb);
     hio_init(&HI, RL, NULL, sim_real_recv, sim_real_send, sim_emit_g2);
-    RL->allow_merge = allow_merge; RL->now_ms = 1000;
+    RL->allow_merge = allow_merge; RL->now_ms = 1000; RL->plan3_ok = G_PLAN3_SETUP;
 }
 static int sim_bufsize(void) { switch (SM.rx_buf_mode) { case 1: return 1; case 2: return 7; case 3: return 1 + (int)(rnd() % 40); default: return 16384; } }
 static char gbuf[16384];
@@ -156,6 +157,7 @@ static void run_capture_plain(int rc, int sm, int rb) {
 #include "tests_merge.inc"
 #include "tests_more.inc"
 #include "tests_pool3.inc"
+#include "tests_plan3.inc"
 
 int main(int argc, char **argv) {
     if (argc < 3) { puts("usage: test.exe <host-log> <S1 socket>"); return 2; }

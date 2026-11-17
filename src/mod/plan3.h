@@ -1,0 +1,166 @@
+// plan3.h - stage 6: pure helpers for planning (Plan / Plan_Edit / Start text, loadout lines, edit-counter translation, G2 loadout formula).
+// No Windows, no game memory: used by relay.h / zarhook.c and by test\.
+//
+// Wire layouts [decompiled: 2B3960 case 0xd-0xf, coop_plan_send 3238D0, coop_plan_edit_send 319140; confirmed on captured frames]:
+//   Plan      (13, host -> guest) : [13][u32 plan revision][u32 ack][u32 klen][key][u8 refused][u32 tlen][text]
+//   Plan_Edit (14, guest -> host) : [14][u32 edit counter ][u32 0  ][u32 klen][key][u8 flag   ][u32 tlen][text]
+//   Plan_Want (15)                : same shape, empty text
+// Plan_Edit text = "money = N\n" + 19 x "item = i level\n" (the SENDING guest's own money and loadout) + diff lines "+ p ..." / "- p ..." / "+ g ..."
+// Plan text      = "money = N\n" + 19 x "item = i level\n" (the HOST's money/loadout) + board lines "p ..." / "g ..."   (no gitem / gmoney lines)
+// Start text     = Plan-style text + 19 x "gitem = i level\n" (host record of the guest loadout, 0x6c7fa0) + "gmoney = N\n"   [decompiled: coop_try_start 2DFB10]
+#ifndef PLAN3_H
+#define PLAN3_H
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
+
+#define PL_N 19
+#define K_P3_LOADOUT 0xF8       // private frame host DLL -> both guest DLLs, in-stream ahead of Start: [0xF8][u8 mode (0 none, 1 levels)][u8 0][19 x i64 levels]
+#define P3_LOADOUT_LEN (3 + PL_N * 8)
+
+typedef struct { uint32_t a, b; const uint8_t *key; uint32_t klen; uint8_t flag; const uint8_t *text; uint32_t tlen; } PlanFr;
+// 1 = well formed with NO trailing bytes (the layout above); the game itself tolerates trailing bytes, we do not rewrite what we cannot parse exactly
+static int plan_parse(const uint8_t *f, uint32_t n, PlanFr *o) {
+    memset(o, 0, sizeof *o);
+    if (n < 18) return 0;
+    uint32_t kl = (uint32_t)f[9] | (uint32_t)f[10] << 8 | (uint32_t)f[11] << 16 | (uint32_t)f[12] << 24;
+    if (kl > 0x100000u || (uint64_t)n < 18u + kl) return 0;
+    uint32_t tl = (uint32_t)f[14 + kl] | (uint32_t)f[15 + kl] << 8 | (uint32_t)f[16 + kl] << 16 | (uint32_t)f[17 + kl] << 24;
+    if (tl > 0x100000u || (uint64_t)n != 18u + kl + tl) return 0;
+    o->a = (uint32_t)f[1] | (uint32_t)f[2] << 8 | (uint32_t)f[3] << 16 | (uint32_t)f[4] << 24;
+    o->b = (uint32_t)f[5] | (uint32_t)f[6] << 8 | (uint32_t)f[7] << 16 | (uint32_t)f[8] << 24;
+    o->key = f + 13; o->klen = kl; o->flag = f[13 + kl]; o->text = f + 18 + kl; o->tlen = tl;
+    return 1;
+}
+typedef struct { uint8_t *p; size_t len, cap; } PBuf;
+static void pb_add(PBuf *b, const void *d, size_t n) {
+    if (!n) return;
+    if (b->len + n > b->cap) { size_t nc = b->cap ? b->cap : 256; while (nc < b->len + n) nc *= 2; uint8_t *np = (uint8_t *)realloc(b->p, nc); if (!np) return; b->p = np; b->cap = nc; }
+    memcpy(b->p + b->len, d, n); b->len += n;
+}
+static void pb_u32(PBuf *b, uint32_t v) { uint8_t x[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) }; pb_add(b, x, 4); }
+static void pb_free(PBuf *b) { free(b->p); b->p = NULL; b->len = b->cap = 0; }
+// frame body (kind + fields), NOT length prefixed
+static void plan_build(PBuf *o, uint8_t kind, uint32_t a, uint32_t b, const uint8_t *key, uint32_t kl, uint8_t flag, const uint8_t *text, uint32_t tl) {
+    o->len = 0; pb_add(o, &kind, 1); pb_u32(o, a); pb_u32(o, b); pb_u32(o, kl); pb_add(o, key, kl); pb_add(o, &flag, 1); pb_u32(o, tl); pb_add(o, text, tl);
+}
+
+// ---- text lines -----------------------------------------------------------------------------------------------------------------
+typedef struct {
+    int64_t lv[PL_N]; uint32_t mask;          // `item = i level` lines seen (bit i), last one wins (the game's loop does the same)
+    int has_money; int64_t money;
+    int n_item, n_money, n_gitem, n_gmoney, n_board, n_diff_add, n_diff_del, n_other;
+    int stripped;                              // lines removed from the output
+} PlanLines;
+static int pl_is_sp(uint8_t c) { return c == ' ' || c == '\t'; }
+static const uint8_t *pl_skip(const uint8_t *p, const uint8_t *e) { while (p < e && pl_is_sp(*p)) p++; return p; }
+static int pl_int(const uint8_t **pp, const uint8_t *e, int64_t *v) {
+    const uint8_t *p = pl_skip(*pp, e); int neg = 0; int64_t x = 0; int nd = 0;
+    if (p < e && *p == '-') { neg = 1; p++; }
+    while (p < e && *p >= '0' && *p <= '9') { x = x * 10 + (*p - '0'); p++; nd++; if (nd > 18) return 0; }
+    if (!nd) return 0;
+    *pp = p; *v = neg ? -x : x; return 1;
+}
+static int pl_starts(const uint8_t *s, const uint8_t *e, const char *w) { size_t n = strlen(w); return (size_t)(e - s) >= n && !memcmp(s, w, n); }
+// Classify and (optionally) strip the loadout/money lines of a plan text. Line grammar as the game reads it [decompiled 306410 item loop, 35C660, 34C0C0]:
+//   "item" <sp>+ "=" <int idx> <int level>       (306410 tests the prefix "item " then looks for '=' and splits the remainder into exactly 2 numbers)
+//   "money" "=" <int>                            ("money = %v" written by coop_plan_blob / coop_plan_diff)
+// Everything else is kept byte for byte. strip=1 removes item/money lines (and only those) from the output text; out may be NULL.
+static void plan_text_scan(const uint8_t *t, uint32_t n, int strip, PBuf *out, PlanLines *pl) {
+    memset(pl, 0, sizeof *pl);
+    uint32_t i = 0;
+    while (i < n) {
+        uint32_t j = i; while (j < n && t[j] != '\n') j++;
+        uint32_t jt = j < n ? j + 1 : j;                       // include the terminator in the kept bytes
+        const uint8_t *s = t + i, *e = t + j; if (e > s && e[-1] == '\r') e--;
+        int drop = 0;
+        if (e - s >= 2 && (pl_starts(s, e, "p ") || pl_starts(s, e, "g "))) pl->n_board++;
+        else if (e - s >= 2 && pl_starts(s, e, "+ ")) pl->n_diff_add++;
+        else if (e - s >= 2 && pl_starts(s, e, "- ")) pl->n_diff_del++;
+        else if (e - s > 5 && pl_starts(s, e, "item ")) {
+            const uint8_t *p = s + 4; p = pl_skip(p, e); int64_t idx = 0, lvl = 0; int ok = 0;
+            if (p < e && *p == '=') { p++; if (pl_int(&p, e, &idx) && pl_int(&p, e, &lvl)) { p = pl_skip(p, e); ok = p == e; } }
+            if (ok && idx >= 0 && idx < PL_N) { pl->lv[idx] = lvl; pl->mask |= 1u << idx; pl->n_item++; drop = strip; }
+            else pl->n_other++;
+        } else if (pl_starts(s, e, "gitem")) pl->n_gitem++;
+        else if (pl_starts(s, e, "gmoney")) pl->n_gmoney++;
+        else if (pl_starts(s, e, "money")) {
+            const uint8_t *p = s + 5; p = pl_skip(p, e); int64_t v = 0;
+            if (p < e && *p == '=') { p++; const uint8_t *q = p; if (pl_int(&q, e, &v)) { q = pl_skip(q, e); if (q == e) { pl->has_money = 1; pl->money = v; pl->n_money++; drop = strip; goto done; } } }
+            pl->n_other++;
+        } else pl->n_other++;
+    done:
+        if (drop) pl->stripped++; else if (out) pb_add(out, t + i, jt - i);
+        i = jt;
+    }
+}
+#define PL_ALL_ITEMS ((1u << PL_N) - 1u)
+
+// ---- edit-counter merging (host side) ---------------------------------------------------------------------------------------------
+// Both guests number their Plan_Edits 1,2,3,... independently (global 0x6c7ecc, reset per planning session). The host game keeps ONE counter space
+// (ack = max counter seen, every accepted AND refused edit raises it) and each guest merges its pending diff once ack >= its own counter, so the host
+// DLL gives every edit that reaches the game a fresh merged id and translates the Plan's ack per recipient.
+typedef struct { uint32_t merged, orig; uint8_t g; } PMapEnt;
+typedef struct {
+    int inited; uint32_t next;            // next merged id
+    uint32_t last_orig[3];                // last original counter seen per guest (index 1, 2)
+    uint32_t base_g1;                     // G1's counters up to here were sent un-renumbered (identity region) before the map was started
+    PMapEnt m[1024]; uint32_t n;          // n = number of entries ever added (ring)
+    uint32_t prev_ack;                    // host ack of the previous Plan (for attributing a batch's refusal)
+} PMap;
+static void pm_reset(PMap *p) { memset(p, 0, sizeof *p); }
+static void pm_init(PMap *p, uint32_t g1_last, uint32_t host_ack) {
+    uint32_t base = g1_last > host_ack ? g1_last : host_ack;
+    p->inited = 1; p->next = base + 1; p->base_g1 = g1_last; p->last_orig[1] = g1_last; p->prev_ack = host_ack;
+}
+static uint32_t pm_add(PMap *p, unsigned g, uint32_t orig) {
+    uint32_t id = p->next++; PMapEnt *e = &p->m[p->n++ & 1023]; e->merged = id; e->orig = orig; e->g = (uint8_t)g; if (g < 3) p->last_orig[g] = orig; return id;
+}
+// ack the guest g must see for host ack A: original counter of g's LAST edit whose merged id <= A; none -> G1 identity region (min(A, base_g1)), G2 -> 0
+static uint32_t pm_translate(const PMap *p, unsigned g, uint32_t A) {
+    uint32_t cnt = p->n < 1024 ? p->n : 1024;
+    for (uint32_t k = 0; k < cnt; k++) {
+        const PMapEnt *e = &p->m[(p->n - 1 - k) & 1023];
+        if (e->g == g && e->merged <= A) return e->orig;
+    }
+    return g == 1 ? (A < p->base_g1 ? A : p->base_g1) : 0;
+}
+// did guest g have an edit with prev < merged <= A (i.e. in the batch this Plan answers)?
+static int pm_in_batch(const PMap *p, unsigned g, uint32_t prev, uint32_t A) {
+    if (g == 1 && (A < p->base_g1 ? A : p->base_g1) > prev) return 1;      // identity region: G1 counters up to base_g1 were forwarded un-renumbered, one per counter value
+    uint32_t cnt = p->n < 1024 ? p->n : 1024;
+    for (uint32_t k = 0; k < cnt; k++) { const PMapEnt *e = &p->m[(p->n - 1 - k) & 1023]; if (e->g == g && e->merged > prev && e->merged <= A) return 1; }
+    return 0;
+}
+
+// ---- frame description for full dumps ---------------------------------------------------------------------------------------------
+// text slice of a Plan / Plan_Edit / Plan_Want (13/14/15) or Start (7: [7][u64 id][u32 len][text]) frame
+static int frame_text(const uint8_t *f, uint32_t n, const uint8_t **t, uint32_t *tl) {
+    if (n >= 1 && (f[0] == 13 || f[0] == 14 || f[0] == 15)) { PlanFr p; if (plan_parse(f, n, &p)) { *t = p.text; *tl = p.tlen; return 1; } return 0; }
+    if (n >= 13 && f[0] == 7) { uint32_t l = (uint32_t)f[9] | (uint32_t)f[10] << 8 | (uint32_t)f[11] << 16 | (uint32_t)f[12] << 24; if (13u + l <= n) { *t = f + 13; *tl = l; return 1; } }
+    return 0;
+}
+
+// ---- G2's own loadout -> stock block: the game's formula (Start FUN_1402e62b0 partner init, decompiled lines 375-446; same code feeds both seats) ----
+// stock[s] (s = Stock_Item 0..38, enum values are the identity): the Loadout_Item k whose stock index i2s[k] == s decides it:
+//   level < 1 -> 0 ; Police (k=1) -> max(level,1) * max(police_per_level,1) ; cooldown[k] <= 0 -> max(charges[k],1) * level ; else 1.0
+//   stock indices that no loadout item maps to stay 0; cheat flag: every mapped stock index = 1e6.
+typedef struct { int64_t police; float one; float cooldown[PL_N]; int64_t charges[PL_N]; uint8_t i2s[PL_N]; int cheat; } P3Cfg;
+#define P3_STOCK_N 39
+static void p3_stock_from_levels(const P3Cfg *c, const int64_t lv[PL_N], float st[P3_STOCK_N]) {
+    int mapped[P3_STOCK_N]; for (int i = 0; i < P3_STOCK_N; i++) { st[i] = 0.f; mapped[i] = 0; }
+    for (int k = 0; k < PL_N; k++) {
+        unsigned s = c->i2s[k]; if (s >= P3_STOCK_N) continue;
+        mapped[s] = 1; float v = 0.f;
+        if (lv[k] >= 1) {
+            if (k == 1) { int64_t a = lv[1] < 1 ? 1 : lv[1], b = c->police < 1 ? 1 : c->police; v = (float)(a * b); }
+            else if (c->cooldown[k] <= 0.0f) { int64_t ch = c->charges[k] < 1 ? 1 : c->charges[k]; v = (float)(ch * lv[k]); }
+            else v = c->one;
+        }
+        st[s] = v;
+    }
+    if (c->cheat) for (int s = 0; s < P3_STOCK_N; s++) if (mapped[s]) st[s] = 1000000.0f;
+}
+#endif

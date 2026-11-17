@@ -16,6 +16,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include "plan3.h"
 
 #define P3_N 19      // loadout items
 #define P3_NS 39     // Stock_Item entries (the hashed part)
@@ -71,6 +72,7 @@ typedef struct P3 {
     int in_tick, nest, exec_pool, hash_open, saved_part;
     PoolImg stor[3], snap;
     uint64_t n_exec[3], n_tick_third, n_place, n_hash, n_swap;
+    int g2_src;   /* 0 = copy of the Guest seat, 1 = built from G2's own loadout (stage 6) */
     int viol_logged, lenient, pre_mine, pre_part;   /* lenient (ZAR_POOL3_STRICT=0): a failed image comparison is only logged */
 } P3;
 
@@ -115,21 +117,45 @@ static void p3_place(P3 *s, int mid, int pid) {
     s->env.wr(s->env.ud, 0, &s->stor[mid]); s->env.wr(s->env.ud, 1, &s->stor[pid]);
     s->mine_cur = mid; s->part_cur = pid; s->n_place++;
 }
-// G2's initial pool: an exact copy of the Guest seat's freshly initialised pool. Drop-in point for a separate G2 loadout (stage 6).
+// G2's initial pool. Stage 5: an exact copy of the Guest seat's freshly initialised pool. Stage 6: when the host's decision (the private LOADOUT frame, or the
+// host's own frozen decision) says "G2 loadout = levels", the pool is built from G2's own levels with the game's own Start formula (plan3.h), after the formula
+// has been checked bit-for-bit against what the game itself just built for BOTH seats on this machine. Any doubt => the stage 5 copy (and a loud log line).
+typedef struct { int use; int64_t lv[P3_N]; const P3Cfg *cfg; } P3G2Spec;
 static void p3_make_g2_pool(const PoolImg *guest, PoolImg *out) { *out = *guest; }
+// 1 = the formula reproduces both seats' stock blocks exactly (and the seats' recharge/spent counters are zero, as the formula assumes)
+static int p3_formula_selftest(const P3Cfg *c, const PoolImg *h, const PoolImg *g, char *note, size_t nn, int *weak) {
+    const PoolImg *seat[2] = { h, g }; const char *nm[2] = { "host seat", "guest seat" }; int nz = 0;
+    for (int i = 0; i < 2; i++) {
+        float st[P3_NS]; p3_stock_from_levels(c, seat[i]->loadout, st);
+        for (int k = 0; k < P3_N; k++) { if (seat[i]->loadout[k]) nz++; if (seat[i]->rech[k] != 0 || seat[i]->spent[k] != 0.0f) { snprintf(note, nn, "%s: recharge/spent counter [%d] is not zero at Start", nm[i], k); return 0; } }
+        for (int s = 0; s < P3_NS; s++) if (memcmp(&st[s], &seat[i]->stock[s], 4)) { snprintf(note, nn, "%s: stock[%d] formula=%g game=%g (loadout level of the item=%lld)", nm[i], s, (double)st[s], (double)seat[i]->stock[s], (long long)0); return 0; }
+    }
+    *weak = nz == 0; snprintf(note, nn, "formula reproduces the host seat and the guest seat exactly (%d non-zero loadout levels checked%s)", nz, nz ? "" : "; WEAK: both seats are empty");
+    return 1;
+}
 
 // called after the game's Start (FUN_1402e62b0) finished: slots hold (mine, partner) = (host,guest) on the host, (guest,host) on guests
-static void p3_init(P3 *s, int local) {
+static void p3_init2(P3 *s, int local, const P3G2Spec *spec) {
     PoolImg m, p, h, g;
     s->env.rd(s->env.ud, 0, &m); s->env.rd(s->env.ud, 1, &p);
     if (local == POOL_H) { h = m; g = p; } else { g = m; h = p; }
     s->local = local; s->broken = 0; s->viol_logged = 0;
     s->stor[POOL_H] = h; s->stor[POOL_G1] = g; p3_make_g2_pool(&g, &s->stor[POOL_G2]);
+    s->g2_src = 0;
+    if (spec && spec->use && spec->cfg) {
+        char note[300]; int weak = 0;
+        if (p3_formula_selftest(spec->cfg, &h, &g, note, sizeof note, &weak)) {
+            PoolImg o; memset(&o, 0, sizeof o); memcpy(o.loadout, spec->lv, sizeof o.loadout); p3_stock_from_levels(spec->cfg, spec->lv, o.stock);
+            s->stor[POOL_G2] = o; s->g2_src = 1;
+            P3LOG(s, "PLAN3 P_g2 built from G2's own loadout: %s", note);
+        } else P3LOG(s, "PLAN3 P_g2 FALLBACK to a copy of the Guest seat: the game's Start formula could not be verified on this machine (%s). The other machines may differ -> POOL3CHECK will show it", note);
+    } else if (spec) P3LOG(s, "PLAN3 P_g2 = copy of the Guest seat (the host's decision: none / no G2 loadout)");
     int part = local == POOL_H ? POOL_G1 : POOL_H;
     s->env.wr(s->env.ud, 0, &s->stor[local]); s->env.wr(s->env.ud, 1, &s->stor[part]);
     s->mine_cur = local; s->part_cur = part; s->nest = s->in_tick = s->hash_open = 0; s->ready = 1;
     memset(s->n_exec, 0, sizeof s->n_exec); s->n_tick_third = s->n_place = s->n_hash = s->n_swap = 0;
 }
+static void p3_init(P3 *s, int local) { p3_init2(s, local, NULL); }
 
 static void p3_stock_of(P3 *s, int id, float out[P3_NS]) {
     PoolImg t;
