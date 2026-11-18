@@ -1,15 +1,31 @@
-# Stage 8: builds the proxy dbghelp.dll and copies it into game-copy (the copy only; never the Steam install).
+# build.ps1 - builds the two DLLs of the co-op mod from the sources in this folder. Relative paths only; nothing is installed anywhere.
+#   -Out    output folder (default: .\out)  ->  <Out>\dbghelp.dll (the loader) and <Out>\zar-coop.dll (the mod)
+#   -Cc     the C compiler: llvm-mingw's x86_64-w64-mingw32-clang (default: that name on PATH; or set ZAR_CC to a full path)
+# The resource compiler (llvm-windres, same folder as the compiler) is found next to -Cc, or on PATH.
+# The build embeds no build paths (compiled from this folder with relative names, -ffile-prefix-map) and no timestamps, so the same sources + compiler give identical files.
+param([string]$Out = '', [string]$Cc = $env:ZAR_CC)
 $ErrorActionPreference = 'Stop'
-$here = $PSScriptRoot
-$root = Split-Path (Split-Path $here -Parent) -Parent
-$bin  = Join-Path $root 'tools\llvm-mingw\llvm-mingw-20261104-ucrt-x86_64\bin'
-$mh   = Join-Path $root 'tools\minhook\minhook-1.3.4'
-$cc   = Join-Path $bin 'x86_64-w64-mingw32-clang.exe'
-$out  = "$here\dbghelp.dll"
-& $cc -O2 -static -shared -DPROXY_DBGHELP -o $out "$here\zarhook.c" `
-    "$mh\src\buffer.c" "$mh\src\hook.c" "$mh\src\trampoline.c" "$mh\src\hde\hde64.c" `
-    -I"$mh\include" -I"$here" -lws2_32 -fms-extensions -Wno-incompatible-pointer-types-discards-qualifiers
-if ($LASTEXITCODE -ne 0) { throw 'dbghelp.dll proxy build failed' }
-if ($env:ZAR_NO_INSTALL -eq '1') { 'built only (ZAR_NO_INSTALL=1): not copied to game-copy' } else { Copy-Item $out (Join-Path $root 'game-copy\dbghelp.dll') -Force }
-Get-Item $out | Format-Table Name,Length
-
+if ($Cc -eq '') { $Cc = 'x86_64-w64-mingw32-clang' }
+if ($Out -eq '') { $Out = Join-Path $PSScriptRoot 'out' }
+$null = New-Item -ItemType Directory -Force $Out
+$Out = (Resolve-Path $Out).Path
+if (Test-Path -LiteralPath $Cc) { $env:PATH = (Split-Path (Resolve-Path $Cc).Path -Parent) + ';' + $env:PATH }
+Push-Location $PSScriptRoot
+try {
+    $obj = Join-Path $Out '_obj'; $null = New-Item -ItemType Directory -Force $obj
+    $cc = if (Test-Path -LiteralPath $Cc) { (Resolve-Path $Cc).Path } else { $Cc }
+    $rc = 'x86_64-w64-mingw32-windres'
+    & $rc -O coff -i 'loader\loader.rc' -o "$obj\loader.res.o"; if ($LASTEXITCODE -ne 0) { throw 'loader resource build failed' }
+    & $rc -O coff -i 'mod\mod.rc' -o "$obj\mod.res.o"; if ($LASTEXITCODE -ne 0) { throw 'mod resource build failed' }
+    $common = @('-O2', '-ffile-prefix-map=.=src', '-Wl,--no-insert-timestamp', '-Wl,--build-id=none')
+    # the loader: no C runtime at all (tiny; its whole source is loader\loader.c)
+    & $cc @common -s -shared -nostdlib -ffreestanding -fno-builtin '-Wl,-e,DllMain' -o "$Out\dbghelp.dll" 'loader\loader.c' "$obj\loader.res.o" -lkernel32
+    if ($LASTEXITCODE -ne 0) { throw 'loader build failed' }
+    # the mod
+    $mh = 'minhook'
+    & $cc @common -static -shared -o "$Out\zar-coop.dll" 'mod\zarhook.c' "$mh\src\buffer.c" "$mh\src\hook.c" "$mh\src\trampoline.c" "$mh\src\hde\hde64.c" "$obj\mod.res.o" `
+        "-I$mh\include" -Imod -lws2_32 -fms-extensions -Wno-incompatible-pointer-types-discards-qualifiers
+    if ($LASTEXITCODE -ne 0) { throw 'zar-coop.dll build failed' }
+    Remove-Item -Recurse -Force $obj
+} finally { Pop-Location }
+Get-Item "$Out\dbghelp.dll", "$Out\zar-coop.dll" | Select-Object Name, Length | Format-Table -AutoSize

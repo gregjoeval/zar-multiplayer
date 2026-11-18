@@ -1,36 +1,45 @@
-; zar.ini - optional settings for the co-op DLL (dbghelp.dll proxy). Put this file next to the DLL (the game copy folder).
-; Environment variables (ZAR_*) override these values. Lines starting with ';' or '#' are comments. Unknown keys are ignored.
+; zar.ini - settings of the co-op mod. This file lives in <game folder>\mods\zar-coop\ (Setup.cmd creates it). Lines starting with ';' or '#' are comments.
+; Everything not listed in your zar.ini has the default shown here. Change a setting, save, start the game again.
 
-; role: host | guest | passive (passive = log only). Env: ZAR_ROLE
-role = passive
+; role: off | host | guest.   off = the mod does NOTHING (the game runs exactly as if it were not installed).  (default: off)
+;   host  = you host the co-op game; guests connect to your PC.
+;   guest = you join a host: set host = (and key =) below.
+;   passive = developer option: only logs network traffic.
+role = off
 
-; guest only: address of the host PC for the DLL's own connections (control channel). Default: the address given to --coop-join, else 127.0.0.1. Env: ZAR_HOST
+; guest only: the address of the host PC (IP address or name, without a port). Default: 127.0.0.1 (this PC)
 ;host = 192.168.1.20
 
-; host only: address the DLL's two listeners bind to. Default 127.0.0.1 = this PC only (nobody on the network can connect).
-; 0.0.0.0 or a LAN address makes them reachable from other machines: then set a key below. Env: ZAR_BIND
+; host only: who may connect to the mod's two extra listeners. 127.0.0.1 = this PC only (nobody on the network). 0.0.0.0 = other PCs may connect: then set a key.
 ;bind = 127.0.0.1
 
-; ports. game_port is the game's own (27015, you pass it to --coop-host / --coop-join; informational). Extra guests (2..7) join with --coop-join <host>:<data_port>;
-; guest 1 joins <host>:<game_port>. Every guest's DLL also connects to <host>:<control_port>. Env: ZAR_GAME_PORT, ZAR_DATA_PORT, ZAR_CTL_PORT
+; shared key (max 64 characters, no spaces). If the host sets one, every guest needs the same. It is a door lock, NOT encryption (it is sent as plain text).
+;key = my-secret
+
+; ports (TCP). Everybody must use the same values. The host PC must be reachable on all three.
+; game_port = the game's own co-op port. data_port = extra guests (2..7). control_port = the mod's handshake. Defaults:
 ;game_port = 27015
 ;data_port = 27016
 ;control_port = 27017
 
-; shared session key (max 64 bytes). If set on the host, every guest must have the same key or its DLL handshake is refused. Sent unencrypted. Env: ZAR_KEY
-;key = my-secret
-
-; window title label (default HOST / GUEST n). Env: ZAR_LABEL
+; window title label (default: HOST / GUEST n)
 ;label =
 
-; log folder (relative paths are relative to this folder). Default: zar-logs next to the DLL. Env: ZAR_LOG_DIR
-;log_dir = zar-logs
+; features, all ON by default when role is host or guest. Every player must have the same values (they fall back together when someone differs).
+; pool3: every player has their own battle-ability pool.  plan3: extra guests take part in planning (needed for more than 2 guests).
+; barfix: the battle bar shows the local player's own abilities.  pool3_strict = 0: log a failed state check and continue instead of switching pool3 off.
+; no_merge = 1: extra guests can only watch.
+;pool3 = 1
+;plan3 = 1
+;barfix = 1
+;pool3_strict = 1
+;no_merge = 0
 
-; feature flags (same meaning as stage 7; all machines must agree, they fall back together on any disagreement)
-; pool3: every player has their own battle-ability pool. pool3_strict=0: log a failed image comparison and continue. plan3: extra guests take part in planning
-; (needed for more than 2 guests). barfix: battle bar shows the local player's abilities. no_merge=1: extra guests can only spectate.
-pool3 = 0
-pool3_strict = 1
-plan3 = 0
-barfix = 1
-no_merge = 0
+; debug = 1 writes very detailed per-packet logs (large; only for bug hunting). Default 0: only short one-line events are logged.
+;debug = 0
+
+; where the logs go (relative to this folder). Default: logs. At most 12 log files / 40 MB are kept (oldest deleted at start).
+;log_dir = logs
+
+; developer override: link = 1 or 2 forces "guest 1 (game port)" / "extra guest (data port)" instead of letting the host decide (default: auto).
+;link = auto

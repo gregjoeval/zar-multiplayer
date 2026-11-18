@@ -1,7 +1,7 @@
 // Offline unit tests for relay.h (stage 4A) using the stage-3 captured three-instance session plus synthetic traffic.
 // usage: test.exe <host-log> <S1-socket>      (e.g. test.exe ..\..\stage3\logs\zarhook-6156.log 2688)
 //        test.exe dump <log> <sock>
-#include "../relay.h"
+#include "../mod/relay.h"
 #include <ctype.h>
 #include <time.h>
 
@@ -159,8 +159,9 @@ static void run_capture_plain(int rc, int sm, int rb) {
 #include "tests_pool3.inc"
 #include "tests_plan3.inc"
 #include "tests_n.inc"
-#include "../bar7.h"
+#include "../mod/bar7.h"
 #include "tests_bar7.inc"
+#include "tests_s9.inc"
 
 int main(int argc, char **argv) {
     if (argc < 3) { puts("usage: test.exe <host-log> <S1 socket>"); return 2; }
@@ -168,6 +169,7 @@ int main(int argc, char **argv) {
     printf("capture: %d chunks, %d events, host->G1 %zu bytes, G1->host %zu bytes\n", nch, nev, S_ref.len, R_ref.len);
     run_all_tests();
     t_n_all();
+    t_s9_all();
     printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks);
     return fails ? 1 : 0;
 }

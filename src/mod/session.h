@@ -36,7 +36,7 @@ static int ctl_parse_hello(const uint8_t *f, uint32_t n, CtlHello *h) {
     if (n < 18 || f[0] != K_P3_HELLO) return 0;
     size_t kl = f[17];
     if (kl > KEY_MAX || n != 18 + kl) return 0;
-    if ((f[1] != 1 && f[1] != 2) || f[2] > 1 || f[3] > 1 || f[8] > 1) return 0;
+    if (f[1] > 2 || f[2] > 1 || f[3] > 1 || f[8] > 1) return 0;      // link 0 = auto (stage 9): the host picks the link and answers with K_P3_SLOT
     h->link = f[1]; h->want = f[2]; h->ok = f[3]; h->tag = rd32(f + 4); h->plan = f[8]; h->nonce = rd64(f + 9); h->keylen = kl; memcpy(h->key, f + 18, kl);
     return 1;
 }
@@ -65,6 +65,21 @@ static int ctl_parse_assign(const uint8_t *f, uint32_t n, CtlAssign *a) {
     if (a->idx) { if (f[4] < 1 || f[4] > NG_MAX || a->idx > f[4]) return 0; a->maxg = f[4]; } else a->reason = f[4];
     return 1;
 }
+// K_P3_SLOT (stage 9): the host's answer to a hello with link 0. link 1 = connect the game to the host's game port, 2 = to the DLL data port, 0 = no slot (reason 1 full, 2 wrong key, 3 busy: ask again)
+#define SLOT_FULL 1
+#define SLOT_BADKEY 2
+#define SLOT_BUSY 3
+#define G1_WAIT_MS 20000        // a reserved guest-1 link whose game has not connected within this time no longer holds up the other guests
+static uint32_t ctl_enc_slot(uint8_t *f, int link, int reason_or_count, int port) { f[0] = K_P3_SLOT; f[1] = 1; f[2] = (uint8_t)link; f[3] = (uint8_t)reason_or_count; f[4] = (uint8_t)(port & 255); f[5] = (uint8_t)((port >> 8) & 255); return 6; }
+typedef struct { int link, reason, count, port; } CtlSlot;
+static int ctl_parse_slot(const uint8_t *f, uint32_t n, CtlSlot *s) {
+    memset(s, 0, sizeof *s);
+    if (n != 6 || f[0] != K_P3_SLOT || f[1] != 1 || f[2] > 2) return 0;
+    int port = f[4] | f[5] << 8;
+    if (f[2] == 0) { if (f[3] < 1 || f[3] > 3 || port != 0) return 0; s->reason = f[3]; }
+    else { if (f[3] > NG_MAX || port < 1) return 0; s->count = f[3]; s->port = port; }
+    s->link = f[2]; return 1;
+}
 typedef struct { int present[NG_MAX + 1]; char name[NG_MAX + 1][NAME_MAX + 1]; int count; } Roster;
 static uint32_t roster_enc(uint8_t *f, const Roster *r) {       // f: 2 + (NG_MAX+1) * (2 + NAME_MAX)
     uint32_t k = 2; int c = 0;
@@ -89,13 +104,14 @@ static int roster_parse(const uint8_t *f, uint32_t n, Roster *r) {
     return k == n;
 }
 // ---- guest-side control state (what the host told this guest) ----
-typedef struct { int have_assign, idx, count, maxg, refused, reason, mode_final, mode_val; Roster roster; int have_roster; unsigned roster_ver; } GCtl;
+typedef struct { int have_assign, idx, count, maxg, refused, reason, mode_final, mode_val; Roster roster; int have_roster; unsigned roster_ver; int slot_ver, slot_link, slot_reason, slot_port, slot_count; } GCtl;
 static int gctl_frame(GCtl *g, const uint8_t *f, uint32_t n) {       // 1 = ok, 0 = malformed (drop the control connection)
     if (n < 1) return 0;
     if (f[0] == K_P3_MODE) { if (n != 3 || f[1] > 1 || f[2] > 1) return 0; g->mode_val = f[2]; if (f[1]) g->mode_final = 1; return 1; }
     if (f[0] == K_P3_ASSIGN) { CtlAssign a; if (!ctl_parse_assign(f, n, &a)) return 0; g->have_assign = 1; g->refused = a.idx == 0; g->idx = a.idx; g->count = a.count; g->maxg = a.maxg; g->reason = a.reason; return 1; }
     if (f[0] == K_P3_ROSTER) { Roster r; if (!roster_parse(f, n, &r)) return 0; g->roster = r; g->have_roster = 1; g->roster_ver++; return 1; }
-    return 1;      // unknown kinds from a newer host are ignored
+    if (f[0] == K_P3_SLOT) { CtlSlot s; if (!ctl_parse_slot(f, n, &s)) return 0; g->slot_link = s.link; g->slot_reason = s.reason; g->slot_port = s.port; g->slot_count = s.count; g->slot_ver++; return 1; }
+    return 1;     // unknown kinds from a newer host are ignored
 }
 
 // ---- host-side session table ----
@@ -116,6 +132,9 @@ typedef struct Session {
     struct { int used; int pre_ok; uint64_t nonce; int bound; int64_t t0; } x[NG_MAX + 1];                  // extra guests' data links, indexed by guest index (2..)
     struct { int used; int hello; int bound_idx; int pending; uint64_t nonce; int link; int64_t t0; CtlHello h; } c[CTL_SLOTS];   // control links
     int64_t now_ms;
+    int s1_up;                                 // the host game's connection to guest 1 (S1) exists (set by the glue)
+    int game_port, data_port;                  // ports told to guests in K_P3_SLOT (set by the glue)
+    int64_t g1_t0;                             // when the current guest-1 link was bound
     unsigned roster_sent_ver; uint8_t roster_last[2 + (NG_MAX + 1) * (2 + NAME_MAX)]; uint32_t roster_last_n;
     uint64_t n_refused, n_dropped_malformed, n_bad_key;
 } Session;
@@ -130,6 +149,17 @@ static int sess_connected(const Session *S, int idx) {            // is guest id
 }
 static int sess_count(const Session *S) { int n = 0; for (int g = 1; g <= NG_MAX; g++) n += sess_connected(S, g); return n; }
 static int sess_g1_slot(const Session *S) { for (int i = 0; i < CTL_SLOTS; i++) if (S->c[i].used && S->c[i].bound_idx == 1) return i; return -1; }
+// stage 9: which link does a guest that did not say (hello link 0) get? 1 = the game's own port (guest 1), 2 = the DLL data port (extra guest),
+// 0 = none now (*reason = SLOT_FULL or SLOT_BUSY). Guest 1 goes first: while a guest-1 link is reserved but its game is not connected yet, others are told to ask again.
+static int sess_pick_link(const Session *S, int64_t now_ms, int *reason) {
+    int g1 = sess_g1_slot(S) >= 0;
+    if (!g1 && !S->s1_up) return 1;
+    if (g1 && !S->s1_up && now_ms - S->g1_t0 < G1_WAIT_MS) { *reason = SLOT_BUSY; return 0; }
+    int used = 0; for (int g = 2; g <= NG_MAX; g++) used += S->x[g].used != 0;
+    for (int i = 0; i < CTL_SLOTS; i++) if (S->c[i].used && S->c[i].hello && S->c[i].pending && S->c[i].link == 2) used++;
+    if (used >= NG_MAX - 1) { *reason = SLOT_FULL; return 0; }
+    return 2;
+}
 // a new data connection arrived: reserve the lowest free guest index (2..NG_MAX); 0 = none free (connection limit) -> caller closes it
 static int sess_data_accept(Session *S, int64_t now_ms) {
     S->now_ms = now_ms;
@@ -143,6 +173,7 @@ static void sess_send_assign(Session *S, int cs, int idx) {
 }
 static void sess_bind(Session *S, int cs, int idx) {
     S->c[cs].bound_idx = idx; S->c[cs].pending = 0;
+    if (idx == 1) S->g1_t0 = S->now_ms;
     if (idx >= 2) S->x[idx].bound = 1;
     const CtlHello *h = &S->c[cs].h;
     if (S->env.neg) S->env.neg(S->env.ud, idx, 1, h->want, h->ok, h->tag, h->plan);
@@ -183,7 +214,23 @@ static int sess_ctl_frame(Session *S, int cs, const uint8_t *f, uint32_t n) {
     if (!S->c[cs].hello) {
         CtlHello h;
         if (!ctl_parse_hello(f, n, &h)) { S->n_dropped_malformed++; SLOG(S, "SESSION: control link %d: first frame is not a valid hello (kind %u, %u bytes): dropped", cs, f[0], n); return 0; }
-        if (S->keylen && !ct_eq(h.key, h.keylen, S->key, S->keylen)) { S->n_bad_key++; SLOG(S, "SESSION: control link %d presented a wrong/missing session key: dropped", cs); return 0; }
+        if (S->keylen && !ct_eq(h.key, h.keylen, S->key, S->keylen)) {
+            S->n_bad_key++; SLOG(S, "SESSION: control link %d presented a wrong/missing session key: dropped", cs);
+            if (h.link == 0) { uint8_t a[8]; uint32_t k = ctl_enc_slot(a, 0, SLOT_BADKEY, 0); S->env.ctl_send(S->env.ud, cs, a, k); }
+            return 0;
+        }
+        if (h.link == 0) {        // stage 9: the guest does not say whether it is the first one: the host picks and tells it which port its game must connect to
+            int reason = 0, pl = sess_pick_link(S, S->now_ms, &reason);
+            if (!pl) {
+                uint8_t a[8]; uint32_t k = ctl_enc_slot(a, 0, reason, 0); S->env.ctl_send(S->env.ud, cs, a, k);
+                if (reason == SLOT_FULL) S->n_refused++;
+                SLOG(S, "SLOT: control link %d gets no slot now (%s)", cs, reason == SLOT_FULL ? "all guest slots in use" : "guest 1 is still joining: asked to retry");
+                return 0;
+            }
+            h.link = pl;
+            uint8_t a[8]; uint32_t k = ctl_enc_slot(a, pl, sess_count(S), pl == 1 ? S->game_port : S->data_port); S->env.ctl_send(S->env.ud, cs, a, k);
+            SLOG(S, "SLOT: control link %d gets link %d (%s, port %d)", cs, pl, pl == 1 ? "guest 1: the game's own port" : "extra guest: the DLL data port", pl == 1 ? S->game_port : S->data_port);
+        }
         S->c[cs].hello = 1; S->c[cs].h = h; S->c[cs].nonce = h.nonce; S->c[cs].link = h.link;
         if (h.link == 1) {
             if (sess_g1_slot(S) >= 0) { SLOG(S, "SESSION: a second guest-1 control link: refused"); S->n_refused++; uint8_t a[8]; uint32_t k = ctl_enc_assign(a, 0, sess_count(S), 1); S->env.ctl_send(S->env.ud, cs, a, k); return 0; }

@@ -1,6 +1,6 @@
-// included by test.c: stage 8 tests for N guests (N = 1 .. NG_MAX): merge/ordering model, pool bookkeeping, plan merge + ack, READY gate, LOADOUT frame, join/leave,
+﻿// included by test.c: stage 8 tests for N guests (N = 1 .. NG_MAX): merge/ordering model, pool bookkeeping, plan merge + ack, READY gate, LOADOUT frame, join/leave,
 // session handshake / index assignment, and fuzz-style tests of every DLL-side parser. Uses the real Relay with a capturing emitter (HostIO is covered by the older tests).
-#include "../session.h"
+#include "../mod/session.h"
 
 static uint64_t NR_rs = 1;
 static uint32_t nr(uint32_t m) { NR_rs = NR_rs * 6364136223846793005ULL + 1442695040888963407ULL; return m ? (uint32_t)((NR_rs >> 33) % m) : 0; }

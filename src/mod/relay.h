@@ -39,12 +39,13 @@ static const char *kind_name(unsigned k) {
 }
 
 // DLL control channel (separate connection guest DLL -> host DLL, default port 27017; never touches a game stream). All frames: u32 len, kind, body.
-#define K_P3_HELLO  0x30  // guest->host: u8 link(1 = game link S1, 2 = DLL data link), u8 want, u8 verified, u32 tag, u8 plan, u64 nonce, u8 keylen, key[keylen]
+#define K_P3_HELLO  0x30  // guest->host: u8 link(0 = auto: the host picks and answers with K_P3_SLOT, 1 = game link S1, 2 = DLL data link), u8 want, u8 verified, u32 tag, u8 plan, u64 nonce, u8 keylen, key[keylen]
 #define K_P3_MODE   0x31  // host->guest: u8 final, u8 mode
 #define K_P3_HASH   0x32  // guest->host: u64 tick, u8 pool (2..NG_MAX), u64 hash of that pool's 39 stock floats
 #define K_P3_FAULT  0x33  // guest->host: u8 code (informational)
 #define K_P3_ROSTER 0x34  // host->guest: u8 count, count x (u8 idx (0 = host), u8 namelen, name)
 #define K_P3_ASSIGN 0x35  // host->guest: u8 ver=1, u8 idx (0 = refused), u8 guests now connected, u8 NG_MAX (reason code in idx 0 case: byte 3)
+#define K_P3_SLOT   0x36  // host->guest (answer to a hello with link 0 = auto): u8 ver=1, u8 link (1 = game port, 2 = DLL data port, 0 = no slot), u8 reason (link 0: 1 full, 2 wrong key, 3 busy: retry) or guests connected, u16 LE port to connect the game to
 #define K_X_JOIN    0xF9  // preamble: first frame on the DLL data link, guest DLL -> host DLL: u8 ver=1, u64 nonce, u8 keylen, key[keylen]
 #define K_FOREIGN_MENU_OFF 0xF5
 #define K_ORIGIN 0xF7

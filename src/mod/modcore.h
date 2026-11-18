@@ -1,0 +1,160 @@
+// modcore.h (stage 9) - pure (no Windows API) helpers of zar-coop.dll, unit-tested offline (test\tests_s9.inc):
+//   * settings: zar.ini parsing + environment overrides + defaults (role off unless the file says otherwise)
+//   * synthesis of the game's --coop-host / --coop-join arguments from the settings
+//   * what goes into the log file (verbose per-packet traffic only with debug = 1) and log-file rotation planning
+#ifndef MODCORE_H
+#define MODCORE_H
+#include <stdint.h>
+#include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include <ctype.h>
+#include <wchar.h>
+
+enum { ROLE_PASSIVE = 0, ROLE_HOST = 1, ROLE_GUEST = 2, ROLE_OFF = 3 };
+#ifndef KEY_MAX
+#define KEY_MAX 64
+#endif
+
+typedef struct {
+    char role[16], host[128], bind[64], label[64], key[KEY_MAX + 1], logdir_s[520];
+    int role_id, role_known, data_port, ctl_port, game_port, pool3, strict, plan3, barfix, no_merge, debug, link;   // link: 0 = auto (host assigns), 1 / 2 = forced (development)
+    int bind_loopback; unsigned long bind_addr;       // network order (set by the Windows glue)
+    wchar_t logdir[260]; char logdir8[780];
+    char join_host[128]; int join_port;              // --coop-join <addr>:<port> given by the player on the command line, if any
+    char src[20][24];                                // where each value came from (for the log): env / ini / default
+} Cfg;
+
+// environment lookup supplied by the caller: returns 1 and fills out if the variable is set and not empty
+typedef int (*EnvFn)(const char *name, char *out, size_t n);
+
+// ---- zar.ini: "key = value" per line, ';' or '#' at the start of a line = comment, [sections] ignored, value may be in double quotes ----
+static int ini_find(const char *ini, const char *key, char *out, size_t n) {
+    if (!ini) return 0;
+    for (const char *p = ini; *p;) {
+        const char *e = strchr(p, '\n'); size_t ll = e ? (size_t)(e - p) : strlen(p);
+        char ln[512]; if (ll >= sizeof ln) ll = sizeof ln - 1; memcpy(ln, p, ll); ln[ll] = 0; p = e ? e + 1 : p + strlen(p);
+        char *s = ln; while (*s == ' ' || *s == '\t' || *s == '\r') s++;
+        if (*s == ';' || *s == '#' || !*s || *s == '[') continue;
+        char *eq = strchr(s, '='); if (!eq) continue;
+        char *ke = eq; while (ke > s && (ke[-1] == ' ' || ke[-1] == '\t')) ke--; *ke = 0;
+        if (_stricmp(s, key)) continue;
+        char *v = eq + 1; while (*v == ' ' || *v == '\t') v++; size_t vl = strlen(v); while (vl && (v[vl - 1] == ' ' || v[vl - 1] == '\t' || v[vl - 1] == '\r')) v[--vl] = 0;
+        if (vl >= 2 && v[0] == '"' && v[vl - 1] == '"') { v[vl - 1] = 0; v++; }
+        strncpy(out, v, n - 1); out[n - 1] = 0; return 1;
+    }
+    return 0;
+}
+static int mc_str(Cfg *c, EnvFn envf, const char *ini, int slot, const char *env, const char *key, const char *def, char *out, size_t n) {   // env > ini > default; 1 = set explicitly
+    char b[512];
+    if (envf && envf(env, b, sizeof b)) { strncpy(out, b, n - 1); out[n - 1] = 0; strcpy(c->src[slot], "env"); return 1; }
+    if (ini_find(ini, key, b, sizeof b)) { strncpy(out, b, n - 1); out[n - 1] = 0; strcpy(c->src[slot], "ini"); return 1; }
+    strncpy(out, def, n - 1); out[n - 1] = 0; strcpy(c->src[slot], "default"); return 0;
+}
+static int mc_int(Cfg *c, EnvFn envf, const char *ini, int slot, const char *env, const char *key, int def, int lo, int hi) {
+    char b[64], dd[24]; snprintf(dd, sizeof dd, "%d", def); mc_str(c, envf, ini, slot, env, key, dd, b, sizeof b);
+    char *e; long v = strtol(b, &e, 10); if (e == b || *e || v < lo || v > hi) { v = def; strcpy(c->src[slot], "default (bad value ignored)"); } return (int)v;
+}
+static int role_parse(const char *s, int *known) {      // unknown text = off (never guess a role that opens sockets)
+    *known = 1;
+    if (!_stricmp(s, "off")) return ROLE_OFF;
+    if (!_stricmp(s, "host")) return ROLE_HOST;
+    if (!_stricmp(s, "guest") || !_stricmp(s, "guest1") || !_stricmp(s, "guest2")) return ROLE_GUEST;
+    if (!_stricmp(s, "passive")) return ROLE_PASSIVE;
+    *known = 0; return ROLE_OFF;
+}
+static int flag_on(const char *b, int def_on) { return def_on ? b[0] != '0' : b[0] == '1'; }
+// Fills c from the ini text (may be NULL) and the environment. Defaults: role off; with role host/guest pool3, plan3 and barfix are ON, debug OFF.
+// Keys / environment: role ZAR_ROLE, host ZAR_HOST, bind ZAR_BIND, data_port ZAR_DATA_PORT, control_port ZAR_CTL_PORT, game_port ZAR_GAME_PORT, label ZAR_LABEL, key ZAR_KEY,
+// log_dir ZAR_LOG_DIR, pool3 ZAR_POOL3, pool3_strict ZAR_POOL3_STRICT, plan3 ZAR_PLAN3, barfix ZAR_BARFIX, no_merge ZAR_NO_MERGE, debug ZAR_DEBUG, link ZAR_LINK (auto|1|2).
+static void modcfg_load(Cfg *c, const char *ini, EnvFn envf, const char *cmdline_join_host, int cmdline_join_port) {
+    memset(c, 0, sizeof *c); char b[64];
+    mc_str(c, envf, ini, 0, "ZAR_ROLE", "role", "off", c->role, sizeof c->role);
+    c->role_id = role_parse(c->role, &c->role_known);
+    if (cmdline_join_host) { strncpy(c->join_host, cmdline_join_host, sizeof c->join_host - 1); c->join_port = cmdline_join_port; }
+    mc_str(c, envf, ini, 1, "ZAR_HOST", "host", c->join_host[0] ? c->join_host : "127.0.0.1", c->host, sizeof c->host);
+    if (!strcmp(c->src[1], "default") && c->join_host[0]) strcpy(c->src[1], "--coop-join");
+    mc_str(c, envf, ini, 2, "ZAR_BIND", "bind", "127.0.0.1", c->bind, sizeof c->bind);
+    c->data_port = mc_int(c, envf, ini, 3, "ZAR_DATA_PORT", "data_port", 27016, 1, 65535);
+    c->ctl_port = mc_int(c, envf, ini, 4, "ZAR_CTL_PORT", "control_port", 27017, 1, 65535);
+    c->game_port = mc_int(c, envf, ini, 5, "ZAR_GAME_PORT", "game_port", 27015, 1, 65535);
+    mc_str(c, envf, ini, 6, "ZAR_LABEL", "label", "", c->label, sizeof c->label);
+    mc_str(c, envf, ini, 7, "ZAR_KEY", "key", "", c->key, sizeof c->key);
+    mc_str(c, envf, ini, 8, "ZAR_POOL3", "pool3", "1", b, sizeof b); c->pool3 = flag_on(b, 1);
+    mc_str(c, envf, ini, 9, "ZAR_POOL3_STRICT", "pool3_strict", "1", b, sizeof b); c->strict = flag_on(b, 1);
+    mc_str(c, envf, ini, 10, "ZAR_PLAN3", "plan3", "1", b, sizeof b); c->plan3 = flag_on(b, 1);
+    mc_str(c, envf, ini, 11, "ZAR_BARFIX", "barfix", "1", b, sizeof b); c->barfix = flag_on(b, 1);
+    mc_str(c, envf, ini, 12, "ZAR_NO_MERGE", "no_merge", "0", b, sizeof b); c->no_merge = flag_on(b, 0);
+    mc_str(c, envf, ini, 13, "ZAR_LOG_DIR", "log_dir", "", c->logdir_s, sizeof c->logdir_s);
+    mc_str(c, envf, ini, 14, "ZAR_DEBUG", "debug", "0", b, sizeof b); c->debug = flag_on(b, 0);
+    mc_str(c, envf, ini, 15, "ZAR_LINK", "link", "auto", b, sizeof b); c->link = b[0] == '1' ? 1 : b[0] == '2' ? 2 : 0;
+}
+
+// dotted-quad IPv4 literal -> address bytes in network order (as in_addr.s_addr on a little-endian host); 1 = ok
+static int ipv4_parse(const char *s, unsigned long *out) {
+    unsigned v[4]; int n = 0; const char *p = s;
+    while (n < 4) {
+        if (!isdigit((unsigned char)*p)) return 0;
+        unsigned x = 0; int d = 0; while (isdigit((unsigned char)*p)) { x = x * 10 + (unsigned)(*p - '0'); if (++d > 3 || x > 255) return 0; p++; }
+        v[n++] = x; if (n < 4) { if (*p != '.') return 0; p++; }
+    }
+    if (*p) return 0;
+    *out = (unsigned long)(v[0] | v[1] << 8 | v[2] << 16 | (unsigned long)v[3] << 24); return 1;
+}
+// ---- command-line synthesis ----
+static int cmd_has_coop(const char *cl) { return cl && (strstr(cl, "--coop-host") || strstr(cl, "--coop-join")); }
+static int host_text_ok(const char *h) {              // IPv4 literal / host name / bracket-free text only: nothing that could alter the argument split
+    size_t n = strlen(h); if (!n || n > 120) return 0;
+    for (size_t i = 0; i < n; i++) { char ch = h[i]; if (!(isalnum((unsigned char)ch) || ch == '.' || ch == '-' || ch == '_')) return 0; }
+    return 1;
+}
+// text to APPEND to the game's command line (starts with a space), or "" when nothing is to be added: role is not host/guest, the player already
+// passed --coop-host / --coop-join themselves, or the settings are unusable. Returns the length of the suffix.
+static size_t args_suffix(int role, const char *host, int game_port, const char *orig_cmdline, char *out, size_t cap) {
+    out[0] = 0;
+    if (role != ROLE_HOST && role != ROLE_GUEST) return 0;
+    if (cmd_has_coop(orig_cmdline)) return 0;
+    if (game_port < 1 || game_port > 65535) return 0;
+    int k;
+    if (role == ROLE_HOST) k = snprintf(out, cap, " --coop-host %d", game_port);
+    else { if (!host_text_ok(host)) return 0; k = snprintf(out, cap, " --coop-join %s:%d", host, game_port); }
+    if (k < 0 || (size_t)k >= cap) { out[0] = 0; return 0; }
+    return (size_t)k;
+}
+
+// ---- log policy ----
+enum { LC_DROP = 0, LC_KEEP = 1, LC_SAMPLE = 2 };
+static int has_any(const char *m, const char *const *w) { for (; *w; w++) if (strstr(m, *w)) return 1; return 0; }
+static int has_prefix_any(const char *m, const char *const *w) { for (; *w; w++) if (!strncmp(m, *w, strlen(*w))) return 1; return 0; }
+// Class of one log message (text without the time stamp). KEEP = one-line diagnostic events (always written), SAMPLE = periodic check lines that say MATCH (the
+// caller keeps the first few and every 500th), DROP = per-packet / per-command / per-frame detail (written only with debug = 1).
+static int log_class(const char *m) {
+    static const char *const kw[] = { "MISMATCH", "VIOLATION", "EXCEPTION", "WARN", "FAIL", "REFUSED", "refused", "DISABLED", "disabled", "NOT active", "NOT installed", "NOT SENT",
+        "FALLBACK", "cannot", "error", "dropped", "STALL", "rejected", "LEADERBOARD", "SKIPPED", "NOT queued", "desync", "bypassed", "lost", NULL };
+    static const char *const pre[] = { "SESSION", "ROSTER", "SUMMARY", "CONFIG", "role=", "zarhook", "ARGS", "SLOT", "LOG ", "POOL3 enabled", "POOL3 INIT", "POOL3 runtime", "POOL3 strict", "POOL3 CTL", "POOL3 swap self-test",
+        "POOL3 hooks", "POOL3 HASH", "PLAN3 flag", "PLAN3 loadouts", "PLAN3 G2 loadout at Start", "PLAN3 P_g2", "PLAN3: planning paths", "PLAN3 LOADOUT frame NOT", "RX path", "TX path", "RELAY: S1",
+        "DLL data listener", "DLL control listener", "hook ", "MH_", "host:", "control channel", "GRX: game socket", "GRX: join preamble", "GRX: connection closed", "window label", "NAME ", "cmdline", "image base",
+        "BAR ", "G1 relay", "G2 relay", "G3 relay", "G4 relay", "G5 relay", "G6 relay", "G7 relay", "guest:", "lockstep_", "link_send", "scan:", "multi", "MENU_OFF_FIXUP", NULL };
+    if (has_any(m, kw) || has_prefix_any(m, pre)) return LC_KEEP;
+    if ((!strncmp(m, "HASHCHECK", 9) || !strncmp(m, "POOLCHECK", 9)) && strstr(m, "MATCH")) return LC_SAMPLE;
+    return LC_DROP;
+}
+static int sample_keep(unsigned long n) { return n <= 3 || n % 500 == 0; }       // n counts from 1
+
+// ---- log rotation: which existing log files to delete so that (with room for the one about to be created) at most max_keep files and max_bytes remain.
+// Newest files are kept first. del[i] = 1 for files to delete. Returns how many.
+typedef struct { int64_t mtime; uint64_t size; } LogFile;
+static int logrot_plan(const LogFile *f, int n, int max_keep, uint64_t max_bytes, unsigned char *del) {
+    int used[512]; int cnt = 0; uint64_t bytes = 0; int dels = 0;
+    if (n > 512) n = 512;
+    for (int i = 0; i < n; i++) { used[i] = 0; del[i] = 1; }
+    for (int round = 0; round < n; round++) {
+        int best = -1; for (int i = 0; i < n; i++) if (!used[i] && (best < 0 || f[i].mtime > f[best].mtime)) best = i;
+        used[best] = 1;
+        if (cnt + 1 < max_keep && bytes + f[best].size <= max_bytes) { del[best] = 0; cnt++; bytes += f[best].size; }
+    }
+    for (int i = 0; i < n; i++) dels += del[i];
+    return dels;
+}
+#endif

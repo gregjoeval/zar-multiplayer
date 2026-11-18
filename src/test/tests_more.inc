@@ -1,6 +1,6 @@
-// included by test.c: randomized three-machine battles (sort-key consistency), transitions, hook corner cases, GRx
+﻿// included by test.c: randomized three-machine battles (sort-key consistency), transitions, hook corner cases, GRx
 #include <stdlib.h>
-#include "../pool3.h"
+#include "../mod/pool3.h"
 static int G_P3, G_P3_MUTANT;                       // stage 5: attribution mode of the random battles (0 = stage 4 tags)
 static int deploy_of(uint32_t id) { return ((id * 2654435761u) >> 7) % 3 != 0; }   // which synthetic commands count as Deploy (op 0)
 static long compare_orders_p3(long *groups, long *viol);

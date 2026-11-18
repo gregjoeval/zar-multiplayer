@@ -1,0 +1,28 @@
+#include <winver.h>
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION 9,0,0,0
+PRODUCTVERSION 9,0,0,0
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_DLL
+FILESUBTYPE VFT2_UNKNOWN
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Zombies Aren't Real co-op mod (host + up to 7 guests), loaded by the dbghelp.dll loader\0"
+      VALUE "ProductName", "Zombies Aren't Real co-op mod\0"
+      VALUE "FileVersion", "9.0\0"
+      VALUE "ProductVersion", "9.0\0"
+      VALUE "OriginalFilename", "zar-coop.dll\0"
+      VALUE "InternalName", "zar-coop\0"
+      VALUE "Comments", "Unofficial fan mod, not from the game's developers. Does nothing unless role = host or guest in zar.ini. See WHAT-IT-DOES.txt.\0"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0409, 0x04B0
+  END
+END

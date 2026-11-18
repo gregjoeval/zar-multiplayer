@@ -1,0 +1,40 @@
+WHAT THE CO-OP MOD DOES  (one page, factual; version @@MODVER@@)
+================================================================
+
+FILES
+  <game folder>\dbghelp.dll                    the LOADER (4-5 KB). Copied there by Setup.cmd from mods\zar-coop\loader\.
+  <game folder>\mods\zar-coop\zar-coop.dll     the MOD.
+  <game folder>\mods\zar-coop\zar.ini          your settings.   ...\logs\  the mod's logs.   ...\src\  all source.
+Nothing else is installed. No registry entries, no services, no scheduled tasks, no firewall/router/Windows settings.
+No game file is modified (the exe and steam_api64.dll stay byte-identical; the game's own folders are not written by the mod).
+
+THE LOADER (src\loader\loader.c, about 60 lines)
+The game imports one function from dbghelp.dll (MiniDumpWriteDump, for crash dumps). Windows loads a dbghelp.dll found next to the exe before the one in
+System32, so a file with that name and export is loaded at start-up. Ours (a) forwards MiniDumpWriteDump to the real System32\dbghelp.dll, and (b) loads
+mods\zar-coop\zar-coop.dll if it exists and mods\zar-coop\DISABLED does not. It has no hooks, opens no sockets, writes no files, starts no threads.
+
+THE MOD
+role = off (the default, also when zar.ini is missing): the mod reads zar.ini, writes ONE line to logs\zar-coop-off.txt and does nothing else: no hooks, no
+sockets, no threads, no import-table changes. The game behaves as unmodified.
+role = host / guest: then the mod
+  - supplies the start-up arguments --coop-host <port> / --coop-join <host>:<port> (unless you passed them yourself) by making the exe's two GetCommandLine
+    import slots (its own import table, data only) return the command line plus these arguments;
+  - hooks (MinHook, in-process, function entry points) the Winsock calls send/recv/sendto/recvfrom/WSASend/WSARecv/connect/WSAConnect/accept/bind/listen/closesocket,
+    and a few game functions (the lockstep command queue, battle start, the ability-pool swap, the state hash) after checking their exact bytes; a game version
+    it does not recognise leaves the game functions unhooked and the features off;
+  - guards the game's Steam leaderboard upload (the exe's import slot for SteamAPI_ISteamUserStats_UploadLeaderboardScore): for a session the mod modified
+    (more than one guest ever connected, extra pools / planning in use) the upload returns 0 = "failed" instead of reaching Steam; otherwise it passes straight through;
+  - sets the window title (adds [HOST] / [GUEST n] and the player list).
+NETWORK: only TCP connections between the players' PCs, on three ports: 27015 (the game's own link), 27016 (data link for extra guests), 27017 (control
+channel: slot assignment, key check, feature agreement, state hashes). The host opens 27016 and 27017 (bind = 127.0.0.1 means this PC only; 0.0.0.0 means
+other PCs may connect). A guest connects to the host only. The mod contacts no other server and sends no telemetry. The key (zar.ini) is compared by the
+host and sent in plain text: it keeps strangers out, it is not encryption.
+FILES WRITTEN: only inside mods\zar-coop: logs\ (rotated: at most 12 files / 40 MB; short event lines unless debug = 1). The mod never reads or writes saves.
+NO cross-process anything: it works inside the game's own process only.
+
+VERIFY / REBUILD
+Hashes: version.txt lists the SHA-256 of both DLLs and of the game exe the mod was built for. In a Command Prompt:
+  certutil -hashfile zar-coop.dll SHA256          certutil -hashfile loader\dbghelp.dll SHA256
+Rebuild (Windows, PowerShell, llvm-mingw clang x86_64 on PATH or ZAR_CC set to its full path): open src\ and run  powershell -File build.ps1 -Out <folder>
+It produces dbghelp.dll and zar-coop.dll without build paths or timestamps; with the same compiler the files should be identical to the shipped ones.
+src\EXPECTED-HASHES.txt repeats the hashes. The unit tests are not part of this package (they need a captured traffic log).
