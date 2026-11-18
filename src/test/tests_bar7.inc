@@ -1,4 +1,4 @@
-﻿// included by test.c after tests_plan3.inc: stage 7 offline tests for bar7.h (battle bar slots of a guest = the guest's own abilities)
+// included by test.c after tests_plan3.inc: stage 7 offline tests for bar7.h (battle bar slots of a guest = the guest's own abilities)
 // The game side is a model of FUN_14008bb20 (bar7_model_reconcile, read from the decompile). What is verified offline: the formatter, the repair decision,
 // that the levels (= part of the pool image every machine holds identically) are never changed by the repair, and that on three machine models every bar ends up
 // equal to its own player's levels. Whether the game really behaves like the model is what the live BAR log line is for.

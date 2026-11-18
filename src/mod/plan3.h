@@ -17,8 +17,34 @@
 #include <stdio.h>
 
 #define PL_N 19
-#define K_P3_LOADOUT 0xF8       // private frame host DLL -> both guest DLLs, in-stream ahead of Start: [0xF8][u8 mode (0 none, 1 levels)][u8 0][19 x i64 levels]
-#define P3_LOADOUT_LEN (3 + PL_N * 8)
+#ifndef NG_MAX
+#define NG_MAX 7                // maximum number of guests (G1 + up to 6 extra guests); guest index 1..NG_MAX, 0 = host
+#endif
+#define K_P3_LOADOUT 0xF8       // private frame host DLL -> every guest DLL, in-stream ahead of Start (stage 8, ver 2):
+                                //   [0xF8][u8 ver=2][u8 maxidx 1..NG_MAX][for guest idx 2..maxidx: u8 mode (0 none/copy, 1 levels), 19 x i64 levels]
+#define P3_LO_ENT (1 + PL_N * 8)
+#define P3_LO_VER 2
+typedef struct { int maxidx; int mode[NG_MAX + 1]; int64_t lv[NG_MAX + 1][PL_N]; } P3Lo;
+static uint32_t p3lo_len(int maxidx) { return 3u + (uint32_t)(maxidx - 1) * P3_LO_ENT; }
+static uint32_t p3lo_build(uint8_t *f, const P3Lo *l) {      // f must hold p3lo_len(NG_MAX) bytes
+    f[0] = K_P3_LOADOUT; f[1] = P3_LO_VER; f[2] = (uint8_t)l->maxidx;
+    uint8_t *p = f + 3;
+    for (int g = 2; g <= l->maxidx; g++) { *p++ = (uint8_t)(l->mode[g] ? 1 : 0); for (int i = 0; i < PL_N; i++) { uint64_t v = (uint64_t)l->lv[g][i]; for (int b = 0; b < 8; b++) *p++ = (uint8_t)(v >> (8 * b)); } }
+    return p3lo_len(l->maxidx);
+}
+// strict: exact length, version 2, maxidx 1..NG_MAX, modes 0/1. Untrusted input (from the host). 1 = ok.
+static int p3lo_parse(const uint8_t *f, uint32_t n, P3Lo *l) {
+    memset(l, 0, sizeof *l);
+    if (n < 3 || f[0] != K_P3_LOADOUT || f[1] != P3_LO_VER || f[2] < 1 || f[2] > NG_MAX || n != p3lo_len(f[2])) return 0;
+    l->maxidx = f[2];
+    const uint8_t *p = f + 3;
+    for (int g = 2; g <= l->maxidx; g++) {
+        if (*p > 1) return 0;
+        l->mode[g] = *p++;
+        for (int i = 0; i < PL_N; i++) { uint64_t v = 0; for (int b = 0; b < 8; b++) v |= (uint64_t)*p++ << (8 * b); l->lv[g][i] = (int64_t)v; }
+    }
+    return 1;
+}
 
 typedef struct { uint32_t a, b; const uint8_t *key; uint32_t klen; uint8_t flag; const uint8_t *text; uint32_t tlen; } PlanFr;
 // 1 = well formed with NO trailing bytes (the layout above); the game itself tolerates trailing bytes, we do not rewrite what we cannot parse exactly
@@ -105,7 +131,7 @@ static void plan_text_scan(const uint8_t *t, uint32_t n, int strip, PBuf *out, P
 typedef struct { uint32_t merged, orig; uint8_t g; } PMapEnt;
 typedef struct {
     int inited; uint32_t next;            // next merged id
-    uint32_t last_orig[3];                // last original counter seen per guest (index 1, 2)
+    uint32_t last_orig[NG_MAX + 1];       // last original counter seen per guest (index 1..NG_MAX)
     uint32_t base_g1;                     // G1's counters up to here were sent un-renumbered (identity region) before the map was started
     PMapEnt m[1024]; uint32_t n;          // n = number of entries ever added (ring)
     uint32_t prev_ack;                    // host ack of the previous Plan (for attributing a batch's refusal)
@@ -116,7 +142,7 @@ static void pm_init(PMap *p, uint32_t g1_last, uint32_t host_ack) {
     p->inited = 1; p->next = base + 1; p->base_g1 = g1_last; p->last_orig[1] = g1_last; p->prev_ack = host_ack;
 }
 static uint32_t pm_add(PMap *p, unsigned g, uint32_t orig) {
-    uint32_t id = p->next++; PMapEnt *e = &p->m[p->n++ & 1023]; e->merged = id; e->orig = orig; e->g = (uint8_t)g; if (g < 3) p->last_orig[g] = orig; return id;
+    uint32_t id = p->next++; PMapEnt *e = &p->m[p->n++ & 1023]; e->merged = id; e->orig = orig; e->g = (uint8_t)g; if (g <= NG_MAX) p->last_orig[g] = orig; return id;
 }
 // ack the guest g must see for host ack A: original counter of g's LAST edit whose merged id <= A; none -> G1 identity region (min(A, base_g1)), G2 -> 0
 static uint32_t pm_translate(const PMap *p, unsigned g, uint32_t A) {

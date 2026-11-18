@@ -21,38 +21,39 @@
 #define P3_N 19      // loadout items
 #define P3_NS 39     // Stock_Item entries (the hashed part)
 typedef struct { int64_t loadout[P3_N]; float stock[P3_NS]; int64_t rech[P3_N]; float spent[P3_N]; } PoolImg;
+#define NG_MAX 7        // maximum number of guests (G1 + up to 6 extra); pool ids 0 = host, 1..NG_MAX = guest index
+#define P3_MAXP (NG_MAX + 1)
 enum { POOL_H = 0, POOL_G1 = 1, POOL_G2 = 2 };
-static const char *p3_name(int id) { return id == 0 ? "host" : id == 1 ? "g1" : id == 2 ? "g2" : "?"; }
+static const char *p3_name(int id) { static const char *n[P3_MAXP] = { "host", "g1", "g2", "g3", "g4", "g5", "g6", "g7" }; return id >= 0 && id < P3_MAXP ? n[id] : "?"; }
 
 // ---- attribution rules (pure) -------------------------------------------------------------------------------------------
 // A queue entry's canonical key is (origin pool id << 24) | origin seq (host = 0 => natural seq). The game sorts a tick's batch by
-// (side byte, key). Required total order on every machine: host < g1 < g2.
-//   host machine : host side 0; g1,g2 side 1 (the game's "remote" side)       -> order by key: g1 < g2          (unchanged from stage 4)
-//   g1 machine   : host side 0, own side 1 (== ba9, "mine path"), g2 DEPLOY tagged side 2 (> own side 1)
-//   g2 machine   : host side 0, g1 DEPLOY tagged side 0 (sorts after host: key 1<<24 > any host seq), own side 1
+// (side byte, key). Required total order on every machine: host < g1 < g2 < ... < gN.   (stage 8: general N)
+//   host machine : host side 0; every guest side 1 (the game's "remote" side)  -> order by key: g1 < g2 < ...  (unchanged from stage 4)
+//   guest k      : host side 0 (native), foreign guests j<k DEPLOY tagged side 0 (keys j<<24|seq sort after every host seq), own side 1 (== ba9),
+//                  foreign guests j>k DEPLOY tagged side 2.   => (side, key) order = host, g1..g(k-1), own, g(k+1)..gN  on every machine.
+//   Only the side values 0, 1, 2 occur, exactly the ones stage 7 verified live for N=2 (g1 machine: g2 -> 2; g2 machine: g1 -> 0).
 // Only DEPLOY (op 0) commands get the new tags: they are the only ones that need a pool. Pause/Menu_Hold keep the stage 4 tag (my side)
 // because the hold-flag arrays are indexed by the side byte and are only 2 wide. Returns the side to write, or -1 = keep stage 4 tag.
 static int p3_foreign_side(int local, int origin, int is_deploy) {
     if (!is_deploy) return -1;
-    if (local == POOL_G1 && origin == POOL_G2) return 2;
-    if (local == POOL_G2 && origin == POOL_G1) return 0;
-    return -1;
+    if (local < 1 || local >= P3_MAXP || origin < 1 || origin >= P3_MAXP || origin == local) return -1;
+    return origin < local ? 0 : 2;
 }
 // Executor-time check of a batch entry on the PARTNER path (side != ba9): which pool must be loaded. 0 = invalid (why filled).
-static int p3_exec_origin(int local, unsigned side, uint32_t key, unsigned ba9, int *origin, const char **why) {
+static int p3_exec_origin_n(int local, int np, unsigned side, uint32_t key, unsigned ba9, int *origin, const char **why) {
     unsigned o = key >> 24;
-    if (o > 2) { *why = "key origin index > 2"; return 0; }
+    if (np < 2 || np > P3_MAXP || local < 0 || local >= np) { *why = "bad pool count / local pool"; return 0; }
+    if (o >= (unsigned)np) { *why = "key origin index >= number of pools"; return 0; }
     if ((int)o == local) { *why = "partner path for the local pool"; return 0; }
     if (side == ba9) { *why = "side equals my side (not a partner-path entry)"; return 0; }
     int ok = 0;
-    switch (local) {
-    case POOL_H:  ok = side == 1 && (o == 1 || o == 2); break;
-    case POOL_G1: ok = (side == 0 && o == 0) || (side == 2 && o == 2); break;
-    case POOL_G2: ok = side == 0 && (o == 0 || o == 1); break;
-    }
+    if (local == POOL_H) ok = side == 1 && o >= 1;
+    else ok = (o < (unsigned)local && side == 0) || (o > (unsigned)local && side == 2);
     if (!ok) { *why = "side/origin combination not allowed for this machine"; return 0; }
     *origin = (int)o; return 1;
 }
+static int p3_exec_origin(int local, unsigned side, uint32_t key, unsigned ba9, int *origin, const char **why) { return p3_exec_origin_n(local, 3, side, key, ba9, origin, why); }
 
 // ---- bookkeeping --------------------------------------------------------------------------------------------------------
 enum { SITE_NONE = 0, SITE_START1, SITE_START2, SITE_TICK_IN, SITE_TICK_OUT, SITE_EXEC_IN, SITE_EXEC_OUT };
@@ -67,13 +68,13 @@ typedef struct P3Env {
 
 typedef struct P3 {
     P3Env env;
-    int local, ready, broken;
+    int local, ready, broken, np;   /* np = number of pools (ids 0..np-1, host + guests 1..np-1), 2..P3_MAXP */
     int mine_cur, part_cur;
     int in_tick, nest, exec_pool, hash_open, saved_part;
-    PoolImg stor[3], snap;
-    uint64_t n_exec[3], n_tick_third, n_place, n_hash, n_swap;
+    PoolImg stor[P3_MAXP], snap;
+    uint64_t n_exec[P3_MAXP], n_tick_third, n_place, n_hash, n_swap;
     int g2_src;   /* 0 = copy of the Guest seat, 1 = built from G2's own loadout (stage 6) */
-    int viol_logged, lenient, pre_mine, pre_part;   /* lenient (ZAR_POOL3_STRICT=0): a failed image comparison is only logged */
+    int viol_logged, lenient, pre_mine, pre_part; unsigned xsrc_mask;   /* bit k: pool k was built from guest k's own loadout */   /* lenient (ZAR_POOL3_STRICT=0): a failed image comparison is only logged */
 } P3;
 
 #define P3LOG(S, ...) do { if ((S)->env.logf) (S)->env.logf((S)->env.ud, __VA_ARGS__); } while (0)
@@ -110,17 +111,18 @@ static void p3_exchange(P3 *s) { int t = s->mine_cur; s->mine_cur = s->part_cur;
 
 // rearrange so that pool mid is in the mine slot and pool pid in the partner slot (3rd pool ends up in stor[])
 static void p3_place(P3 *s, int mid, int pid) {
-    if (mid < 0 || mid > 2 || pid < 0 || pid > 2 || mid == pid) { p3_violation(s, "place(%d,%d) invalid", mid, pid); return; }
+    if (mid < 0 || mid >= s->np || pid < 0 || pid >= s->np || mid == pid) { p3_violation(s, "place(%d,%d) invalid", mid, pid); return; }
     if (s->mine_cur == mid && s->part_cur == pid) return;
     PoolImg a, b; s->env.rd(s->env.ud, 0, &a); s->env.rd(s->env.ud, 1, &b);
     s->stor[s->mine_cur] = a; s->stor[s->part_cur] = b;
     s->env.wr(s->env.ud, 0, &s->stor[mid]); s->env.wr(s->env.ud, 1, &s->stor[pid]);
     s->mine_cur = mid; s->part_cur = pid; s->n_place++;
 }
-// G2's initial pool. Stage 5: an exact copy of the Guest seat's freshly initialised pool. Stage 6: when the host's decision (the private LOADOUT frame, or the
-// host's own frozen decision) says "G2 loadout = levels", the pool is built from G2's own levels with the game's own Start formula (plan3.h), after the formula
-// has been checked bit-for-bit against what the game itself just built for BOTH seats on this machine. Any doubt => the stage 5 copy (and a loud log line).
-typedef struct { int use; int64_t lv[P3_N]; const P3Cfg *cfg; } P3G2Spec;
+// Extra guests' initial pools (guest index >= 2). Stage 5: an exact copy of the Guest seat's freshly initialised pool. Stage 6/8: when the host's decision (the private
+// LOADOUT frame, or the host's own frozen decision) says "guest g loadout = levels", that pool is built from the guest's own levels with the game's own Start formula
+// (plan3.h), after the formula has been checked bit-for-bit against what the game itself just built for BOTH seats on this machine. Any doubt => the stage 5 copy (and a loud log line).
+typedef struct { int np; int use[P3_MAXP]; int64_t lv[P3_MAXP][P3_N]; const P3Cfg *cfg; } P3Spec;      // np = pool count; use[g] / lv[g] for g >= 2
+typedef struct { int use; int64_t lv[P3_N]; const P3Cfg *cfg; } P3G2Spec;                              // stage 6/7 shape (guest 2 only), kept for the tests
 static void p3_make_g2_pool(const PoolImg *guest, PoolImg *out) { *out = *guest; }
 // 1 = the formula reproduces both seats' stock blocks exactly (and the seats' recharge/spent counters are zero, as the formula assumes)
 static int p3_formula_selftest(const P3Cfg *c, const PoolImg *h, const PoolImg *g, char *note, size_t nn, int *weak) {
@@ -135,25 +137,37 @@ static int p3_formula_selftest(const P3Cfg *c, const PoolImg *h, const PoolImg *
 }
 
 // called after the game's Start (FUN_1402e62b0) finished: slots hold (mine, partner) = (host,guest) on the host, (guest,host) on guests
-static void p3_init2(P3 *s, int local, const P3G2Spec *spec) {
+static void p3_initn(P3 *s, int local, const P3Spec *spec) {
     PoolImg m, p, h, g;
+    int np = spec && spec->np >= 3 && spec->np <= P3_MAXP ? spec->np : 3;
     s->env.rd(s->env.ud, 0, &m); s->env.rd(s->env.ud, 1, &p);
     if (local == POOL_H) { h = m; g = p; } else { g = m; h = p; }
-    s->local = local; s->broken = 0; s->viol_logged = 0;
-    s->stor[POOL_H] = h; s->stor[POOL_G1] = g; p3_make_g2_pool(&g, &s->stor[POOL_G2]);
-    s->g2_src = 0;
-    if (spec && spec->use && spec->cfg) {
-        char note[300]; int weak = 0;
-        if (p3_formula_selftest(spec->cfg, &h, &g, note, sizeof note, &weak)) {
-            PoolImg o; memset(&o, 0, sizeof o); memcpy(o.loadout, spec->lv, sizeof o.loadout); p3_stock_from_levels(spec->cfg, spec->lv, o.stock);
-            s->stor[POOL_G2] = o; s->g2_src = 1;
-            P3LOG(s, "PLAN3 P_g2 built from G2's own loadout: %s", note);
-        } else P3LOG(s, "PLAN3 P_g2 FALLBACK to a copy of the Guest seat: the game's Start formula could not be verified on this machine (%s). The other machines may differ -> POOL3CHECK will show it", note);
-    } else if (spec) P3LOG(s, "PLAN3 P_g2 = copy of the Guest seat (the host's decision: none / no G2 loadout)");
+    s->np = np; s->local = local; s->broken = 0; s->viol_logged = 0;
+    s->stor[POOL_H] = h; s->stor[POOL_G1] = g;
+    for (int k = 2; k < np; k++) p3_make_g2_pool(&g, &s->stor[k]);
+    s->g2_src = 0; s->xsrc_mask = 0;
+    if (local >= np) { p3_violation(s, "local pool %d >= pool count %d", local, np); return; }
+    if (spec && spec->cfg) {
+        char note[300]; int weak = 0, fok = -1;
+        for (int k = 2; k < np; k++) {
+            if (!spec->use[k]) { P3LOG(s, "PLAN3 P_%s = copy of the Guest seat (the host's decision: none / no loadout of that guest)", p3_name(k)); continue; }
+            if (fok < 0) fok = p3_formula_selftest(spec->cfg, &h, &g, note, sizeof note, &weak);
+            if (fok) {
+                PoolImg o; memset(&o, 0, sizeof o); memcpy(o.loadout, spec->lv[k], sizeof o.loadout); p3_stock_from_levels(spec->cfg, spec->lv[k], o.stock);
+                s->stor[k] = o; s->xsrc_mask |= 1u << k; if (k == 2) s->g2_src = 1;
+                P3LOG(s, "PLAN3 P_%s built from guest %d's own loadout: %s", p3_name(k), k, note);
+            } else P3LOG(s, "PLAN3 P_%s FALLBACK to a copy of the Guest seat: the game's Start formula could not be verified on this machine (%s). The other machines may differ -> POOLCHECK will show it", p3_name(k), note);
+        }
+    }
     int part = local == POOL_H ? POOL_G1 : POOL_H;
     s->env.wr(s->env.ud, 0, &s->stor[local]); s->env.wr(s->env.ud, 1, &s->stor[part]);
     s->mine_cur = local; s->part_cur = part; s->nest = s->in_tick = s->hash_open = 0; s->ready = 1;
     memset(s->n_exec, 0, sizeof s->n_exec); s->n_tick_third = s->n_place = s->n_hash = s->n_swap = 0;
+}
+static void p3_init2(P3 *s, int local, const P3G2Spec *spec) {       // stage 6/7 entry point: exactly three pools
+    P3Spec sp; memset(&sp, 0, sizeof sp); sp.np = 3;
+    if (spec) { sp.cfg = spec->cfg; sp.use[2] = spec->use && spec->cfg; memcpy(sp.lv[2], spec->lv, sizeof sp.lv[2]); }
+    p3_initn(s, local, spec ? &sp : NULL);
 }
 static void p3_init(P3 *s, int local) { p3_init2(s, local, NULL); }
 
@@ -182,7 +196,7 @@ static void p3_swap_pre(P3 *s, int site, int origin) {
         break;
     case SITE_EXEC_IN:
         if (s->nest || s->in_tick || s->mine_cur != s->local) { p3_violation(s, "exec swap-in at wrong state"); break; }
-        if (origin < 0 || origin > 2 || origin == s->local) { p3_violation(s, "exec swap-in with bad origin %d", origin); break; }
+        if (origin < 0 || origin >= s->np || origin == s->local) { p3_violation(s, "exec swap-in with bad origin %d", origin); break; }
         s->pre_mine = s->mine_cur; s->pre_part = s->part_cur;      // tracker state before the placement (for the diff report)
         p3_place(s, s->local, origin);
         s->env.rd(s->env.ud, 1, &s->snap);   // what the partner slot holds now (stor[origin] may be stale when the pool was already resident)
@@ -202,13 +216,17 @@ static void p3_swap_post(P3 *s, int site) {
         p3_exchange(s); s->in_tick = 0;
         if (s->mine_cur != s->local) { p3_violation(s, "after tick swap-out mine slot is not local"); break; }
         // the game ticked mine (elsewhere) and whichever pool sat in the partner slot; tick the remaining pool ourselves, once per step
-        int third = 3 - s->mine_cur - s->part_cur;
-        p3_place(s, s->local, third);
-        if (s->broken) break;
-        s->env.swap(s->env.ud); p3_exchange(s);
-        s->env.tick(s->env.ud);
-        s->env.swap(s->env.ud); p3_exchange(s);
-        s->n_tick_third++;
+        // stage 8: every pool other than local and the one in the partner slot (= the one the game ticked inside the swap window) is ticked here, once per step
+        int ticked = s->part_cur;
+        for (int q = 0; q < s->np && !s->broken; q++) {
+            if (q == s->local || q == ticked) continue;
+            p3_place(s, s->local, q);
+            if (s->broken) break;
+            s->env.swap(s->env.ud); p3_exchange(s);
+            s->env.tick(s->env.ud);
+            s->env.swap(s->env.ud); p3_exchange(s);
+            s->n_tick_third++;
+        }
         break; }
     case SITE_EXEC_IN: {
         p3_exchange(s); s->nest = 1;
@@ -246,3 +264,4 @@ static void p3_hash_post(P3 *s) {
     p3_place(s, s->local, s->saved_part);
 }
 #endif
+

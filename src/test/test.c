@@ -1,4 +1,4 @@
-﻿// Offline unit tests for relay.h (stage 4A) using the stage-3 captured three-instance session plus synthetic traffic.
+// Offline unit tests for relay.h (stage 4A) using the stage-3 captured three-instance session plus synthetic traffic.
 // usage: test.exe <host-log> <S1-socket>      (e.g. test.exe ..\..\stage3\logs\zarhook-6156.log 2688)
 //        test.exe dump <log> <sock>
 #include "../relay.h"
@@ -103,7 +103,7 @@ static int sim_real_send(void *ud, const char *b, int len, int *err) {
     if (n == 0) { *err = HIO_WOULDBLOCK; SM.wb_seen++; return -1; }
     rb_add(&SM.kout, b, n); return (int)n;
 }
-static void sim_emit_g2(void *ud, const uint8_t *f, uint32_t n) { (void)ud; put_frame(&SM.g2out, f, n); }
+static void sim_emit_g2(void *ud, int g, const uint8_t *f, uint32_t n) { (void)ud; if (g == 2) put_frame(&SM.g2out, f, n); }
 static void sim_setup(int recv_cap, int send_mode, int rxbuf, int allow_merge, uint64_t seed) {
     if (RL) { free(RL); } rb_free(&SM.kin); rb_free(&SM.kout); rb_free(&SM.game_rx); rb_free(&SM.g2out); rb_free(&HI.rxq); rb_free(&HI.txq);
     memset(&SM, 0, sizeof SM); SM.recv_cap_mode = recv_cap; SM.send_mode = send_mode; SM.rx_buf_mode = rxbuf; SM.rng = seed;
@@ -158,6 +158,7 @@ static void run_capture_plain(int rc, int sm, int rb) {
 #include "tests_more.inc"
 #include "tests_pool3.inc"
 #include "tests_plan3.inc"
+#include "tests_n.inc"
 #include "../bar7.h"
 #include "tests_bar7.inc"
 
@@ -166,6 +167,7 @@ int main(int argc, char **argv) {
     load(argv[1], atoi(argv[2])); build_ref();
     printf("capture: %d chunks, %d events, host->G1 %zu bytes, G1->host %zu bytes\n", nch, nev, S_ref.len, R_ref.len);
     run_all_tests();
+    t_n_all();
     printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks);
     return fails ? 1 : 0;
 }

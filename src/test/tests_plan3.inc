@@ -86,7 +86,7 @@ static void p6_ping_host(void) { RBuf b = {0}; mk_simple(&b, K_PING, 1); sim_gam
 static void p6_start_scene(int rc, int sm, int rb, uint64_t seed, int plan3, int pred, int g2join) {
     G_PLAN3_SETUP = plan3; sim_setup(rc, sm, rb, 1, seed); G_PLAN3_SETUP = 0; RL->p3_pred = pred; P6_rs = seed * 77 + 5;
     p6_host_hello_plan();
-    if (g2join) { sim_g2_feed(G2_HELLO, sizeof G2_HELLO, 0); CHECK(RL->g2_joined, "G2 did not join"); }
+    if (g2join) { sim_g2_feed(G2_HELLO, sizeof G2_HELLO, 0); CHECK(RL->joined[2], "G2 did not join"); }
     for (int i = 0; i < 6; i++) { sim_drain(); p6_ping_host(); sim_flush(); }
 }
 // host game model: consumes what the DLL hands the host game, answers every batch with a Plan
@@ -210,11 +210,12 @@ static void t_plan_merge(void) {
 }
 
 // ---------------------------------------------------------------- (c) LOADOUT frame ahead of Start, freeze order, decision matrix
+static int t_fz_take(int *mode, int64_t lv[PL_N]) { P3Lo lo; int ok = relay_fz_take(RL, &lo); *mode = lo.mode[2]; memcpy(lv, lo.lv[2], sizeof lo.lv[2]); return ok; }
 typedef struct { int found, idx_start, idx_lo, mode; int64_t lv[PL_N]; int adjacent; } LoScan;
 static void p6_scan_lo(const RBuf *src, LoScan *o) {
     memset(o, 0, sizeof *o); o->idx_start = o->idx_lo = -1; Fr *v; int n; parse_all(src->p, src->len, &v, &n);
     for (int i = 0; i < n; i++) {
-        if (v[i].p[0] == K_P3_LOADOUT && v[i].n == P3_LOADOUT_LEN) { o->idx_lo = i; o->found++; o->mode = v[i].p[1]; for (int k = 0; k < PL_N; k++) o->lv[k] = (int64_t)rd64(v[i].p + 3 + 8 * k); }
+        if (v[i].p[0] == K_P3_LOADOUT) { P3Lo lo; CHECK(p3lo_parse(v[i].p, v[i].n, &lo), "LOADOUT frame does not parse"); o->idx_lo = i; o->found++; o->mode = lo.mode[2]; memcpy(o->lv, lo.lv[2], sizeof o->lv); }
         if (v[i].p[0] == K_START) o->idx_start = i;
     }
     o->adjacent = o->idx_lo >= 0 && o->idx_start == o->idx_lo + 1; free_frs(v, n);
@@ -235,15 +236,15 @@ static void t_plan_loadout(void) {
             char ex[60]; c2++; snprintf(ex, sizeof ex, "+ p T2.%u 1 1\n", c2); PBuf t = {0}; p6_text(&t, 31337, lv, ex); RBuf fr = {0}; p6_frame(&fr, K_PLAN_EDIT, c2, 0, 0, t.p, t.len); sim_g2_feed(fr.p, fr.len, 3); rb_free(&fr); pb_free(&t);
         }
         p6_settle(H, &V1, &V2, 3);
-        CHECK(RL->g2lo_valid == have_lo, "G2 loadout capture state %d expected %d", RL->g2lo_valid, have_lo);
-        if (have_lo) CHECK(!memcmp(RL->g2lo, want, sizeof want) && RL->g2_has_money && RL->g2_money == 31337, "captured G2 loadout/money wrong");
+        CHECK(RL->xlo_valid[2] == have_lo, "G2 loadout capture state %d expected %d", RL->xlo_valid[2], have_lo);
+        if (have_lo) CHECK(!memcmp(RL->xlo[2], want, sizeof want) && RL->x_has_money[2] && RL->x_money[2] == 31337, "captured G2 loadout/money wrong");
         int fz_mode = -1; int64_t fz_lv[PL_N]; int fz_frame = -1; int64_t after_freeze[PL_N];
         if (e2_first) {                           // the host game entered its Start function before the Start frame left (link_pump later)
-            fz_frame = relay_fz_take(RL, &fz_mode, fz_lv);
+            fz_frame = t_fz_take(&fz_mode, fz_lv);
             if (have_lo) { int64_t lv[PL_N] = {0}; lv[2] = 9; memcpy(after_freeze, lv, sizeof lv); char ex[60]; c2++; snprintf(ex, sizeof ex, "+ p T2.%u 1 1\n", c2); PBuf t = {0}; p6_text(&t, 1, lv, ex); RBuf fr = {0}; p6_frame(&fr, K_PLAN_EDIT, c2, 0, 0, t.p, t.len); sim_g2_feed(fr.p, fr.len, 0); rb_free(&fr); pb_free(&t); }   // a late G2 edit must not change the frozen decision
         }
         RBuf st = {0}; mk_start(&st); sim_game_send(st.p, st.len); rb_free(&st);
-        if (!e2_first) fz_frame = relay_fz_take(RL, &fz_mode, fz_lv);
+        if (!e2_first) fz_frame = t_fz_take(&fz_mode, fz_lv);
         sim_flush();
         LoScan sg1, sg2; p6_scan_lo(&SM.kout, &sg1); p6_scan_lo(&SM.g2out, &sg2);
         int expect_mode = pred && have_lo;
@@ -261,7 +262,7 @@ static void t_plan_loadout(void) {
             Fr *v; int nv; CHECK(parse_all(out.p, out.len, &v, &nv), "guest %d: GRx output does not parse", who + 1);
             int has_lo = 0, has_start = 0; for (int i = 0; i < nv; i++) { if (v[i].p[0] == K_P3_LOADOUT) has_lo = 1; if (v[i].p[0] == K_START) has_start = 1; }
             CHECK(!has_lo && has_start, "guest %d: private frame not stripped / Start lost", who + 1);
-            CHECK(x.slo_have == 1 && x.slo_mode == expect_mode && (!expect_mode || !memcmp(x.slo_lv, want, sizeof want)), "guest %d GRx did not attach the decision to the Start (have %d mode %d)", who + 1, x.slo_have, x.slo_mode);
+            CHECK(x.slo_have == 1 && grx_slo_mode(&x, 2) == expect_mode && (!expect_mode || !memcmp(grx_slo_lv(&x, 2), want, sizeof want)), "guest %d GRx did not attach the decision to the Start (have %d mode %d)", who + 1, x.slo_have, grx_slo_mode(&x, 2));
             free_frs(v, nv); rb_free(&out); rb_free(&x.in.b); rb_free(&x.outq);
         }
         // Start's own host->G1 frames besides the private one are unchanged: Start bytes identical
@@ -270,7 +271,7 @@ static void t_plan_loadout(void) {
     }
     // no G2 joined: no LOADOUT frame at all, decision = none, frame_ok = 0
     p6_start_scene(0, 0, 0, 4242, 1, 1, 0);
-    { RBuf st = {0}; mk_start(&st); sim_game_send(st.p, st.len); rb_free(&st); sim_flush(); int m = -1; int64_t lv[PL_N]; int ok = relay_fz_take(RL, &m, lv);
+    { RBuf st = {0}; mk_start(&st); sim_game_send(st.p, st.len); rb_free(&st); sim_flush(); int m = -1; int64_t lv[PL_N]; int ok = t_fz_take(&m, lv);
       LoScan s; p6_scan_lo(&SM.kout, &s); CHECK(s.found == 0 && ok == 0 && m == 0, "without G2 no LOADOUT frame may be written to G1 (found %d frame_ok %d)", s.found, ok); CHECK(SM.kout.len > 0, "G1 stream empty"); }
     // plan3 off with G2 joined: stage 5: no LOADOUT frame either
     p6_start_scene(0, 0, 0, 4243, 0, 1, 1);
@@ -307,7 +308,7 @@ static void t_plan_ready(void) {
             if (fails > 20) { free(H); return; }
         }
         // G2 leaves while G1 is ready and held: the host must not be blocked
-        if (r1 && !r2) { RL->g2_joined = 1; relay_g2_reset(RL); sim_drain(); hm_poll(H); CHECK(H->ready_state == 1, "G2 gone: guest 1's held Ready must be released to the host game"); }
+        if (r1 && !r2) { RL->joined[2] = 1; relay_g2_reset(RL); sim_drain(); hm_poll(H); CHECK(H->ready_state == 1, "G2 gone: guest 1's held Ready must be released to the host game"); }
         free(H);
     }
     // plan3 off: G1's Ready passes unchanged, G2's is dropped (stage 5)

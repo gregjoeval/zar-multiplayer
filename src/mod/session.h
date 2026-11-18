@@ -1,0 +1,237 @@
+// session.h (stage 8) - pure (no Windows) DLL-handshake logic: host-side session table (guest index assignment, shared key, control channel parser, roster) and the
+// guest-side parser of the host's control frames. Every function here parses UNTRUSTED bytes (a non-loopback listener hears other machines): strict lengths, ranges
+// checked, caps everywhere, no allocation proportional to a wire value. A parser that returns 0 means "malformed: drop the connection".
+//
+// Two connections per extra guest (guest index >= 2):
+//   data link    guest game -> host DLL port (default 27016): [K_X_JOIN preamble sent by the guest DLL before the game's first byte] then the game's own frames
+//   control link guest DLL  -> host DLL port (default 27017): K_P3_HELLO (carries the same nonce + key) -> K_P3_ASSIGN / K_P3_MODE / K_P3_ROSTER ...
+// Guest 1 uses the game's own connection (S1) and only the control link (link 1); the host DLL hands it index 1.
+#ifndef SESSION_H
+#define SESSION_H
+#include "relay.h"
+
+#define KEY_MAX 64
+#define CTL_SLOTS NG_MAX            // control connections: one per guest at most (connection limit = guest maximum)
+#define XCONN_SLOTS (NG_MAX - 1)    // data connections: extra guests 2..NG_MAX
+#define PRE_TIMEOUT_MS 5000         // a new connection must send its first frame (preamble / hello) within this
+#define PEND_TIMEOUT_MS 15000       // a control hello waiting for its data link (or vice versa)
+
+// constant-time equality of two byte strings of length <= KEY_MAX (no early exit on the content; the length difference is folded in)
+static int ct_eq(const uint8_t *a, size_t an, const uint8_t *b, size_t bn) {
+    uint32_t d = (uint32_t)(an ^ bn);
+    for (size_t i = 0; i < KEY_MAX; i++) { uint8_t x = i < an ? a[i] : 0, y = i < bn ? b[i] : 0; d |= (uint32_t)(x ^ y); }
+    return d == 0;
+}
+
+// ---- wire: control hello (guest -> host) ----
+typedef struct { int link, want, ok, plan; uint32_t tag; uint64_t nonce; uint8_t key[KEY_MAX]; size_t keylen; } CtlHello;
+static uint32_t ctl_enc_hello(uint8_t *f, int link, int want, int ok, uint32_t tag, int plan, uint64_t nonce, const uint8_t *key, size_t keylen) {   // f: 18 + KEY_MAX
+    if (keylen > KEY_MAX) keylen = KEY_MAX;
+    f[0] = K_P3_HELLO; f[1] = (uint8_t)link; f[2] = (uint8_t)want; f[3] = (uint8_t)ok; wr32(f + 4, tag); f[8] = (uint8_t)plan; wr64(f + 9, nonce); f[17] = (uint8_t)keylen;
+    if (keylen) memcpy(f + 18, key, keylen);
+    return (uint32_t)(18 + keylen);
+}
+static int ctl_parse_hello(const uint8_t *f, uint32_t n, CtlHello *h) {
+    memset(h, 0, sizeof *h);
+    if (n < 18 || f[0] != K_P3_HELLO) return 0;
+    size_t kl = f[17];
+    if (kl > KEY_MAX || n != 18 + kl) return 0;
+    if ((f[1] != 1 && f[1] != 2) || f[2] > 1 || f[3] > 1 || f[8] > 1) return 0;
+    h->link = f[1]; h->want = f[2]; h->ok = f[3]; h->tag = rd32(f + 4); h->plan = f[8]; h->nonce = rd64(f + 9); h->keylen = kl; memcpy(h->key, f + 18, kl);
+    return 1;
+}
+// ---- wire: data-link preamble (guest DLL -> host DLL) ----
+typedef struct { uint64_t nonce; uint8_t key[KEY_MAX]; size_t keylen; } XJoin;
+static uint32_t xjoin_enc(uint8_t *f, uint64_t nonce, const uint8_t *key, size_t keylen) {
+    if (keylen > KEY_MAX) keylen = KEY_MAX;
+    f[0] = K_X_JOIN; f[1] = 1; wr64(f + 2, nonce); f[10] = (uint8_t)keylen; if (keylen) memcpy(f + 11, key, keylen);
+    return (uint32_t)(11 + keylen);
+}
+static int xjoin_parse(const uint8_t *f, uint32_t n, XJoin *j) {
+    memset(j, 0, sizeof *j);
+    if (n < 11 || f[0] != K_X_JOIN || f[1] != 1) return 0;
+    size_t kl = f[10];
+    if (kl > KEY_MAX || n != 11 + kl) return 0;
+    j->nonce = rd64(f + 2); j->keylen = kl; memcpy(j->key, f + 11, kl);
+    return 1;
+}
+// ---- wire: host -> guest control frames ----
+static uint32_t ctl_enc_assign(uint8_t *f, int idx, int count, int reason) { f[0] = K_P3_ASSIGN; f[1] = 1; f[2] = (uint8_t)idx; f[3] = (uint8_t)count; f[4] = idx ? NG_MAX : (uint8_t)reason; return 5; }
+typedef struct { int idx, count, maxg, reason; } CtlAssign;
+static int ctl_parse_assign(const uint8_t *f, uint32_t n, CtlAssign *a) {
+    memset(a, 0, sizeof *a);
+    if (n != 5 || f[0] != K_P3_ASSIGN || f[1] != 1 || f[2] > NG_MAX || f[3] > NG_MAX) return 0;
+    a->idx = f[2]; a->count = f[3];
+    if (a->idx) { if (f[4] < 1 || f[4] > NG_MAX || a->idx > f[4]) return 0; a->maxg = f[4]; } else a->reason = f[4];
+    return 1;
+}
+typedef struct { int present[NG_MAX + 1]; char name[NG_MAX + 1][NAME_MAX + 1]; int count; } Roster;
+static uint32_t roster_enc(uint8_t *f, const Roster *r) {       // f: 2 + (NG_MAX+1) * (2 + NAME_MAX)
+    uint32_t k = 2; int c = 0;
+    for (int i = 0; i <= NG_MAX; i++) if (r->present[i]) {
+        size_t l = strlen(r->name[i]); if (l > NAME_MAX) l = NAME_MAX;
+        f[k++] = (uint8_t)i; f[k++] = (uint8_t)l; memcpy(f + k, r->name[i], l); k += (uint32_t)l; c++;
+    }
+    f[0] = K_P3_ROSTER; f[1] = (uint8_t)c; return k;
+}
+static int roster_parse(const uint8_t *f, uint32_t n, Roster *r) {
+    memset(r, 0, sizeof *r);
+    if (n < 2 || f[0] != K_P3_ROSTER || f[1] > NG_MAX + 1) return 0;
+    uint32_t k = 2;
+    for (int c = 0; c < f[1]; c++) {
+        if (k + 2 > n) return 0;
+        unsigned idx = f[k++], l = f[k++];
+        if (idx > NG_MAX || l > NAME_MAX || k + l > n || r->present[idx]) return 0;
+        r->present[idx] = 1; r->count++;
+        for (unsigned i = 0; i < l; i++) { uint8_t ch = f[k + i]; r->name[idx][i] = (ch < 0x20 || ch == 0x7f) ? '?' : (char)ch; }
+        r->name[idx][l] = 0; k += l;
+    }
+    return k == n;
+}
+// ---- guest-side control state (what the host told this guest) ----
+typedef struct { int have_assign, idx, count, maxg, refused, reason, mode_final, mode_val; Roster roster; int have_roster; unsigned roster_ver; } GCtl;
+static int gctl_frame(GCtl *g, const uint8_t *f, uint32_t n) {       // 1 = ok, 0 = malformed (drop the control connection)
+    if (n < 1) return 0;
+    if (f[0] == K_P3_MODE) { if (n != 3 || f[1] > 1 || f[2] > 1) return 0; g->mode_val = f[2]; if (f[1]) g->mode_final = 1; return 1; }
+    if (f[0] == K_P3_ASSIGN) { CtlAssign a; if (!ctl_parse_assign(f, n, &a)) return 0; g->have_assign = 1; g->refused = a.idx == 0; g->idx = a.idx; g->count = a.count; g->maxg = a.maxg; g->reason = a.reason; return 1; }
+    if (f[0] == K_P3_ROSTER) { Roster r; if (!roster_parse(f, n, &r)) return 0; g->roster = r; g->have_roster = 1; g->roster_ver++; return 1; }
+    return 1;      // unknown kinds from a newer host are ignored
+}
+
+// ---- host-side session table ----
+typedef struct SessEnv {
+    void *ud;
+    void (*ctl_send)(void *ud, int cslot, const uint8_t *f, uint32_t n);      // frame without length prefix
+    void (*ctl_drop)(void *ud, int cslot, const char *why);                    // caller closes the connection, then calls sess_ctl_closed
+    void (*data_drop)(void *ud, int g, const char *why);                       // caller closes the connection, then calls sess_data_closed
+    void (*logf)(void *ud, const char *fmt, ...);
+    void (*pool_hash)(void *ud, int who, int pool, int64_t tick, uint64_t hash);
+    void (*neg)(void *ud, int idx, int present, int want, int ok, uint32_t tag, int plan);    // negotiation table update (present=0: guest gone)
+    void (*mode_for)(void *ud, int idx, int *final_, int *mode);              // optional: the pool3 mode to tell guest idx right after the assignment
+} SessEnv;
+typedef struct Session {
+    SessEnv env;
+    uint8_t key[KEY_MAX]; size_t keylen;       // keylen 0 = no key required
+    int mode_final, mode_val;                  // latched pool3 mode, sent to a guest on bind
+    struct { int used; int pre_ok; uint64_t nonce; int bound; int64_t t0; } x[NG_MAX + 1];                  // extra guests' data links, indexed by guest index (2..)
+    struct { int used; int hello; int bound_idx; int pending; uint64_t nonce; int link; int64_t t0; CtlHello h; } c[CTL_SLOTS];   // control links
+    int64_t now_ms;
+    unsigned roster_sent_ver; uint8_t roster_last[2 + (NG_MAX + 1) * (2 + NAME_MAX)]; uint32_t roster_last_n;
+    uint64_t n_refused, n_dropped_malformed, n_bad_key;
+} Session;
+#define SLOG(S, ...) do { if ((S)->env.logf) (S)->env.logf((S)->env.ud, __VA_ARGS__); } while (0)
+static void sess_init(Session *S, const SessEnv *env, const uint8_t *key, size_t keylen) {
+    memset(S, 0, sizeof *S); S->env = *env; if (keylen > KEY_MAX) keylen = KEY_MAX; if (keylen) memcpy(S->key, key, keylen); S->keylen = keylen;
+    for (int i = 0; i < CTL_SLOTS; i++) S->c[i].bound_idx = 0;
+}
+static int sess_connected(const Session *S, int idx) {            // is guest idx currently part of the session (bound control link; for extras also the data link)?
+    for (int i = 0; i < CTL_SLOTS; i++) if (S->c[i].used && S->c[i].bound_idx == idx) return idx == 1 || S->x[idx].used;
+    return 0;
+}
+static int sess_count(const Session *S) { int n = 0; for (int g = 1; g <= NG_MAX; g++) n += sess_connected(S, g); return n; }
+static int sess_g1_slot(const Session *S) { for (int i = 0; i < CTL_SLOTS; i++) if (S->c[i].used && S->c[i].bound_idx == 1) return i; return -1; }
+// a new data connection arrived: reserve the lowest free guest index (2..NG_MAX); 0 = none free (connection limit) -> caller closes it
+static int sess_data_accept(Session *S, int64_t now_ms) {
+    S->now_ms = now_ms;
+    for (int g = 2; g <= NG_MAX; g++) if (!S->x[g].used) { memset(&S->x[g], 0, sizeof S->x[g]); S->x[g].used = 1; S->x[g].t0 = now_ms; return g; }
+    S->n_refused++; return 0;
+}
+static void sess_send_assign(Session *S, int cs, int idx) {
+    uint8_t f[8]; uint32_t n = ctl_enc_assign(f, idx, sess_count(S), 0); S->env.ctl_send(S->env.ud, cs, f, n);
+    int fin = S->mode_final, md = S->mode_final ? S->mode_val : 0; if (S->env.mode_for) S->env.mode_for(S->env.ud, idx, &fin, &md);
+    uint8_t m[3]; n = p3_enc_mode(m, fin, md); S->env.ctl_send(S->env.ud, cs, m, n);
+}
+static void sess_bind(Session *S, int cs, int idx) {
+    S->c[cs].bound_idx = idx; S->c[cs].pending = 0;
+    if (idx >= 2) S->x[idx].bound = 1;
+    const CtlHello *h = &S->c[cs].h;
+    if (S->env.neg) S->env.neg(S->env.ud, idx, 1, h->want, h->ok, h->tag, h->plan);
+    SLOG(S, "SESSION: control link %d bound to guest %d (link %d, want=%d verified=%d tag=%08x plan3=%d); %d guest(s) connected", cs, idx, h->link, h->want, h->ok, h->tag, h->plan, sess_count(S));
+    sess_send_assign(S, cs, idx);
+}
+// the first frame of an extra guest's data link (the preamble). 1 = ok, 0 = malformed / wrong key: the caller drops the link
+static int sess_data_first(Session *S, int g, const uint8_t *f, uint32_t n) {
+    if (g < 2 || g > NG_MAX || !S->x[g].used || S->x[g].pre_ok) return 0;
+    XJoin j;
+    if (!xjoin_parse(f, n, &j)) { S->n_dropped_malformed++; SLOG(S, "SESSION: data link of guest %d: first frame is not a valid join preamble (kind %u, %u bytes): dropped", g, n ? f[0] : 0, n); return 0; }
+    if (S->keylen && !ct_eq(j.key, j.keylen, S->key, S->keylen)) { S->n_bad_key++; SLOG(S, "SESSION: data link of guest %d presented a wrong/missing session key: dropped", g); return 0; }
+    S->x[g].pre_ok = 1; S->x[g].nonce = j.nonce; S->x[g].t0 = S->now_ms;
+    for (int i = 0; i < CTL_SLOTS; i++) if (S->c[i].used && S->c[i].hello && S->c[i].pending && S->c[i].link == 2 && S->c[i].nonce == j.nonce && !S->x[g].bound) { sess_bind(S, i, g); break; }
+    return 1;
+}
+static void sess_data_closed(Session *S, int g) {
+    if (g < 2 || g > NG_MAX || !S->x[g].used) return;
+    for (int i = 0; i < CTL_SLOTS; i++) if (S->c[i].used && S->c[i].bound_idx == g) { S->env.ctl_drop(S->env.ud, i, "its data link closed"); }
+    memset(&S->x[g], 0, sizeof S->x[g]);
+}
+static int sess_ctl_accept(Session *S, int64_t now_ms) {
+    S->now_ms = now_ms;
+    for (int i = 0; i < CTL_SLOTS; i++) if (!S->c[i].used) { memset(&S->c[i], 0, sizeof S->c[i]); S->c[i].used = 1; S->c[i].t0 = now_ms; return i; }
+    S->n_refused++; return -1;
+}
+static void sess_ctl_closed(Session *S, int cs) {
+    if (cs < 0 || cs >= CTL_SLOTS || !S->c[cs].used) return;
+    int idx = S->c[cs].bound_idx;
+    if (idx >= 2) S->x[idx].bound = 0;
+    if (idx && S->env.neg) S->env.neg(S->env.ud, idx, 0, 0, 0, 0, 0);
+    if (idx) SLOG(S, "SESSION: control link of guest %d closed", idx);
+    memset(&S->c[cs], 0, sizeof S->c[cs]);
+}
+// one control frame from a guest (already length-validated by the assembler). 1 = ok, 0 = malformed: drop.
+static int sess_ctl_frame(Session *S, int cs, const uint8_t *f, uint32_t n) {
+    if (cs < 0 || cs >= CTL_SLOTS || !S->c[cs].used || n < 1) return 0;
+    if (!S->c[cs].hello) {
+        CtlHello h;
+        if (!ctl_parse_hello(f, n, &h)) { S->n_dropped_malformed++; SLOG(S, "SESSION: control link %d: first frame is not a valid hello (kind %u, %u bytes): dropped", cs, f[0], n); return 0; }
+        if (S->keylen && !ct_eq(h.key, h.keylen, S->key, S->keylen)) { S->n_bad_key++; SLOG(S, "SESSION: control link %d presented a wrong/missing session key: dropped", cs); return 0; }
+        S->c[cs].hello = 1; S->c[cs].h = h; S->c[cs].nonce = h.nonce; S->c[cs].link = h.link;
+        if (h.link == 1) {
+            if (sess_g1_slot(S) >= 0) { SLOG(S, "SESSION: a second guest-1 control link: refused"); S->n_refused++; uint8_t a[8]; uint32_t k = ctl_enc_assign(a, 0, sess_count(S), 1); S->env.ctl_send(S->env.ud, cs, a, k); return 0; }
+            sess_bind(S, cs, 1);
+        } else {
+            S->c[cs].pending = 1; S->c[cs].t0 = S->now_ms;
+            for (int g = 2; g <= NG_MAX; g++) if (S->x[g].used && S->x[g].pre_ok && !S->x[g].bound && S->x[g].nonce == h.nonce) { sess_bind(S, cs, g); break; }
+            if (S->c[cs].pending) SLOG(S, "SESSION: control link %d waits for its data link (nonce %016llx)", cs, (unsigned long long)h.nonce);
+        }
+        return 1;
+    }
+    if (f[0] == K_P3_HASH) {
+        if (n != 18 || !S->c[cs].bound_idx) return 0;
+        int pool = f[9]; if (pool < 2 || pool > NG_MAX) return 0;
+        if (S->env.pool_hash) S->env.pool_hash(S->env.ud, S->c[cs].bound_idx, pool, (int64_t)rd64(f + 1), rd64(f + 10));
+        return 1;
+    }
+    if (f[0] == K_P3_FAULT) { if (n != 2) return 0; SLOG(S, "POOL3 FAULT reported by guest %d: code %u (see that guest's log)", S->c[cs].bound_idx, f[1]); return 1; }
+    S->n_dropped_malformed++; SLOG(S, "SESSION: control link %d sent unknown kind 0x%02x: dropped", cs, f[0]);
+    return 0;
+}
+// housekeeping (call every few 100 ms): slow / silent connections are dropped
+static void sess_tick(Session *S, int64_t now_ms) {
+    S->now_ms = now_ms;
+    for (int i = 0; i < CTL_SLOTS; i++) if (S->c[i].used) {
+        if (!S->c[i].hello && now_ms - S->c[i].t0 > PRE_TIMEOUT_MS) S->env.ctl_drop(S->env.ud, i, "no hello within the time limit");
+        else if (S->c[i].pending && now_ms - S->c[i].t0 > PEND_TIMEOUT_MS) S->env.ctl_drop(S->env.ud, i, "no matching data link within the time limit");
+    }
+    for (int g = 2; g <= NG_MAX; g++) if (S->x[g].used) {
+        if (!S->x[g].pre_ok && now_ms - S->x[g].t0 > PRE_TIMEOUT_MS) S->env.data_drop(S->env.ud, g, "no join preamble within the time limit");
+        else if (S->x[g].pre_ok && !S->x[g].bound && now_ms - S->x[g].t0 > PEND_TIMEOUT_MS) S->env.data_drop(S->env.ud, g, "no matching control link (handshake) within the time limit");
+    }
+}
+// roster: host (always) + connected guests; names from the relay (default "Host" / "Guest <index>"). Returns 1 and the encoded frame if it changed since the last call.
+static void sess_default_name(int idx, char *o) { if (idx == 0) strcpy(o, "Host"); else snprintf(o, NAME_MAX + 1, "Guest %d", idx); }
+static void sess_roster_fill(const Session *S, const Relay *R, Roster *r) {
+    memset(r, 0, sizeof *r);
+    for (int i = 0; i <= NG_MAX; i++) {
+        int pres = i == 0 || sess_connected(S, i); if (!pres) continue;
+        r->present[i] = 1; r->count++;
+        if (R && R->named[i]) { strncpy(r->name[i], R->name[i], NAME_MAX); r->name[i][NAME_MAX] = 0; } else sess_default_name(i, r->name[i]);
+    }
+}
+static int sess_roster_changed(Session *S, const Relay *R, uint8_t *out, uint32_t *outn, Roster *rr) {
+    Roster r; sess_roster_fill(S, R, &r);
+    uint8_t f[2 + (NG_MAX + 1) * (2 + NAME_MAX)]; uint32_t n = roster_enc(f, &r);
+    if (n == S->roster_last_n && !memcmp(f, S->roster_last, n)) return 0;
+    memcpy(S->roster_last, f, n); S->roster_last_n = n; memcpy(out, f, n); *outn = n; if (rr) *rr = r;
+    return 1;
+}
+#endif

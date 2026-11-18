@@ -1,4 +1,4 @@
-﻿// included by test.c: merged-stream tests (G2 joined)
+// included by test.c: merged-stream tests (G2 joined)
 
 // ------------------------------------------------------------------ stream checkers
 // seq consecutive per Start epoch, Seal A monotonic, no Cmd at a tick <= an already delivered Seal A. foreign_ok: bit31/ORIGIN allowed.
@@ -67,14 +67,14 @@ static void run_capture_merged(int rc, int sm, int rb, int g2mode, int inject) {
         else { rb_add(&SM.kin, R_ref.p + e->off, e->len); sim_drain(); }
         if (!joined && RL->have_where && RL->have_rules && RL->have_plan) {
             joined = 1; sim_g2_feed(G2_HELLO, sizeof G2_HELLO, g2mode);
-            CHECK(RL->g2_joined, "G2 not joined");
+            CHECK(RL->joined[2], "G2 not joined");
         }
         sim_flush(); g2emu_react(&E, g2mode); sim_drain(); sim_flush();
         if (RL->rx_eng && RL->tx_eng) saw_engaged = 1;
         if (fails > 30) return;
     }
     for (int k = 0; k < 4; k++) { sim_drain(); sim_flush(); g2emu_react(&E, g2mode); }
-    CHECK(saw_engaged && RL->merge && RL->g2_live, "never engaged (merge=%d live=%d)", RL->merge, RL->g2_live);
+    CHECK(saw_engaged && RL->merge && RL->live[2], "never engaged (merge=%d live=%d)", RL->merge, RL->live[2]);
     Fr *rx, *tx, *g2, *rr, *rs; int nrx, ntx, ng2, nrr, nrs;
     CHECK(parse_all(SM.game_rx.p, SM.game_rx.len, &rx, &nrx), "merged RX stream does not parse as whole frames");
     CHECK(parse_all(SM.kout.p, SM.kout.len, &tx, &ntx), "G1-bound TX stream does not parse as whole frames");
@@ -94,15 +94,15 @@ static void run_capture_merged(int rc, int sm, int rb, int g2mode, int inject) {
     for (int i = 0; i < ntx; i++) { mo_g1 += tx[i].p[0] == K_FOREIGN_MENU_OFF; sp_g1 += tx[i].p[0] == K_SPEED; re_g1 += tx[i].p[0] == K_RESUME; CHECK(tx[i].p[0] != K_MENU_OFF, "plain Menu_Off from G2 leaked to G1"); }
     if (inject) CHECK(mo_h == 1 && mo_g1 == 1 && sp_h == 1 && sp_g1 == 1 && re_h == 1 && re_g1 == 1, "spliced kinds host(mo,sp,re)=%d,%d,%d g1=%d,%d,%d", mo_h, sp_h, re_h, mo_g1, sp_g1, re_g1);
     // the last merged seals never exceed min(G1 A, G2 A) and G2 is released with Start first
-    CHECK(a.lastA <= RL->g1A && a.lastA <= RL->g2A, "merged seal A=%lld exceeds g1A=%lld / g2A=%lld", (long long)a.lastA, (long long)RL->g1A, (long long)RL->g2A);
-    CHECK(a.lastA >= (RL->g1A < RL->g2A ? RL->g1A : RL->g2A) - 1, "merged seal A=%lld lags min(g1A,g2A)=%lld", (long long)a.lastA, (long long)(RL->g1A < RL->g2A ? RL->g1A : RL->g2A));
+    CHECK(a.lastA <= RL->gA[1] && a.lastA <= RL->gA[2], "merged seal A=%lld exceeds gA[1]=%lld / gA[2]=%lld", (long long)a.lastA, (long long)RL->gA[1], (long long)RL->gA[2]);
+    CHECK(a.lastA >= (RL->gA[1] < RL->gA[2] ? RL->gA[1] : RL->gA[2]) - 1, "merged seal A=%lld lags min(gA[1],gA[2])=%lld", (long long)a.lastA, (long long)(RL->gA[1] < RL->gA[2] ? RL->gA[1] : RL->gA[2]));
     int st = -1, ph = -1; for (int i = 0; i < ng2; i++) { if (g2[i].p[0] == K_START && st < 0) st = i; if (g2[i].p[0] == K_PLAN) ph = i; }
     CHECK(st > ph && st >= 0, "G2 stream: Start at %d, last Plan at %d", st, ph);
     CHECK(RL->mismatch == 0 && RL->mismatch_g1 == 0, "hash mismatch g2=%ld g1=%ld", RL->mismatch, RL->mismatch_g1);
     CHECK(RL->match_g1 >= 50 && RL->match >= 50, "hash matches g1=%ld g2=%ld", RL->match_g1, RL->match);
-    CHECK(!RL->g2_reject, "G2 rejected");
-    if (rc == 0 && sm == 0 && rb == 0 && inject) printf("  merged capture: host-bound frames %d (cmds %ld, seals %ld), G1-bound %d (cmds %ld foreign %ld), G2-bound %d; hash matches g1=%ld g2=%ld; final merged A=%lld (g1A=%lld g2A=%lld)\n",
-        nrx, a.cmds, a.seals, ntx, b.cmds, b.foreign, ng2, RL->match_g1, RL->match, (long long)a.lastA, (long long)RL->g1A, (long long)RL->g2A);
+    CHECK(!RL->reject[2], "G2 rejected");
+    if (rc == 0 && sm == 0 && rb == 0 && inject) printf("  merged capture: host-bound frames %d (cmds %ld, seals %ld), G1-bound %d (cmds %ld foreign %ld), G2-bound %d; hash matches g1=%ld g2=%ld; final merged A=%lld (gA[1]=%lld gA[2]=%lld)\n",
+        nrx, a.cmds, a.seals, ntx, b.cmds, b.foreign, ng2, RL->match_g1, RL->match, (long long)a.lastA, (long long)RL->gA[1], (long long)RL->gA[2]);
     free_frs(rx, nrx); free_frs(tx, ntx); free_frs(g2, ng2); free_frs(rr, nrr); free_frs(rs, nrs);
 }
 

@@ -217,35 +217,33 @@ static void t_p3_neg(void) {
     CHECK(p3neg_peer_ok(&N, 1) && p3neg_peer_ok(&N, 2), "peer_ok");
     // frames round trip through the frame assembler
     uint8_t f[32]; RBuf stream; memset(&stream, 0, sizeof stream);
-    uint32_t n = p3_enc_hello(f, 2, 1, 1, 0xCAFEBABEu); put_frame(&stream, f, n);
-    n = p3_enc_mode(f, 1, 1); put_frame(&stream, f, n);
-    n = p3_enc_hash(f, 12345, 0x1122334455667788ULL); put_frame(&stream, f, n);
+    uint32_t n = p3_enc_mode(f, 1, 1); put_frame(&stream, f, n);
+    n = p3_enc_hash(f, 12345, 3, 0x1122334455667788ULL); put_frame(&stream, f, n);
     FrameAsm a; memset(&a, 0, sizeof a); for (size_t i = 0; i < stream.len; i++) fa_feed(&a, stream.p + i, 1);     // byte at a time
     const uint8_t *g; uint32_t gl; int got = 0;
     while (fa_next(&a, &g, &gl) == 1) {
-        if (got == 0) CHECK(g[0] == K_P3_HELLO && gl == 8 && g[1] == 2 && g[2] == 1 && g[3] == 1 && rd32(g + 4) == 0xCAFEBABEu, "hello decode");
-        if (got == 1) CHECK(g[0] == K_P3_MODE && gl == 3 && g[1] == 1 && g[2] == 1, "mode decode");
-        if (got == 2) CHECK(g[0] == K_P3_HASH && gl == 17 && (int64_t)rd64(g + 1) == 12345 && rd64(g + 9) == 0x1122334455667788ULL, "hash decode");
+        if (got == 0) CHECK(g[0] == K_P3_MODE && gl == 3 && g[1] == 1 && g[2] == 1, "mode decode");
+        if (got == 1) CHECK(g[0] == K_P3_HASH && gl == 18 && (int64_t)rd64(g + 1) == 12345 && g[9] == 3 && rd64(g + 10) == 0x1122334455667788ULL, "hash decode");
         got++;
     }
-    CHECK(got == 3, "decoded %d control frames", got);
+    CHECK(got == 2, "decoded %d control frames", got);
     // private control kinds never collide with game kinds / existing private kinds
     CHECK(K_P3_HELLO > K_MAP_ACK && K_P3_FAULT < 0xF5 && K_P3_HELLO != K_ORIGIN, "control kind numbering");
     // POOL3CHECK
     sim_setup(0, 0, 0, 1, 5); loglen = 0; logbuf[0] = 0;
-    RL->g2_live = 1;
-    relay_p3_note(RL, 0, 30, 0xAAULL); relay_p3_note(RL, 1, 30, 0xAAULL); CHECK(!strstr(logbuf, "POOL3CHECK"), "check must wait for g2 while g2 is live");
-    relay_p3_note(RL, 2, 30, 0xAAULL); CHECK(strstr(logbuf, "POOL3CHECK tick=30 host=00000000000000aa g1=00000000000000aa g2=00000000000000aa MATCH"), "MATCH line: %s", logbuf);
-    relay_p3_note(RL, 2, 30, 0xBBULL); { int c = 0; for (const char *q = logbuf; (q = strstr(q, "POOL3CHECK")); q++) c++; CHECK(c == 1, "a duplicate hash must not re-log (%d)", c); }
+    RL->live[2] = 1;
+    relay_p3_note(RL, 0, 30, 0xAAULL); relay_p3_note(RL, 1, 30, 0xAAULL); CHECK(!strstr(logbuf, "POOLCHECK"), "check must wait for g2 while g2 is live");
+    relay_p3_note(RL, 2, 30, 0xAAULL); CHECK(strstr(logbuf, "POOLCHECK pool=g2 tick=30 host=00000000000000aa g1=00000000000000aa g2=00000000000000aa MATCH"), "MATCH line: %s", logbuf);
+    relay_p3_note(RL, 2, 30, 0xBBULL); { int c = 0; for (const char *q = logbuf; (q = strstr(q, "POOLCHECK")); q++) c++; CHECK(c == 1, "a duplicate hash must not re-log (%d)", c); }
     loglen = 0; logbuf[0] = 0;
     relay_p3_note(RL, 1, 60, 0x11ULL); relay_p3_note(RL, 2, 60, 0x22ULL); relay_p3_note(RL, 0, 60, 0x11ULL);
-    CHECK(strstr(logbuf, "POOL3CHECK tick=60") && strstr(logbuf, "MISMATCH") && RL->p3_mismatch == 1, "g2 mismatch must be reported: %s", logbuf);
-    loglen = 0; logbuf[0] = 0; RL->g2_live = 0;
+    CHECK(strstr(logbuf, "POOLCHECK pool=g2 tick=60") && strstr(logbuf, "MISMATCH") && RL->p3_mismatch == 1, "g2 mismatch must be reported: %s", logbuf);
+    loglen = 0; logbuf[0] = 0; RL->live[2] = 0;
     relay_p3_note(RL, 0, 90, 0x5ULL); relay_p3_note(RL, 1, 90, 0x6ULL);
-    CHECK(strstr(logbuf, "POOL3CHECK tick=90 host=0000000000000005 g1=0000000000000006 g2=- MISMATCH"), "host/g1 only (no G2): %s", logbuf);
+    CHECK(strstr(logbuf, "POOLCHECK pool=g2 tick=90 host=0000000000000005 g1=0000000000000006 MISMATCH"), "host/g1 only (no G2): %s", logbuf);
     // merge rule: with pool3 ON a G2 that did not announce must not merge; with pool3 OFF stage 4 behaviour is unchanged
     for (int mode = 0; mode < 3; mode++) {
-        sim_setup(0, 0, 0, 1, 9); RL->p3_on = mode != 0; RL->p3_g2_ok = mode == 2;
+        sim_setup(0, 0, 0, 1, 9); RL->p3_on = mode != 0; RL->p3_ok[2] = mode == 2;
         handshake_and_start(0);
         int want = mode != 1;
         CHECK(RL->merge == want, "merge rule mode %d: merge=%d want %d", mode, RL->merge, want);

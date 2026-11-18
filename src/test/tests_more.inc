@@ -1,4 +1,4 @@
-﻿// included by test.c: randomized three-machine battles (sort-key consistency), transitions, hook corner cases, GRx
+// included by test.c: randomized three-machine battles (sort-key consistency), transitions, hook corner cases, GRx
 #include <stdlib.h>
 #include "../pool3.h"
 static int G_P3, G_P3_MUTANT;                       // stage 5: attribution mode of the random battles (0 = stage 4 tags)
@@ -88,7 +88,7 @@ static void handshake_and_start(int fmode) {
     mk_blob(&o, K_WHERE, 65); mk_blob(&o, K_RULES, 5); mk_blob(&o, K_PLAN, 266);
     sim_game_send(o.p, o.len); rb_free(&o);
     sim_g2_feed(G2_HELLO, sizeof G2_HELLO, fmode);
-    CHECK(RL->g2_joined, "G2 not joined (synthetic)");
+    CHECK(RL->joined[2], "G2 not joined (synthetic)");
     mk_start(&o); sim_game_send(o.p, o.len); rb_free(&o);
     sim_drain();
 }
@@ -157,7 +157,7 @@ static void t_transitions(void) {
         mk_seal(&o, ++sA[2], sA[2] - 6); sim_g2_feed(o.p, o.len, 1); rb_free(&o);
         sim_drain();
     }
-    CHECK(RL->rx_eng && RL->tx_eng && RL->g2_live, "A: not engaged before the disconnect");
+    CHECK(RL->rx_eng && RL->tx_eng && RL->live[2], "A: not engaged before the disconnect");
     relay_g2_reset(RL);                      // what the worker does when S2 dies
     RBuf o; memset(&o, 0, sizeof o);
     mk_seal(&o, ++sA[0], sA[0] - 6); sim_game_send(o.p, o.len); rb_free(&o);
@@ -192,12 +192,12 @@ static void t_transitions(void) {
         if (i % 5 == 1) mk_cmd(&x, sA[1] + 2, g1s++, 0x10100 + i); mk_seal(&x, ++sA[1], sA[1] - 6); rb_add(&SM.kin, x.p, x.len); rb_free(&x);
         sim_drain();
     }
-    CHECK(RL->rx_eng && RL->tx_eng && !RL->g2_live, "B: paths should stay engaged (renumbering offset) after G2 left (rx=%d tx=%d)", RL->rx_eng, RL->tx_eng);
+    CHECK(RL->rx_eng && RL->tx_eng && !RL->live[2], "B: paths should stay engaged (renumbering offset) after G2 left (rx=%d tx=%d)", RL->rx_eng, RL->tx_eng);
     { Fr *rx, *tx; int nrx, ntx; parse_all(SM.game_rx.p, SM.game_rx.len, &rx, &nrx); parse_all(SM.kout.p, SM.kout.len, &tx, &ntx);
       StreamStat a, b; check_stream("B host-bound", rx, nrx, 0, &a); check_stream("B G1-bound", tx, ntx, 1, &b);
       CHECK(a.cmds == (long)(g1s + g2s) && b.cmds == (long)(hs + g2s), "B: cmd counts after disconnect host-bound %ld/%u G1-bound %ld/%u", a.cmds, g1s + g2s, b.cmds, hs + g2s);
       // after the disconnect the seals are no longer capped by G2's stale A
-      CHECK(a.lastA == RL->g1A && b.lastA == RL->hostA, "B: seals still gated by G2 after it left: host-bound A=%lld g1A=%lld, G1-bound A=%lld hostA=%lld", (long long)a.lastA, (long long)RL->g1A, (long long)b.lastA, (long long)RL->hostA);
+      CHECK(a.lastA == RL->gA[1] && b.lastA == RL->hostA, "B: seals still gated by G2 after it left: host-bound A=%lld gA[1]=%lld, G1-bound A=%lld hostA=%lld", (long long)a.lastA, (long long)RL->gA[1], (long long)b.lastA, (long long)RL->hostA);
       free_frs(rx, nrx); free_frs(tx, ntx); }
     // new battle without G2: Start resets everything and the paths return to passthrough
     { RBuf x; memset(&x, 0, sizeof x); mk_start(&x); sim_game_send(x.p, x.len); rb_free(&x); sim_drain(); }
@@ -228,7 +228,7 @@ static void t_transitions(void) {
         CHECK(a.cmds == (long)(g1s + g2s) && b.cmds == (long)(hs + g2s) && c.cmds == (long)(hs + g1s), "C battle %d: cmd counts %ld/%ld/%ld expected %u/%u/%u", battle, a.cmds, b.cmds, c.cmds, g1s + g2s, hs + g2s, hs + g1s);
         free_frs(rx, nrx); free_frs(tx, ntx); free_frs(g2, ng2);
         if (battle == 0) { RBuf x; memset(&x, 0, sizeof x); mk_start(&x); sim_game_send(x.p, x.len); rb_free(&x); sim_drain();
-            CHECK(RL->merge && RL->rx_eng && RL->tx_eng && RL->g2_live, "C: second Start with G2 present must keep the merge engaged"); }
+            CHECK(RL->merge && RL->rx_eng && RL->tx_eng && RL->live[2], "C: second Start with G2 present must keep the merge engaged"); }
     }
     printf("T4 transitions done\n");
 }
@@ -366,17 +366,17 @@ static void t_misc(void) {
     // stale G2 seal ignored, late G2 Cmd dropped
     sim_setup(0, 0, 0, 1, 13); handshake_and_start(0);
     mk_seal(&x, 6, 0); sim_game_send(x.p, x.len); rb_free(&x); mk_seal(&x, 6, 0); rb_add(&SM.kin, x.p, x.len); rb_free(&x); sim_drain();
-    mk_seal(&x, 5000, 4990); sim_g2_feed(x.p, x.len, 0); rb_free(&x); CHECK(RL->g2A == 0, "stale G2 seal accepted (g2A=%lld)", (long long)RL->g2A);
-    mk_seal(&x, 8, 2); sim_g2_feed(x.p, x.len, 0); rb_free(&x); CHECK(RL->g2A == 8, "valid G2 seal rejected");
+    mk_seal(&x, 5000, 4990); sim_g2_feed(x.p, x.len, 0); rb_free(&x); CHECK(RL->gA[2] == 0, "stale G2 seal accepted (gA[2]=%lld)", (long long)RL->gA[2]);
+    mk_seal(&x, 8, 2); sim_g2_feed(x.p, x.len, 0); rb_free(&x); CHECK(RL->gA[2] == 8, "valid G2 seal rejected");
     size_t n0 = SM.game_rx.len; mk_cmd(&x, 8, 0, 1); sim_g2_feed(x.p, x.len, 0); rb_free(&x); sim_drain();
-    CHECK(RL->n_g2_dropped == 1 && RL->n_cmd_g2 == 0 && n0 == n0, "late G2 Cmd (tick <= its own seal) not dropped");
+    CHECK(RL->n_g_dropped == 1 && RL->n_cmd_g[2] == 0 && n0 == n0, "late G2 Cmd (tick <= its own seal) not dropped");
     // no verified hooks -> merge never starts, G2 stays a spectator, paths stay in passthrough, G2 input dropped
     sim_setup(0, 0, 0, 0, 14); handshake_and_start(0);
     CHECK(!RL->merge && !RL->rx_eng && !RL->tx_eng, "merge started although host hooks are not verified");
     mk_seal(&x, 6, 0); sim_g2_feed(x.p, x.len, 0); rb_free(&x); mk_cmd(&x, 9, 0, 1); sim_g2_feed(x.p, x.len, 0); rb_free(&x); sim_drain();
-    CHECK(SM.game_rx.len == 0 && RL->n_cmd_g2 == 0, "G2 input reached the host with merge disabled");
+    CHECK(SM.game_rx.len == 0 && RL->n_cmd_g[2] == 0, "G2 input reached the host with merge disabled");
     // G2 hello with no cached host Hello is rejected
-    sim_setup(0, 0, 0, 1, 15); sim_g2_feed(G2_HELLO, sizeof G2_HELLO, 0); CHECK(RL->g2_reject && !RL->g2_joined, "early G2 not rejected");
+    sim_setup(0, 0, 0, 1, 15); sim_g2_feed(G2_HELLO, sizeof G2_HELLO, 0); CHECK(RL->reject[2] && !RL->joined[2], "early G2 not rejected");
     // Start whose following bytes leave a partial frame: the TX path engages only at the next frame boundary, G2 gets nothing before that
     sim_setup(0, 0, 0, 1, 16);
     { RBuf o; memset(&o, 0, sizeof o); uint8_t hello[22]; memset(hello, 1, 22); hello[0] = K_HELLO; put_frame(&o, hello, 22); mk_blob(&o, K_WHERE, 65); mk_blob(&o, K_RULES, 5); mk_blob(&o, K_PLAN, 266); sim_game_send(o.p, o.len); rb_free(&o); }

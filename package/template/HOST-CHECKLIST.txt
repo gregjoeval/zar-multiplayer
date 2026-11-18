@@ -1,0 +1,34 @@
+HOST CHECKLIST (before every session)
+=====================================
+
+[ ] Everyone has the SAME game update (Steam > game > Properties > Updates /
+    "Betas" must match; the installer also refuses a different version).
+[ ] Everyone installed with Install.cmd and uses the same ports and the same
+    zar.ini settings (pool3 = 1, plan3 = 1) - the installer sets this.
+[ ] The host PC is reachable: TCP ports 27015, 27016, 27017 (router port
+    forwarding, or everyone on the same virtual-LAN tool). Windows Firewall:
+    allow the game when it asks. Nothing in this package changes those for you.
+[ ] You sent every friend:  your ADDRESS, the KEY, and their JOIN ORDER
+    (first guest / second / third ...). Send the key privately; it is not
+    encrypted on the wire.
+[ ] START ORDER
+    1. Host: Play.cmd, open co-op, wait.
+    2. FIRST guest: Play.cmd (joins the game port). Wait until it is in.
+    3. Every other guest, one at a time: Play.cmd (joins the data port).
+       The host numbers guests in the order they join.
+[ ] Everyone picks their loadout and presses READY. The host starts the
+    battle only when all are ready (a guest who never presses READY blocks
+    the start).
+[ ] Do not let guests join in the middle of a battle (they would only
+    spectate until the next planning phase).
+[ ] A slow or frozen PC stalls everybody: ask people to close heavy programs.
+
+IF IT DESYNCS (players see different things / a HASHCHECK MISMATCH line)
+- Write down the time and what was happening.
+- Everybody (host too) sends you the zar-logs folder from their game copy
+  folder (zip it). Also useful: each player's "logs" folder in the copy.
+- Restart the match; a desync cannot be repaired during the battle.
+
+AFTER THE SESSION
+- Close the game on every PC. Remove any router port-forwarding rules you made.
+- To remove the mod: Uninstall.cmd (or delete the game copy folder).
