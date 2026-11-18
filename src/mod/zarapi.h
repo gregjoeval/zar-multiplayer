@@ -59,6 +59,7 @@ typedef struct ZarSnapshot {
     int my_index;                       // 0 = host, >= 1 = guest number, -1 = none
     int players;                        // players in the session, host included (0 when idle)
     ZarPlayer roster[ZAR_MAX_PLAYERS];  // by index
+    int data_port, ctl_port;            // stage 20: the other two ports of the session (the engine's settings; default game port + 1 / + 2)
     int game_port;                      // hosting / joined: the game port
     int lan;                            // hosting: 1 = other PCs may connect
     char peer[64];                      // joined / connecting: the host address as given

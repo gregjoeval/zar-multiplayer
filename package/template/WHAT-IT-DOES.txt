@@ -102,8 +102,11 @@ role = menu: the mod starts idle: no session, no listener, no socket, no network
     GDI). It saves and restores every piece of graphics state it touches, holds no reference to the back buffer between frames and does nothing at all when the panel is closed and the game
     is not on a menu screen. Any error or unsupported display format switches the panel off for that run (title tag, one log line, a message box on the hotkey).
   It reads: the game's input events, the mod's own state (who is in the session). It writes: pixels on the game's picture before it is shown.
-  Clipboard: the mod touches the Windows clipboard ONLY when you press COPY / COPY INVITE TEXT (it sets text) or PASTE / Ctrl+V (it reads text once, keeps at most one line, ASCII, and uses it
+  Clipboard: the mod touches the Windows clipboard ONLY when you press the COPY button next to the password (it sets text) or PASTE / Ctrl+V (it reads text once, keeps at most one line, ASCII, and uses it
   only if it is a valid address / password). It never reads or changes the clipboard otherwise, and it leaves what you copied there until you copy something else.
+  Version 18: the host's panel shows no address list, has no "This PC only" choice and no invite text. Hosting from the panel always accepts other PCs (zar_host with allow_other_pcs = 1; the listeners
+  bind to 0.0.0.0, so Windows may ask about its firewall). The host form and the hosting view show one line naming the TCP ports of the session (game port, data port, control port). The wire protocol
+  and the engine are unchanged from version 17; a guest on the same PC joins 127.0.0.1.
   The password is drawn only after you press SHOW, is not written to any log, is not passed to any text routine of the game, and is wiped from the panel's memory when the session ends.
   The panel does not open a network connection of its own: HOST / JOIN call the mod's run-time functions described above (zar_host / zar_join).
   Remember: the mod does not touch the Steam overlay; whether both can draw together on your PC is something only you can see.

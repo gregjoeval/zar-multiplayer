@@ -509,7 +509,7 @@ void zar_state(ZarSnapshot *o) {
     if (g_sm.st == AS_FAILED) { snprintf(o->err, sizeof o->err, "%s%s%s", ap_fail_text(g_sm.fail), g_fail_detail[0] ? " (" : "", g_fail_detail[0] ? g_fail_detail : ""); if (g_fail_detail[0]) strncat(o->err, ")", sizeof o->err - strlen(o->err) - 1); }
     else if (!o->ready) snprintf(o->err, sizeof o->err, "%s", ap_fail_text(InterlockedCompareExchange(&g_dormant, 1, 1) ? ZF_VERSION : ZF_NOT_MENU));
     else snprintf(o->err, sizeof o->err, "%s", g_last_refusal);
-    o->my_index = g_sm.my_index; o->game_port = g_sess_port; o->lan = g_sess_lan; snprintf(o->peer, sizeof o->peer, "%s", g_peer); o->has_key = g_sess_key[0] != 0;
+    o->my_index = g_sm.my_index; o->game_port = g_sess_port; o->data_port = g_cfg.data_port; o->ctl_port = g_cfg.ctl_port; o->lan = g_sess_lan; snprintf(o->peer, sizeof o->peer, "%s", g_peer); o->has_key = g_sess_key[0] != 0;
     o->n_cand = g_sm.st == AS_HOSTING ? g_n_cand : 0; for (int i = 0; i < o->n_cand; i++) snprintf(o->cand[i], sizeof o->cand[i], "%s", g_cand[i]);
     o->saved_has_key = g_saved_key[0] != 0; snprintf(o->saved_last_host, sizeof o->saved_last_host, "%s", g_saved_last_host);
     int idle = ap_idle(&g_sm); LeaveCriticalSection(&g_api_cs);

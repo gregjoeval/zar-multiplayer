@@ -1,4 +1,4 @@
-// ovlhook.h (stage 19, mod 17.0) - the in-game panel inside the game process (role = menu only; included by zarhook.c after runtime.h).
+// ovlhook.h (stage 20, mod 18.0) - the in-game panel inside the game process (role = menu only; included by zarhook.c after runtime.h).
 //
 // WHAT IT INSTALLS (all on / for the game's MAIN thread, no thread of its own while the panel works):
 //   * ONE MinHook hook on the game's sokol event callback (rva 0x448F70; verified: 0x170 code bytes by FNV, the callback slot of sokol's state 0x6F0698 holds exactly that pointer, and the
@@ -111,14 +111,16 @@ static int ovl_clip_get(char *out, size_t cap) {      // text only, ASCII subset
 }
 
 // ---------------------------------------------------------------- actions of the panel -> the mod's API
+// the panel hosts on the game port 27015; ZAR_PANEL_PORT (environment only, development / tests: lets a test instance run next to another session on this PC) overrides it
+static int ovl_host_port(void) { char e[16]; if (env_get("ZAR_PANEL_PORT", e, sizeof e)) { int v = atoi(e); if (api_port_ok(v)) return v; } return API_DEFAULT_PORT; }
 static void ovl_perform(const UiAct *a, int64_t now) {
     Ui *u = &g_ovl.ui; const ZarSnapshot *s = &g_ovl.snap; char buf[512];
     switch (a->kind) {
     case UA_HOST: {
         char key[KEY_MAX + 1]; snprintf(key, sizeof key, "%s", u->hpass.t); if (!key[0]) zar_generate_key(key, sizeof key);
-        int rc = zar_host(API_DEFAULT_PORT, a->arg ? 1 : 0, key); memset(key, 0, sizeof key);
+        int rc = zar_host(ovl_host_port(), 1, key); memset(key, 0, sizeof key);
         if (rc) ui_msg(u, UC_ERR, now, "%s", ui_fail_text(rc)); else { zar_host_key(u->host_key, sizeof u->host_key); u->show_k = 0; }
-        ovl_logf("panel: HOST clicked (%s) -> %s", a->arg ? "friends on other PCs" : "this PC only", ap_fail_name(rc)); break; }
+        ovl_logf("panel: HOST clicked (%s) -> %s", "other PCs allowed", ap_fail_name(rc)); break; }
     case UA_JOIN: {
         int rc = zar_join(u->addr.t, u->pass.t); if (rc) ui_msg(u, UC_ERR, now, "%s", ui_fail_text(rc));
         ovl_logf("panel: JOIN clicked -> %s", ap_fail_name(rc)); break; }
@@ -126,14 +128,6 @@ static void ovl_perform(const UiAct *a, int64_t now) {
     case UA_CANCEL: { int rc = zar_cancel(); ovl_logf("panel: CANCEL clicked -> %s", ap_fail_name(rc)); break; }
     case UA_NEWKEY: { char k[KEY_MAX + 1]; zar_generate_key(k, sizeof k); ui_set_hostpass(u, k); memset(k, 0, sizeof k); break; }
     case UA_COPY_KEY: { if (!u->host_key[0]) zar_host_key(u->host_key, sizeof u->host_key); if (ovl_clip_set(u->host_key)) ui_msg(u, UC_OK, now, "Password copied to the clipboard."); else ui_msg(u, UC_ERR, now, "Could not use the clipboard."); ovl_logf("panel: password COPY clicked"); break; }
-    case UA_COPY_ADDR: { if (a->arg >= 0 && a->arg < s->n_cand && ovl_clip_set(s->cand[a->arg])) ui_msg(u, UC_OK, now, "Address copied to the clipboard."); else ui_msg(u, UC_ERR, now, "Could not copy."); ovl_logf("panel: address COPY clicked"); break; }
-    case UA_COPY_INVITE: {
-        const char *ad = NULL; for (int i = 0; i < s->n_cand; i++) if (strncmp(s->cand[i], "127.", 4)) { ad = s->cand[i]; break; } if (!ad && s->n_cand > 0) ad = s->cand[0];
-        if (!ad) { ui_msg(u, UC_ERR, now, "No address known yet."); break; }
-        if (!u->host_key[0]) zar_host_key(u->host_key, sizeof u->host_key);
-        ui_invite_text(buf, sizeof buf, ad, u->host_key);
-        if (ovl_clip_set(buf)) ui_msg(u, UC_OK, now, "Invite text copied (it contains the password: send it only to your friends)."); else ui_msg(u, UC_ERR, now, "Could not use the clipboard.");
-        memset(buf, 0, sizeof buf); ovl_logf("panel: COPY INVITE TEXT clicked"); break; }
     case UA_COPY_FIELD: {
         UiField *f = ui_field_of(u, a->arg); if (!f) break;
         int shown = a->arg == W_PASS ? u->show_j : a->arg == W_HPASS ? u->show_h : 1;
@@ -142,11 +136,10 @@ static void ovl_perform(const UiAct *a, int64_t now) {
     case UA_PASTE: {
         UiField *f = ui_field_of(u, a->arg); if (!f) break;
         if (!ovl_clip_get(buf, sizeof buf)) { ui_msg(u, UC_ERR, now, "Could not read the clipboard."); break; }
-        char ad[80], ky[80]; const char *why = NULL;
-        if (a->arg == W_ADDR && ui_invite_parse(buf, ad, sizeof ad, ky, sizeof ky)) { uf_set(&u->addr, ad); uf_set(&u->pass, ky); u->addr_touched = u->pass_touched = 1; ui_msg(u, UC_OK, now, "Address and password filled in from the invite text."); }
-        else if (uf_paste(f, buf, &why)) { if (a->arg == W_ADDR) u->addr_touched = 1; else if (a->arg == W_PASS) u->pass_touched = 1; ui_msg(u, UC_OK, now, "Pasted."); }
+        const char *why = NULL;
+        if (uf_paste(f, buf, &why)) { if (a->arg == W_ADDR) u->addr_touched = 1; else if (a->arg == W_PASS) u->pass_touched = 1; ui_msg(u, UC_OK, now, "Pasted."); }
         else ui_msg(u, UC_ERR, now, "%s", why);
-        memset(buf, 0, sizeof buf); memset(ky, 0, sizeof ky); break; }
+        memset(buf, 0, sizeof buf); break; }
     default: break;
     }
 }
@@ -240,6 +233,7 @@ static NOINLINE int ovl_frame_body(IDXGISwapChain *sc, int64_t mode, int shot_on
         ovl_logf("renderer ready: shaders compiled (d3dcompiler_47), font \"%s\" atlas %dx%d, back buffer format %d (%s), %dx%d", g_ovl.gfx.face, g_ovl.gfx.atlas_w, g_ovl.gfx.atlas_h, g_ovl.fmt, lin ? "colours converted to linear" : "direct", w, h);
     }
     ID3D11Device_Release(dev);
+    u->form_game = ovl_host_port(); u->form_data = g_cfg.data_port; u->form_ctl = g_cfg.ctl_port;
     float sc2 = ui_calc_scale(w, h);
     int need = 0; for (int i = 0; i < 3; i++) if (g_ovl.gfx.f[i].px != ui_style_px(i, sc2)) need = 1;
     if (need && !ovg_make_fonts(&g_ovl.gfx, sc2)) { char b[220]; snprintf(b, sizeof b, "font build failed: %s", g_ovl.gfx.err); ovl_fault(b); return 0; }
@@ -342,7 +336,7 @@ static void ovl_pump(void) { if (!g_ovl.state) return; __try { ovl_pump_body(); 
 // ---------------------------------------------------------------- start-up (init thread of role menu, after the main-thread hook is installed and MH_Initialize succeeded)
 static void ovl_setup(void) {
     char e[32]; memset(&g_ovl, 0, sizeof g_ovl); InitializeCriticalSection(&g_ovl.cs); InterlockedExchange(&g_ovl_cs_ready, 1);
-    ui_init(&g_ovl.ui, "17.0"); int k = 0, m = 0; const char *hk = g_cfg.menu_key[0] ? g_cfg.menu_key : "ctrl+shift+o";
+    ui_init(&g_ovl.ui, "18.0"); int k = 0, m = 0; const char *hk = g_cfg.menu_key[0] ? g_cfg.menu_key : "ctrl+shift+o";
     if (!ui_hotkey_parse(hk, &k, &m)) { ovl_logf("menu_key \"%s\" is not usable (examples: Ctrl+Shift+O, F9, Insert, off): using Ctrl+Shift+O", hk); ui_hotkey_parse("ctrl+shift+o", &k, &m); }
     g_ovl.ui.hotkey = k; g_ovl.ui.hotmods = m;
     if (!g_cfg.overlay) { ovl_logf("overlay = 0 (%s): the in-game panel is OFF: no event hook, no Present hook, nothing is drawn; the co-op API still works (debug pipe / future callers)", g_cfg.src[20]); return; }

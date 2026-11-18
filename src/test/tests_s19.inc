@@ -77,17 +77,6 @@ static void s19_fields(void) {
     CHECK(!uf_paste(&q, NULL, &why), "S19 null paste");
 }
 
-static void s19_invite(void) {
-    char t[300], a[80], k[80]; ui_invite_text(t, sizeof t, "192.168.1.20:27015", "ABCD2345EFGH");
-    CHECK(!strcmp(t, "Join my Zombies Aren't Real co-op: open the CO-OP MOD panel, choose JOIN, address 192.168.1.20:27015, password ABCD2345EFGH"), "S19 invite text: %s", t);
-    CHECK(ui_invite_parse(t, a, sizeof a, k, sizeof k) && !strcmp(a, "192.168.1.20:27015") && !strcmp(k, "ABCD2345EFGH"), "S19 invite parse round trip");
-    char t2[300]; snprintf(t2, sizeof t2, "hey!\r\n%s\r\nsee you", t); CHECK(ui_invite_parse(t2, a, sizeof a, k, sizeof k) && !strcmp(k, "ABCD2345EFGH"), "S19 invite parse inside a longer message");
-    CHECK(!ui_invite_parse("address 1.2.3.4 password x", a, sizeof a, k, sizeof k), "S19 invite parse: wrong shape");
-    CHECK(!ui_invite_parse("address 1.2.3.4, password ", a, sizeof a, k, sizeof k), "S19 invite parse: empty password");
-    CHECK(!ui_invite_parse("address bad host!, password x", a, sizeof a, k, sizeof k), "S19 invite parse: bad address chars");
-    CHECK(!ui_invite_parse("address 1.2.3.4, password a\"b", a, sizeof a, k, sizeof k), "S19 invite parse: bad password chars");
-}
-
 static void s19_layout_all(void) {
     static const int sizes[][2] = { { 3840, 2160 }, { 1920, 1080 }, { 1280, 720 }, { 1024, 768 }, { 800, 600 }, { 640, 360 }, { 480, 320 }, { 320, 240 }, { 200, 120 }, { 120, 80 }, { 1000, 300 }, { 300, 1000 } };
     struct { int state; int page; int mode; const char *name; } V[] = {
@@ -150,8 +139,10 @@ static void s19_views(void) {
     { char t[2500]; s19_alltext(&s19_draw, t, sizeof t); CHECK(u.view == V_JOIN && strstr(t, "Wrong password") && !strcmp(u.addr.t, "1.2.3.4") && !strcmp(u.pass.t, "pw12345") && s19_w(&u, W_DOJOIN)->enabled, "S19 join failure: reason in words, fields kept, retry possible"); }
     // hosting view content
     ui_init(&u, "17.0"); u.open = 1; strcpy(u.host_key, "ABCD2345EFGH"); s = s19_snap(ZS_HOSTING, 4); s19_build(&u, &s, 1280, 720);
-    { char t[3000]; s19_alltext(&s19_draw, t, sizeof t); CHECK(strstr(t, "192.168.1.20:27015") && strstr(t, "10.0.0.5:27015") && strstr(t, "HostName") && strstr(t, "Guest 2") && strstr(t, "3 players") && strstr(t, "HOST") && strstr(t, "20 ms"), "S19 hosting view text: %s", t);
-      CHECK(s19_w(&u, W_COPYKEY) && s19_w(&u, W_COPYC0) && s19_w(&u, W_COPYC0 + 1) && s19_w(&u, W_INVITE) && s19_w(&u, W_SHOWKEY) && s19_w(&u, W_STOP), "S19 hosting view widgets"); }
+    { char t[3000]; s19_alltext(&s19_draw, t, sizeof t); CHECK(!strstr(t, "192.168.1.20") && !strstr(t, "10.0.0.5") && !strstr(t, "more addresses") && !strstr(t, "public address") && !strstr(t, "INVITE") && strstr(t, "Same network or virtual LAN") && strstr(t, "HostName") && strstr(t, "Guest 2") && strstr(t, "3 players") && strstr(t, "HOST") && strstr(t, "20 ms"), "S19 hosting view text: %s", t);
+      CHECK(s19_w(&u, W_COPYKEY) && s19_w(&u, W_SHOWKEY) && s19_w(&u, W_STOP), "S19 hosting view widgets");
+      for (int i = 0; i < u.nw; i++) CHECK(u.w[i].id != 40 && u.w[i].id < 40, "S20 no address / invite widget in the hosting view (id %d)", u.w[i].id);
+      CHECK(u.w[0].id != 0 && !s19_w(&u, 24) && !s19_w(&u, 25) && !s19_w(&u, 26), "S20 no address box, DETECT or address COPY"); }
     ui_init(&u, "17.0"); u.open = 1; s = s19_snap(ZS_JOINED, 4); s.modified = 1; s19_build(&u, &s, 1280, 720);
     { char t[3000]; s19_alltext(&s19_draw, t, sizeof t); CHECK(strstr(t, "CONNECTED") && strstr(t, "You are player 2") && strstr(t, "you") && strstr(t, "uploaded"), "S19 joined view text + modified note: %s", t); CHECK(!s19_w(&u, W_COPYKEY), "S19 a guest has no password / address copy"); }
     ui_init(&u, "17.0"); u.open = 1; s = s19_snap(ZS_IDLE, 4); s.modified = 1; s19_build(&u, &s, 1280, 720);
@@ -228,9 +219,9 @@ static void s19_flows(void) {
     Ui u; ZarSnapshot s = s19_snap(ZS_IDLE, 4); UiAct a;
     ui_init(&u, "17.0"); u.open = 1; s19_build(&u, &s, 1280, 720);
     // HOST -> form -> START (this PC only)
-    s19_click(&u, W_HOST); CHECK(u.page == PG_HOST, "S19 HOST opens the host form"); s19_build(&u, &s, 1280, 720); CHECK(u.view == V_HOST_FORM && s19_w(&u, W_START) && s19_w(&u, W_LAN0)->checked && !s19_w(&u, W_LAN1)->checked, "S19 host form, default this PC only");
-    s19_click(&u, W_LAN1); s19_build(&u, &s, 1280, 720); CHECK(u.host_lan == 1 && s19_w(&u, W_LAN1)->checked, "S19 friends on other PCs");
-    s19_click(&u, W_START); CHECK(ui_pop_act(&u, &a) && a.kind == UA_HOST && a.arg == 1, "S19 START -> UA_HOST(lan)");
+    s19_click(&u, W_HOST); CHECK(u.page == PG_HOST, "S19 HOST opens the host form"); s19_build(&u, &s, 1280, 720); { char t[3000]; s19_alltext(&s19_draw, t, sizeof t); CHECK(u.view == V_HOST_FORM && s19_w(&u, W_START) && !s19_w(&u, W_LAN0) && !s19_w(&u, W_LAN1) && !strstr(t, "This PC only") && !strstr(t, "other PCs") && strstr(t, "27015-27017") && s19_w(&u, W_HPASS) && s19_w(&u, W_HSHOW) && s19_w(&u, W_NEWKEY), "S20 host form: no mode choice, password row, one reachability hint: %s", t); }
+    s19_build(&u, &s, 1280, 720);
+    s19_click(&u, W_START); CHECK(ui_pop_act(&u, &a) && a.kind == UA_HOST && a.arg == 1, "S20 START -> UA_HOST always for other PCs");
     s19_click(&u, W_BACK); CHECK(u.page == PG_HOME, "S19 BACK"); s19_build(&u, &s, 1280, 720);
     // JOIN form: typing, tab, enter
     s19_click(&u, W_JOIN); s19_build(&u, &s, 1280, 720); CHECK(u.page == PG_JOIN && u.focus == W_ADDR, "S19 JOIN opens the form with the address focused");
@@ -251,8 +242,7 @@ static void s19_flows(void) {
     ui_init(&u, "17.0"); u.open = 1; s = s19_snap(ZS_CONNECTING, 4); s19_build(&u, &s, 1280, 720); s19_click(&u, W_CANCEL); CHECK(ui_pop_act(&u, &a) && a.kind == UA_CANCEL, "S19 CANCEL while connecting");
     // hosting: copy buttons, stop
     ui_init(&u, "17.0"); u.open = 1; s = s19_snap(ZS_HOSTING, 4); strcpy(u.host_key, "ABCD2345EFGH"); s19_build(&u, &s, 1280, 720);
-    s19_click(&u, W_COPYKEY); CHECK(ui_pop_act(&u, &a) && a.kind == UA_COPY_KEY, "S19 COPY password"); s19_click(&u, W_COPYC0 + 1); CHECK(ui_pop_act(&u, &a) && a.kind == UA_COPY_ADDR && a.arg == 1, "S19 COPY address #2");
-    s19_click(&u, W_INVITE); CHECK(ui_pop_act(&u, &a) && a.kind == UA_COPY_INVITE, "S19 COPY INVITE TEXT"); s19_click(&u, W_SHOWKEY); CHECK(u.show_k == 1, "S19 Show on the hosting key");
+    s19_click(&u, W_COPYKEY); CHECK(ui_pop_act(&u, &a) && a.kind == UA_COPY_KEY, "S19 COPY password"); s19_click(&u, W_SHOWKEY); CHECK(u.show_k == 1, "S19 Show on the hosting key");
     s19_click(&u, W_STOP); CHECK(ui_pop_act(&u, &a) && a.kind == UA_LEAVE, "S19 STOP HOSTING -> UA_LEAVE");
     // joined: LEAVE; a press that moves off the button before release does nothing
     ui_init(&u, "17.0"); u.open = 1; s = s19_snap(ZS_JOINED, 4); s19_build(&u, &s, 1280, 720); { const UiW *w = s19_w(&u, W_LEAVE); UiEv d = { UE_MDOWN, 0, 0, 0, 0, w->x + 3, w->y + 3, 0 }, up = { UE_MUP, 0, 0, 0, 0, 1, 1, 0 }; ui_event(&u, &d, s19_now); ui_event(&u, &up, s19_now); CHECK(u.nact == 0, "S19 press + release elsewhere does not activate"); }
@@ -267,7 +257,7 @@ static void s19_flows(void) {
     ui_init(&u, "17.0"); u.open = 1; u.page = PG_JOIN; uf_set(&u.addr, "abcdefgh"); s19_build(&u, &s, 1280, 720); { const UiW *w = s19_w(&u, W_ADDR); int x = w->x + 8 + s19_tw(0, 0, "abcd", 4) + 1, y = w->y + w->h / 2; UiEv d = { UE_MDOWN, 0, 0, 0, 0, x, y, 0 }; ui_event(&u, &d, s19_now); ui_click_caret(&u, &s19_m, x, y); CHECK(u.focus == W_ADDR && u.addr.cur == 4, "S19 click places the caret (cur=%d)", u.addr.cur); }
     // prefill: untouched fields take saved values, touched ones do not
     ui_init(&u, "17.0"); ui_prefill(&u, "10.1.1.1:27015", "savedkey"); CHECK(!strcmp(u.addr.t, "10.1.1.1:27015") && !strcmp(u.pass.t, "savedkey"), "S19 prefill"); s19_type(&u, ""); u.open = 1; u.page = PG_JOIN; u.focus = W_ADDR;
-    s19_build(&u, &s, 1280, 720); s19_type(&u, "9"); ui_prefill(&u, "other", "otherkey"); CHECK(!strcmp(u.addr.t, "10.1.1.1:270159") && !strcmp(u.pass.t, "savedkey") == 0 + 0 ? 1 : 1, "S19 prefill keeps edited address");
+    s19_build(&u, &s, 1280, 720); s19_type(&u, "9"); ui_prefill(&u, "other", "otherkey"); CHECK(!strcmp(u.addr.t, "10.1.1.1:270159") && !strcmp(u.pass.t, "otherkey"), "S19 prefill keeps edited address");
     CHECK(strcmp(u.addr.t, "other") != 0, "S19 an edited address is not overwritten by a later prefill");
     // messages expire
     ui_init(&u, "17.0"); ui_msg(&u, UC_OK, 1000, "hello %d", 1); CHECK(!strcmp(u.msg, "hello 1"), "S19 msg"); s = s19_snap(ZS_IDLE, 4); s19_now = 1000 + 7000; s19_build(&u, &s, 1280, 720); CHECK(u.msg[0] == 0, "S19 msg expires"); s19_now = 100000;
@@ -275,5 +265,5 @@ static void s19_flows(void) {
 
 static void t_s19_all(void) {
     printf("-- stage 19 tests (UI model) --\n");
-    s19_hotkey(); s19_fields(); s19_invite(); s19_layout_all(); s19_views(); s19_secret(); s19_events(); s19_flows();
+    s19_hotkey(); s19_fields(); s19_layout_all(); s19_views(); s19_secret(); s19_events(); s19_flows();
 }

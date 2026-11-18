@@ -79,12 +79,12 @@ static const View VIEWS[] = {
     { "00-launcher-idle", ZS_IDLE, PG_HOME, 0, 4, 0, 0, 0, NULL }, { "01-launcher-hosting", ZS_HOSTING, PG_HOME, 0, 4, 0, 0, 0, NULL }, { "02-home", ZS_IDLE, PG_HOME, 1, 4, 0, 0, 0, NULL },
     { "03-home-in-battle", ZS_IDLE, PG_HOME, 1, 2, 0, 0, 0, NULL }, { "04-join-form", ZS_IDLE, PG_JOIN, 1, 4, 0, 0, 0, NULL }, { "05-join-form-shown", ZS_IDLE, PG_JOIN, 1, 4, 0, 1, 0, NULL },
     { "06-connecting", ZS_CONNECTING, PG_JOIN, 1, 4, 0, 0, 0, NULL }, { "07-join-wrong-password", ZS_FAILED, PG_JOIN, 1, 4, ZF_WRONG_KEY, 0, 0, NULL }, { "08-join-unreachable", ZS_FAILED, PG_JOIN, 1, 4, ZF_UNREACHABLE, 0, 0, NULL },
-    { "09-join-full", ZS_FAILED, PG_JOIN, 1, 4, ZF_FULL, 0, 0, NULL }, { "10-join-version", ZS_FAILED, PG_JOIN, 1, 4, ZF_VERSION, 0, 0, NULL }, { "11-host-form", ZS_IDLE, PG_HOST, 1, 4, 0, 0, 0, NULL }, { "12-host-form-friends", ZS_IDLE, PG_HOST, 1, 4, 0, 0, 1, NULL },
+    { "09-join-full", ZS_FAILED, PG_JOIN, 1, 4, ZF_FULL, 0, 0, NULL }, { "10-join-version", ZS_FAILED, PG_JOIN, 1, 4, ZF_VERSION, 0, 0, NULL }, { "11-host-form", ZS_IDLE, PG_HOST, 1, 4, 0, 0, 0, NULL }, { "12-host-form-shown", ZS_IDLE, PG_HOST, 1, 4, 0, 1, 0, NULL },
     { "13-hosting-waiting", ZS_HOSTING_WAIT, PG_HOST, 1, 4, 0, 0, 1, NULL }, { "14-hosting-4-players", ZS_HOSTING, PG_HOST, 1, 4, 0, 0, 1, "Password copied to the clipboard." }, { "15-hosting-key-shown", ZS_HOSTING, PG_HOST, 1, 4, 0, 1, 1, NULL },
     { "16-joined", ZS_JOINED, PG_JOIN, 1, 4, 0, 0, 0, NULL }, { "17-joined-in-battle", ZS_JOINED, PG_JOIN, 1, 2, 0, 0, 0, NULL }, { "18-host-gone", ZS_FAILED, PG_HOME, 1, 4, ZF_HOST_GONE, 0, 0, NULL }, { "19-leaving", ZS_LEAVING, PG_HOME, 1, 4, 0, 0, 0, NULL },
 };
 static void setup_ui(Ui *u, const View *v) {
-    ui_init(u, "17.0"); u->hotkey = 'O'; u->hotmods = UM_CTRL | UM_SHIFT; u->open = v->open; u->page = v->page; u->host_lan = v->lan; u->show_j = u->show_h = u->show_k = v->show;
+    ui_init(u, "18.0"); u->hotkey = 'O'; u->hotmods = UM_CTRL | UM_SHIFT; u->open = v->open; u->page = v->page; u->host_lan = v->lan; u->show_j = u->show_h = u->show_k = v->show;
     uf_set(&u->addr, "192.168.1.20:27015"); uf_set(&u->pass, "ABCD2345EFGH"); uf_set(&u->hpass, "ABCD2345EFGH"); strcpy(u->host_key, "ABCD2345EFGH"); if (v->msg) ui_msg(u, UC_OK, 1000, "%s", v->msg);
     if (v->state == ZS_JOINED && v->mode == 2) {} if (v->open && u->page == PG_JOIN) u->focus = W_PASS;
 }

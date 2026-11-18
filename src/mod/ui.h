@@ -1,4 +1,4 @@
-// ui.h (stage 19, mod 17.0) - the PURE model of the in-game co-op panel: layout, hit testing, focus, one-line text fields, view selection from a ZarSnapshot, the draw list.
+// ui.h (stage 20, mod 18.0) - the PURE model of the in-game co-op panel: layout, hit testing, focus, one-line text fields, view selection from a ZarSnapshot, the draw list.
 // No Windows API, no D3D, no game memory: the renderer (ovlgfx.h) turns the draw list (rectangles + text runs) into quads, the glue (ovlhook.h) feeds events and performs the actions
 // (API calls, clipboard) that this model only RECORDS. Unit-tested offline (test\tests_s19.inc); the render harness (test\ovl-harness.c) draws every view of it through the real renderer.
 //
@@ -24,7 +24,7 @@ enum { UE_NONE = 0, UE_KEYDOWN, UE_KEYUP, UE_CHAR, UE_MDOWN, UE_MUP, UE_MMOVE, U
 typedef struct { int type, key, mods, ch, btn, x, y, rep; } UiEv;          // btn: 0 left, 1 right, 2 middle
 
 // ---- actions the model asks the glue to perform ----
-enum { UA_NONE = 0, UA_HOST, UA_JOIN, UA_LEAVE, UA_CANCEL, UA_COPY_KEY, UA_COPY_ADDR, UA_COPY_INVITE, UA_PASTE, UA_COPY_FIELD, UA_NEWKEY, UA_CLOSED };
+enum { UA_NONE = 0, UA_HOST, UA_JOIN, UA_LEAVE, UA_CANCEL, UA_COPY_KEY, UA_PASTE, UA_COPY_FIELD, UA_NEWKEY, UA_CLOSED };
 typedef struct { int kind; int arg; } UiAct;
 
 // ---- colours 0xAARRGGBB ----
@@ -58,7 +58,7 @@ typedef struct { void *u; int (*tw)(void *u, int style, const char *s, int n); i
 
 enum { WK_BTN = 1, WK_FIELD, WK_CHECK };
 enum { W_NONE = 0, W_LAUNCH, W_CLOSE, W_HOST, W_JOIN, W_BACK, W_ADDR, W_PASS, W_SHOW, W_PASTE_A, W_PASTE_P, W_DOJOIN, W_CANCEL, W_LEAVE, W_STOP, W_LAN0, W_LAN1, W_HPASS, W_HSHOW, W_NEWKEY, W_START,
-       W_COPYKEY, W_SHOWKEY, W_INVITE, W_COPYC0 = 40 /* .. 47 */ };
+       W_COPYKEY, W_SHOWKEY };
 typedef struct { int id, kind, x, y, w, h, enabled; int checked; } UiW;
 typedef struct { char t[72]; int len, cur, sel, max, scroll, mode; } UiField;             // mode 0 address (A-Z a-z 0-9 . : _ -), 1 password (visible ASCII, no quote)
 enum { PG_HOME = 0, PG_JOIN, PG_HOST };
@@ -85,6 +85,7 @@ typedef struct Ui {
     int lx, ly, lw, lh, launcher_visible;       // launcher rectangle
     int fbw, fbh; float sc; int clipped;
     const char *version;
+    int form_game, form_data, form_ctl;         // the ports a session started from the host form would use (set by the glue from the engine's settings)
 } Ui;
 #define KEY_MAX_UI 64
 
@@ -99,7 +100,12 @@ static float ui_calc_scale(int fbw, int fbh) {            // text / layout scale
 static int ui_style_px(int style, float sc) { float b = style == 1 ? 12.5f : style == 2 ? 21.f : 15.f; int p = (int)(b * sc + 0.5f); return p < 9 ? 9 : p; }
 static void ui_init(Ui *u, const char *version) {
     memset(u, 0, sizeof *u); u->version = version; u->page = PG_HOME; u->addr.max = 63; u->addr.mode = 0; u->pass.max = 64; u->pass.mode = 1; u->hpass.max = 64; u->hpass.mode = 1; u->last_state = -1;
-    u->focus = 0; u->sc = 1.f;
+    u->focus = 0; u->sc = 1.f; u->form_game = 27015; u->form_data = 27016; u->form_ctl = 27017;
+}
+// the one calm line about reachability, with the ACTUAL ports of the session: "27015-27017" when they are consecutive, else "27015, 27016 and 27018"
+static void ui_port_hint(char *o, size_t n, int g, int d, int c) {
+    char p[64]; if (d == g + 1 && c == g + 2) snprintf(p, sizeof p, "%d-%d", g, c); else snprintf(p, sizeof p, "%d, %d and %d", g, d, c);
+    snprintf(o, n, "Over the internet: forward TCP ports %s to this PC on your router. Same network or virtual LAN: no forwarding needed.", p);
 }
 static int ui_hotkey_parse(const char *s, int *key, int *mods) {         // "ctrl+shift+o", "F9", "insert", "off" (= none)
     *key = 0; *mods = 0; if (!s) return 0;
@@ -169,20 +175,6 @@ static int uf_paste(UiField *f, const char *txt, const char **why) {
     if (f->sel) uf_delsel(f);
     memmove(f->t + f->cur + n, f->t + f->cur, (size_t)(f->len - f->cur + 1)); memcpy(f->t + f->cur, t, n); f->len += (int)n; f->cur += (int)n; return 1;
 }
-// the invite text of the host's panel: "Join my Zombies Aren't Real co-op: open the CO-OP MOD panel, choose JOIN, address <x>, password <y>"
-static int ui_invite_text(char *o, size_t n, const char *addr, const char *key) {
-    return snprintf(o, n, "Join my Zombies Aren't Real co-op: open the CO-OP MOD panel, choose JOIN, address %s, password %s", addr, key);
-}
-static int ui_invite_parse(const char *txt, char *addr, size_t an, char *key, size_t kn) {      // 1 if txt contains "address X, password Y"
-    const char *a = strstr(txt, "address "), *p = a ? strstr(a, ", password ") : NULL; if (!a || !p) return 0;
-    a += 8; size_t al = (size_t)(p - a); p += 11; size_t kl = 0; while (p[kl] && p[kl] != ' ' && p[kl] != '\r' && p[kl] != '\n' && p[kl] != '\t') kl++;
-    if (!al || al >= an || !kl || kl >= kn) return 0;
-    memcpy(addr, a, al); addr[al] = 0; memcpy(key, p, kl); key[kl] = 0;
-    for (size_t i = 0; i < al; i++) if (!ui_char_ok(0, (unsigned char)addr[i])) return 0;
-    for (size_t i = 0; i < kl; i++) if (!ui_char_ok(1, (unsigned char)key[i])) return 0;
-    return 1;
-}
-
 // ------------------------------------------------------------------ drawing into the list
 static void d_rect(UiDraw *d, int x, int y, int w, int h, uint32_t col) {
     if (w <= 0 || h <= 0) return; if (d->n >= UI_MAXCMD) { d->overflow = 1; return; }
@@ -439,7 +431,6 @@ static void ui_build(Ui *u, const ZarSnapshot *s, const UiMetrics *m, int fbw, i
             int sb = L_tw(L, 1, "SHOW") + SC(24); fw = L->cw - pb - sb - SC(16); fy = L->cy; L_field(L, W_PASS, L->cx, fy, fw, &u->pass, 1, u->show_j);
             L_button(L, W_SHOW, L->cx + fw + SC(8), fy, sb, L_lh(L, 0) + SC(12), u->show_j ? "HIDE" : "SHOW", UC_BLUE, UC_BLUE_B, 1, 1);
             L_button(L, W_PASTE_P, L->cx + fw + sb + SC(16), fy, pb, L_lh(L, 0) + SC(12), "PASTE", UC_BLUE, UC_BLUE_B, 1, 1);
-            L_text(L, 1, UC_MUTED, "Tip: paste the host's invite text into the address box to fill both.");
             if (u->msg[0]) L_wrap(L, 0, u->msg_col, u->msg, 2);
             if (s->state == ZS_FAILED && s->fail != ZF_CANCELLED) L_wrap(L, 0, UC_ERR, ui_fail_text(s->fail), 4);
             if (!ok) L_wrap(L, 1, UC_WARN, why, 3);
@@ -449,9 +440,7 @@ static void ui_build(Ui *u, const ZarSnapshot *s, const UiMetrics *m, int fbw, i
         case V_HOST_FORM: {
             const char *why = ui_block_reason(s); int ok = !why[0];
             d_text(dd, 2, L->cx, L->cy, UC_TEXT, "HOST A GAME"); L->cy += L_lh(L, 2) + SC(8);
-            L_check(L, W_LAN0, L->cx, L->cy, "This PC only (for testing, other windows on this PC)", !u->host_lan, 1, L->cw); L->cy += L_lh(L, 0) + SC(10);
-            L_check(L, W_LAN1, L->cx, L->cy, "Friends on other PCs (they connect over your network)", u->host_lan, 1, L->cw); L->cy += L_lh(L, 0) + SC(12);
-            if (u->host_lan) { L_wrap(L, 1, UC_WARN, "Friends reach you over your network or the internet. Over the internet your router must forward TCP ports 27015-27017 to this PC (see README.txt).", 3); L_gap(L, 2); }
+            { char ph[200]; ui_port_hint(ph, sizeof ph, u->form_game, u->form_data, u->form_ctl); L_wrap(L, 1, UC_MUTED, ph, 3); L_gap(L, 6); }
             L_text(L, 1, UC_MUTED, "Password (friends need it to join)");
             int sb = L_tw(L, 1, "SHOW") + SC(24), nb = L_tw(L, 1, "NEW") + SC(24); int fw = L->cw - sb - nb - SC(16); int fy = L->cy;
             L_field(L, W_HPASS, L->cx, fy, fw, &u->hpass, 1, u->show_h);
@@ -484,15 +473,7 @@ static void ui_build(Ui *u, const ZarSnapshot *s, const UiMetrics *m, int fbw, i
                 L_button(L, W_SHOWKEY, L->cx + fw + SC(8), fy, sb, L_lh(L, 0) + SC(12), u->show_k ? "HIDE" : "SHOW", UC_BLUE, UC_BLUE_B, 1, 1);
                 L_button(L, W_COPYKEY, L->cx + fw + sb + SC(16), fy, cb, L_lh(L, 0) + SC(12), "COPY", UC_BLUE, UC_BLUE_B, 1, 1);
                 memset(&kf, 0, sizeof kf);
-                L_text(L, 1, UC_MUTED, s->lan ? "Addresses friends can type in JOIN" : "This PC only: other windows on this PC can join with this address");
-                int nc = s->n_cand < 4 ? s->n_cand : 4; int cbw = L_tw(L, 1, "COPY") + SC(24);
-                for (int i = 0; i < nc; i++) { int ry = L->cy; int rh = L_lh(L, 0) + SC(8); char a[UI_TXT]; L_fit(L, 0, s->cand[i], L->cw - cbw - SC(14), a, sizeof a);
-                    d_rect(dd, L->cx, ry, L->cw - cbw - SC(8), rh, UC_FIELD); d_text(dd, 0, L->cx + SC(8), ry + (rh - L_lh(L, 0)) / 2, UC_TEXT, a);
-                    L_button(L, W_COPYC0 + i, L->cx + L->cw - cbw, ry, cbw, rh, "COPY", UC_BLUE, UC_BLUE_B, 1, 1); L->cy = ry + rh + SC(4); }
-                if (s->n_cand > nc) { snprintf(t, sizeof t, "(+%d more addresses)", s->n_cand - nc); L_text(L, 1, UC_MUTED, t); }
-                if (s->n_cand == 0) L_text(L, 1, UC_WARN, "No address known yet.");
-                if (s->lan) L_text(L, 1, UC_MUTED, "Over the internet: your public address + port forwarding (README.txt).");
-                L_gap(L, 2); L_button(L, W_INVITE, L->cx, L->cy, L->cw, L_lh(L, 0) + SC(12), "COPY INVITE TEXT", UC_BLUE, UC_BLUE_B, s->n_cand > 0, 1); L->cy += L_lh(L, 0) + SC(18);
+                { char ph[200]; int g = s->game_port > 0 ? s->game_port : u->form_game, d = s->data_port > 0 ? s->data_port : g + 1, c = s->ctl_port > 0 ? s->ctl_port : g + 2; ui_port_hint(ph, sizeof ph, g, d, c); L_wrap(L, 1, UC_MUTED, ph, 3); L_gap(L, 4); }
             }
             if (u->msg[0]) L_wrap(L, 0, u->msg_col, u->msg, 2);
             if (s->players > 0) ui_players(L, s);
@@ -533,12 +514,11 @@ static void ui_activate(Ui *u, int id, int64_t now) {
     case W_PASTE_A: u->focus = W_ADDR; ui_act(u, UA_PASTE, W_ADDR); break; case W_PASTE_P: u->focus = W_PASS; ui_act(u, UA_PASTE, W_PASS); break;
     case W_NEWKEY: ui_act(u, UA_NEWKEY, 0); break;
     case W_DOJOIN: u->msg[0] = 0; u->addr_touched = 1; ui_act(u, UA_JOIN, 0); break;
-    case W_START: u->msg[0] = 0; ui_act(u, UA_HOST, u->host_lan); break;
+    case W_START: u->msg[0] = 0; ui_act(u, UA_HOST, 1); break;      // the panel always hosts for other PCs (a window on the same PC joins 127.0.0.1)
     case W_CANCEL: ui_act(u, UA_CANCEL, 0); break;
     case W_LEAVE: case W_STOP: ui_act(u, UA_LEAVE, 0); break;
     case W_COPYKEY: ui_act(u, UA_COPY_KEY, 0); break;
-    case W_INVITE: ui_act(u, UA_COPY_INVITE, 0); break;
-    default: if (id >= W_COPYC0 && id < W_COPYC0 + 8) ui_act(u, UA_COPY_ADDR, id - W_COPYC0); break;
+    default: break;
     }
     (void)now;
 }

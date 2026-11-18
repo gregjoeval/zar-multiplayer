@@ -1,4 +1,4 @@
-# make-package.ps1 (stage 19, mod 17.0) - builds the ready-made zips laid out exactly like the game folder:
+# make-package.ps1 (stage 20, mod 18.0) - builds the ready-made zips laid out exactly like the game folder:
 #     dist\zar-coop-base.zip      role = menu           (the in-game CO-OP MOD panel; "Host a session.cmd" still makes the guest zip from it)
 #     dist\zar-coop-observe.zip   role = steam-observe  (the two-player Steam capture)
 #   Top level of every zip:  dbghelp.dll (the loader), zar-coop-READ-ME-FIRST.txt (short note), mods\zar-coop\... (mod DLL, zar.ini, docs, source, helper .cmd files).
@@ -15,7 +15,7 @@ $src = Join-Path $stage 'src'
 $dist = Join-Path $stage 'dist'
 $tmp = Join-Path $dist '_build'
 $tpl = Join-Path $here 'template'
-$modver = '17.0'
+$modver = '18.0'
 $ascii = New-Object Text.ASCIIEncoding
 
 $exeHash = (Get-FileHash -LiteralPath $GameExe -Algorithm SHA256).Hash.ToUpperInvariant()

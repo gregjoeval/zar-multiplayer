@@ -6,7 +6,7 @@ The game has 2-player co-op. This mod lets up to 7 more players join: one host
 and up to 7 guests (8 players), each on their own PC, each with their own
 loadout and their own battle-ability pool.
 
-Since version 17 you do everything INSIDE the game, in a small panel: choose
+Since version 17 (simplified in 18: the host only controls the password) you do everything INSIDE the game, in a small panel: choose
 HOST or JOIN, type or paste the host's address and password, and see who is in.
 You do not edit any file and you do not need a command window.
 
@@ -39,23 +39,27 @@ INSTALL (once, everybody)
 
 HOST A GAME  (the person who starts the session)
 1. Open CO-OP MOD > HOST A GAME.
-2. Choose "This PC only" (testing with several windows on one PC) or "Friends on
-   other PCs". Look at NETWORK below if your friends are not on your home network.
-3. A password is already filled in (press NEW for another one, SHOW to read it
-   in plain letters). Press START HOSTING.
-4. The panel now shows your password (hidden until you press SHOW), your
-   addresses (one line each, with a COPY button), COPY INVITE TEXT (puts a short
-   message with address and password on the clipboard: paste it into your chat)
-   and the list of players: number, colour, name and ping.
+2. A password is already filled in (press NEW for another one, SHOW to read it in
+   plain letters; an empty or unusable one is replaced by a made-up one). Press
+   START HOSTING. Hosting always accepts other PCs: Windows may show its firewall
+   prompt the first time; allowing or refusing it is YOUR decision as the host.
+3. Tell your friends YOUR ADDRESS (the panel does not look it up or show it:
+   see NETWORK below for which one) and the password. COPY next to the password
+   puts it on the clipboard.
+4. The panel shows your password (hidden until you press SHOW, with a COPY
+   button), one line saying which TCP ports must be forwarded for friends over
+   the internet (the real ports of this session, normally 27015-27017), and the
+   list of players: number, colour, name and ping. To test alone, start a second
+   game window and join 127.0.0.1 with the password.
 5. Wait until your friends are in, then play as usual (loadout, READY, start).
    Close the panel with Esc, the X, or the hotkey; reopen it any time.
 6. STOP HOSTING ends the session for everybody.
 
 JOIN A GAME  (your friends)
 1. Open CO-OP MOD > JOIN A GAME.
-2. Type or paste the host's address and password. Shortcut: paste the host's
-   invite text into the address box (PASTE button or Ctrl+V): both boxes are
-   filled in. The password is hidden; SHOW reveals it.
+2. Type or paste the host's address and password into their boxes (PASTE button
+   or Ctrl+V pastes plain text into the box you are in). The password is hidden;
+   SHOW reveals it.
 3. Press JOIN. The panel says "Connecting..." (CANCEL stops it). When you are
    in, it shows the player list. LEAVE gets you out again.
 4. If it fails, the panel says why in plain words (wrong password, host not
@@ -76,14 +80,14 @@ WHAT THE PANEL SHOWS
 - A note appears when scores are blocked (see LEADERBOARDS).
 Keys inside the panel: Tab / Shift+Tab move between fields and buttons, Enter =
 the main button (JOIN / START HOSTING), Esc closes, Ctrl+V pastes, Ctrl+C copies
-the address (a password only while it is shown), Home / End / arrows / Backspace /
+the box text (a password only while it is shown), Home / End / arrows / Backspace /
 Delete edit, Ctrl+A selects all. While the panel is open the game does not see
 your clicks and keys.
 
 THE PASSWORD
 It is a basic door lock for your session, not encryption (see SECURITY AND TRUST).
 It is shown only when you press SHOW, it is never written to the mod's log, and
-it goes to the clipboard only when YOU press a COPY button or COPY INVITE TEXT (the
+it goes to the clipboard only when YOU press the COPY button next to it (the
 mod never clears or restores the clipboard by itself: paste, then copy something
 else if you want it gone). The mod remembers the last address and password you
 used in mods\zar-coop\zar.ini (last_host, key) to prefill the panel next time.
@@ -199,8 +203,8 @@ The host's PC must be reachable on three TCP ports: 27015 (the game's own),
 - Windows Firewall may ask whether the game may talk on the network when the
   host starts. That decision is yours. The mod and its scripts never change
   firewall, router or Windows settings.
-- A host who chose "Friends on other PCs" in the panel (or whose zar.ini says bind = 0.0.0.0, what "Host a session.cmd" writes) accepts other PCs. With "This PC only" nobody on
-  the network can reach the mod's ports. (The game's own port 27015 is always opened by the game itself for the first guest; with "This PC only" it is bound to this PC.)
+- A host who hosts from the panel (or whose zar.ini says bind = 0.0.0.0, what "Host a session.cmd" writes) accepts other PCs (the panel has no "this PC only" choice any more; a role = host zar.ini with bind = 127.0.0.1 still means this PC only, and nobody on
+  the network can reach the mod's ports. The game's own port 27015 is always opened by the game itself for the first guest.)
 
 
 =====================================================================
