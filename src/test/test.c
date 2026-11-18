@@ -162,6 +162,7 @@ static void run_capture_plain(int rc, int sm, int rb) {
 #include "../mod/bar7.h"
 #include "tests_bar7.inc"
 #include "tests_s9.inc"
+#include "tests_s10.inc"
 
 int main(int argc, char **argv) {
     if (argc < 3) { puts("usage: test.exe <host-log> <S1 socket>"); return 2; }
@@ -170,6 +171,7 @@ int main(int argc, char **argv) {
     run_all_tests();
     t_n_all();
     t_s9_all();
+    t_s10_all();
     printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks);
     return fails ? 1 : 0;
 }

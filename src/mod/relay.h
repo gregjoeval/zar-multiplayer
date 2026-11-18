@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include "plan3.h"
+#include "cursors.h"
 
 enum { K_NONE = 0, K_HELLO = 1, K_READY = 2, K_SEAL = 3, K_CMD = 4, K_HASH = 5, K_BYE = 6, K_START = 7, K_SPEED = 8,
        K_RESUME = 9, K_PING = 10, K_PONG = 11, K_RETRY = 12, K_PLAN = 13, K_PLAN_EDIT = 14, K_PLAN_WANT = 15,
@@ -283,6 +284,8 @@ typedef struct Relay {
     void (*dumpf)(void *ud, const char *tag, const uint8_t *f, uint32_t n);   // full frame dump, may be NULL
     // ---- names (roster) ----
     char name[NG_MAX + 1][NAME_MAX + 1]; int named[NG_MAX + 1]; unsigned names_ver;   // name[0] = host; named[i] = a Hello carried a (non-empty, sanitised) name
+    // ---- cursors / pings (stage 10): latest state per origin + per-destination coalescing for the machines that cannot see another guest natively (cursors.h) ----
+    CurHub cur;
 } Relay;
 
 #define RLOG(R, ...) do { if ((R)->logf) (R)->logf((R)->ud, __VA_ARGS__); } while (0)
@@ -315,13 +318,14 @@ static void relay_battle_reset(Relay *R) {
     R->stallB = -1; R->stallT = R->now_ms; R->stall_logs = 0; R->stall_last = -1000000;
 }
 static void relay_init(Relay *R, void *ud, void (*emit)(void *, int, const uint8_t *, uint32_t), void (*logf)(void *, const char *, ...)) {
-    memset(R, 0, sizeof *R); R->ud = ud; R->emit = emit; R->logf = logf;
+    memset(R, 0, sizeof *R); R->ud = ud; R->emit = emit; R->logf = logf; cur_hub_init(&R->cur, CUR_LIM_DEFAULT);
     for (int g = 2; g <= NG_MAX; g++) { R->gin[g].maxf = XG_MAX_FRAME; R->gin[g].strict = 1; }
     relay_battle_reset(R);
 }
 // host<->G1 socket went away: forget the session (caller also drops every extra guest and resets the HostIO)
 static void relay_s1_reset(Relay *R) {
     fa_reset(&R->host_out); fa_reset(&R->gin[1]);
+    for (int g = 1; g <= NG_MAX; g++) { cur_hub_leave(&R->cur, g); cur_hub_dest_reset(&R->cur, g); }
     R->c_hello.len = R->c_where.len = R->c_rules.len = R->c_plan.len = 0;
     R->have_hello = R->have_where = R->have_rules = R->have_plan = 0;
     for (int g = 2; g <= NG_MAX; g++) { R->joined[g] = 0; R->live[g] = 0; R->gholding[g] = 0; R->ghold[g].len = 0; }
@@ -515,6 +519,7 @@ static int r_all_ready(const Relay *R) { if (!R->rd_flag[1]) return 0; for (int 
 static int r_first_unready(const Relay *R) { if (!R->rd_flag[1]) return 1; for (int g = 2; g <= NG_MAX; g++) if (R->joined[g] && !R->rd_flag[g]) return g; return 0; }
 static void relay_gx_reset(Relay *R, int g) {   // new / lost connection of extra guest g. A running merged battle keeps its renumbering (merge stays) but g stops gating.
     int was_joined = R->joined[g];
+    cur_hub_leave(&R->cur, g); cur_hub_dest_reset(&R->cur, g);
     fa_reset(&R->gin[g]); R->joined[g] = 0; R->reject[g] = 0; R->sentA_g[g] = R->sentB_g[g] = -1;
     if (R->live[g]) RLOG(R, "G%d LOST during a merged battle: its seal no longer gates anyone, its frames are no longer spliced; renumbering continues until the paths can return to passthrough", g);
     R->live[g] = 0; R->gholding[g] = 0; R->ghold[g].len = 0;
@@ -788,6 +793,8 @@ static void r_g1_frame(Relay *R, const uint8_t *f, uint32_t n) {
         } else if (R->rx_eng) r_emit(R, SINK_HOST, f, n);
         return;
     case K_PING: case K_PONG: break;
+    case K_CURSOR: cur_hub_cursor(&R->cur, 1, f, n); goto g1_default;          // stage 10: remembered for the guests that cannot see guest 1 natively; the frame itself is forwarded exactly as before
+    case K_MARK: cur_hub_mark(&R->cur, 1, f, n, R->now_ms); goto g1_default;
     case K_HASH:
         if (n >= 17) {
             int64_t t = (int64_t)rd64(f + 1); HEnt *g = &R->gH[1][t & 255];
@@ -908,6 +915,8 @@ static void r_gx_frame(Relay *R, int g, const uint8_t *f, uint32_t n) {
         r_emit(R, SINK_HOST, f, n); r_emit(R, SINK_G1, f, n);
         for (int j = 2; j <= NG_MAX; j++) if (j != g && R->joined[j]) r_emit(R, j, f, n);
         return;
+    case K_CURSOR: R->cnt_g[g][K_CURSOR]++; cur_hub_cursor(&R->cur, g, f, n); return;          // stage 10: no longer dropped; relayed as private frames (cursors.h)
+    case K_MARK: R->cnt_g[g][K_MARK]++; cur_hub_mark(&R->cur, g, f, n, R->now_ms); return;
     case K_PLAN_WANT:
         if (R->have_plan) { r_send_plan_gx(R, g); RLOG(R, "G%d Plan_Want: answered with cached Plan (%zu bytes)", g, R->c_plan.len); }
         else RLOG(R, "G%d Plan_Want: no Plan cached yet, no reply", g);

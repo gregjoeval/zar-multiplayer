@@ -104,12 +104,16 @@ static int roster_parse(const uint8_t *f, uint32_t n, Roster *r) {
     return k == n;
 }
 // ---- guest-side control state (what the host told this guest) ----
-typedef struct { int have_assign, idx, count, maxg, refused, reason, mode_final, mode_val; Roster roster; int have_roster; unsigned roster_ver; int slot_ver, slot_link, slot_reason, slot_port, slot_count; } GCtl;
+typedef struct { int have_assign, idx, count, maxg, refused, reason, mode_final, mode_val; Roster roster; int have_roster; unsigned roster_ver; int slot_ver, slot_link, slot_reason, slot_port, slot_count;
+    void (*cur_cb)(void *ud, int origin, int is_mark, int vis, float x, float y); void *cur_ud;      // stage 10: the host relays another guest's cursor / ping (cursors.h); NULL = ignore (cursors off)
+    uint64_t n_cur, n_mark; } GCtl;
 static int gctl_frame(GCtl *g, const uint8_t *f, uint32_t n) {       // 1 = ok, 0 = malformed (drop the control connection)
     if (n < 1) return 0;
     if (f[0] == K_P3_MODE) { if (n != 3 || f[1] > 1 || f[2] > 1) return 0; g->mode_val = f[2]; if (f[1]) g->mode_final = 1; return 1; }
     if (f[0] == K_P3_ASSIGN) { CtlAssign a; if (!ctl_parse_assign(f, n, &a)) return 0; g->have_assign = 1; g->refused = a.idx == 0; g->idx = a.idx; g->count = a.count; g->maxg = a.maxg; g->reason = a.reason; return 1; }
     if (f[0] == K_P3_ROSTER) { Roster r; if (!roster_parse(f, n, &r)) return 0; g->roster = r; g->have_roster = 1; g->roster_ver++; return 1; }
+    if (f[0] == K_P3_CUR) { int o, v; float x, y; if (!cur_parse_ctl_cur(f, n, CUR_LIM_DEFAULT, &o, &v, &x, &y)) return 0; g->n_cur++; if (g->cur_cb) g->cur_cb(g->cur_ud, o, 0, v, x, y); return 1; }
+    if (f[0] == K_P3_MARK) { int o; float x, y; if (!cur_parse_ctl_mark(f, n, CUR_LIM_DEFAULT, &o, &x, &y)) return 0; g->n_mark++; if (g->cur_cb) g->cur_cb(g->cur_ud, o, 1, 0, x, y); return 1; }
     if (f[0] == K_P3_SLOT) { CtlSlot s; if (!ctl_parse_slot(f, n, &s)) return 0; g->slot_link = s.link; g->slot_reason = s.reason; g->slot_port = s.port; g->slot_count = s.count; g->slot_ver++; return 1; }
     return 1;     // unknown kinds from a newer host are ignored
 }
@@ -124,6 +128,7 @@ typedef struct SessEnv {
     void (*pool_hash)(void *ud, int who, int pool, int64_t tick, uint64_t hash);
     void (*neg)(void *ud, int idx, int present, int want, int ok, uint32_t tag, int plan);    // negotiation table update (present=0: guest gone)
     void (*mode_for)(void *ud, int idx, int *final_, int *mode);              // optional: the pool3 mode to tell guest idx right after the assignment
+    void (*cur_up)(void *ud, int idx, int is_mark, int vis, float x, float y);   // stage 10, self-test only: guest idx sent a synthetic cursor / ping on the control link (NULL = accept and ignore)
 } SessEnv;
 typedef struct Session {
     SessEnv env;
@@ -248,6 +253,8 @@ static int sess_ctl_frame(Session *S, int cs, const uint8_t *f, uint32_t n) {
         if (S->env.pool_hash) S->env.pool_hash(S->env.ud, S->c[cs].bound_idx, pool, (int64_t)rd64(f + 1), rd64(f + 10));
         return 1;
     }
+    if (f[0] == K_P3_CURUP) { int v; float x, y; if (!S->c[cs].bound_idx || !cur_parse_ctl_curup(f, n, CUR_LIM_DEFAULT, &v, &x, &y)) return 0; if (S->env.cur_up) S->env.cur_up(S->env.ud, S->c[cs].bound_idx, 0, v, x, y); return 1; }
+    if (f[0] == K_P3_MARKUP) { float x, y; if (!S->c[cs].bound_idx || !cur_parse_ctl_markup(f, n, CUR_LIM_DEFAULT, &x, &y)) return 0; if (S->env.cur_up) S->env.cur_up(S->env.ud, S->c[cs].bound_idx, 1, 0, x, y); return 1; }
     if (f[0] == K_P3_FAULT) { if (n != 2) return 0; SLOG(S, "POOL3 FAULT reported by guest %d: code %u (see that guest's log)", S->c[cs].bound_idx, f[1]); return 1; }
     S->n_dropped_malformed++; SLOG(S, "SESSION: control link %d sent unknown kind 0x%02x: dropped", cs, f[0]);
     return 0;

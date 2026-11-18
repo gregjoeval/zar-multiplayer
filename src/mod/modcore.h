@@ -19,7 +19,7 @@ enum { ROLE_PASSIVE = 0, ROLE_HOST = 1, ROLE_GUEST = 2, ROLE_OFF = 3 };
 
 typedef struct {
     char role[16], host[128], bind[64], label[64], key[KEY_MAX + 1], logdir_s[520];
-    int role_id, role_known, data_port, ctl_port, game_port, pool3, strict, plan3, barfix, no_merge, debug, link;   // link: 0 = auto (host assigns), 1 / 2 = forced (development)
+    int role_id, role_known, data_port, ctl_port, game_port, pool3, strict, plan3, barfix, no_merge, debug, link, cursors, cursor_selftest;   // link: 0 = auto (host assigns), 1 / 2 = forced (development)
     int bind_loopback; unsigned long bind_addr;       // network order (set by the Windows glue)
     wchar_t logdir[260]; char logdir8[780];
     char join_host[128]; int join_port;              // --coop-join <addr>:<port> given by the player on the command line, if any
@@ -67,7 +67,7 @@ static int role_parse(const char *s, int *known) {      // unknown text = off (n
 static int flag_on(const char *b, int def_on) { return def_on ? b[0] != '0' : b[0] == '1'; }
 // Fills c from the ini text (may be NULL) and the environment. Defaults: role off; with role host/guest pool3, plan3 and barfix are ON, debug OFF.
 // Keys / environment: role ZAR_ROLE, host ZAR_HOST, bind ZAR_BIND, data_port ZAR_DATA_PORT, control_port ZAR_CTL_PORT, game_port ZAR_GAME_PORT, label ZAR_LABEL, key ZAR_KEY,
-// log_dir ZAR_LOG_DIR, pool3 ZAR_POOL3, pool3_strict ZAR_POOL3_STRICT, plan3 ZAR_PLAN3, barfix ZAR_BARFIX, no_merge ZAR_NO_MERGE, debug ZAR_DEBUG, link ZAR_LINK (auto|1|2).
+// log_dir ZAR_LOG_DIR, cursors ZAR_CURSORS, pool3 ZAR_POOL3, pool3_strict ZAR_POOL3_STRICT, plan3 ZAR_PLAN3, barfix ZAR_BARFIX, no_merge ZAR_NO_MERGE, debug ZAR_DEBUG, link ZAR_LINK (auto|1|2).
 static void modcfg_load(Cfg *c, const char *ini, EnvFn envf, const char *cmdline_join_host, int cmdline_join_port) {
     memset(c, 0, sizeof *c); char b[64];
     mc_str(c, envf, ini, 0, "ZAR_ROLE", "role", "off", c->role, sizeof c->role);
@@ -89,6 +89,8 @@ static void modcfg_load(Cfg *c, const char *ini, EnvFn envf, const char *cmdline
     mc_str(c, envf, ini, 13, "ZAR_LOG_DIR", "log_dir", "", c->logdir_s, sizeof c->logdir_s);
     mc_str(c, envf, ini, 14, "ZAR_DEBUG", "debug", "0", b, sizeof b); c->debug = flag_on(b, 0);
     mc_str(c, envf, ini, 15, "ZAR_LINK", "link", "auto", b, sizeof b); c->link = b[0] == '1' ? 1 : b[0] == '2' ? 2 : 0;
+    mc_str(c, envf, ini, 16, "ZAR_CURSORS", "cursors", "1", b, sizeof b); c->cursors = flag_on(b, 1);     // stage 10: every player sees every other player's cursor, name plate and pings (needs role host/guest)
+    c->cursor_selftest = envf && envf("ZAR_CURSOR_SELFTEST", b, sizeof b) && b[0] == '1';                  // development only (environment only, never read from the ini): synthetic cursors through the private path
 }
 
 // dotted-quad IPv4 literal -> address bytes in network order (as in_addr.s_addr on a little-endian host); 1 = ok
@@ -133,7 +135,7 @@ static int log_class(const char *m) {
     static const char *const kw[] = { "MISMATCH", "VIOLATION", "EXCEPTION", "WARN", "FAIL", "REFUSED", "refused", "DISABLED", "disabled", "NOT active", "NOT installed", "NOT SENT",
         "FALLBACK", "cannot", "error", "dropped", "STALL", "rejected", "LEADERBOARD", "SKIPPED", "NOT queued", "desync", "bypassed", "lost", NULL };
     static const char *const pre[] = { "SESSION", "ROSTER", "SUMMARY", "CONFIG", "role=", "zarhook", "ARGS", "SLOT", "LOG ", "POOL3 enabled", "POOL3 INIT", "POOL3 runtime", "POOL3 strict", "POOL3 CTL", "POOL3 swap self-test",
-        "POOL3 hooks", "POOL3 HASH", "PLAN3 flag", "PLAN3 loadouts", "PLAN3 G2 loadout at Start", "PLAN3 P_g2", "PLAN3: planning paths", "PLAN3 LOADOUT frame NOT", "RX path", "TX path", "RELAY: S1",
+        "POOL3 hooks", "CURSORS", "POOL3 HASH", "PLAN3 flag", "PLAN3 loadouts", "PLAN3 G2 loadout at Start", "PLAN3 P_g2", "PLAN3: planning paths", "PLAN3 LOADOUT frame NOT", "RX path", "TX path", "RELAY: S1",
         "DLL data listener", "DLL control listener", "hook ", "MH_", "host:", "control channel", "GRX: game socket", "GRX: join preamble", "GRX: connection closed", "window label", "NAME ", "cmdline", "image base",
         "BAR ", "G1 relay", "G2 relay", "G3 relay", "G4 relay", "G5 relay", "G6 relay", "G7 relay", "guest:", "lockstep_", "link_send", "scan:", "multi", "MENU_OFF_FIXUP", NULL };
     if (has_any(m, kw) || has_prefix_any(m, pre)) return LC_KEEP;

@@ -24,7 +24,15 @@ role = host / guest: then the mod
     it does not recognise leaves the game functions unhooked and the features off;
   - guards the game's Steam leaderboard upload (the exe's import slot for SteamAPI_ISteamUserStats_UploadLeaderboardScore): for a session the mod modified
     (more than one guest ever connected, extra pools / planning in use) the upload returns 0 = "failed" instead of reaching Steam; otherwise it passes straight through;
-  - sets the window title (adds [HOST] / [GUEST n] and the player list).
+  - sets the window title (adds [HOST] / [GUEST n] and the player list);
+  - (cursors = 1, the default) shows every player's cursor, name plate and pings, not only the one partner the game itself shows. This is DRAWING ONLY. The host
+    forwards each guest's cursor / ping messages (the game's own Cursor and Mark messages, parsed with the game's own range rules) to the guests that cannot see them,
+    as small private frames on the control channel (never on a game stream, never ahead of a lockstep frame; newer positions replace older ones when a link is slow,
+    pings are rate limited). With a host and ONE guest no such frame is ever produced. Each machine keeps a table of the other players' cursors and, when the game draws
+    the partner's cursor (two code blocks inside two large game functions: the dot and the name plate), the mod runs that same game code once more per extra player with
+    that player's position, name and colour put into the game's single cursor state, then puts the game's own state back and lets it run last. Six exact-byte checks of
+    the game code are done first; if any differs the feature stays off. Pings of other players are added to the game's own list of 8 pings, tagged in that entry's unused pad bytes with the player's number; a small hook inside the game's ping-ring loop then replaces only the ring's colour (three CPU registers, no memory) by that player's cursor colour, and the same is done for a guest's own pings, so a ping has the same colour on every PC. Nothing that is simulated, hashed, saved or
+    sent for the lockstep is read or written. Any unexpected state at run time switches just this feature off (one log line).
 NETWORK: only TCP connections between the players' PCs, on three ports: 27015 (the game's own link), 27016 (data link for extra guests), 27017 (control
 channel: slot assignment, key check, feature agreement, state hashes). The host opens 27016 and 27017 (bind = 127.0.0.1 means this PC only; 0.0.0.0 means
 other PCs may connect). A guest connects to the host only. The mod contacts no other server and sends no telemetry. The key (zar.ini) is compared by the

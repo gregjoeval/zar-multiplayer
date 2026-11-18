@@ -35,6 +35,9 @@ role = off
 ;pool3_strict = 1
 ;no_merge = 0
 
+; cursors: every player sees every other player's mouse cursor, name plate and right-click pings (drawing only; default on with role host / guest). cursors = 0 = only the one partner cursor the game itself shows.
+;cursors = 1
+
 ; debug = 1 writes very detailed per-packet logs (large; only for bug hunting). Default 0: only short one-line events are logged.
 ;debug = 0
 

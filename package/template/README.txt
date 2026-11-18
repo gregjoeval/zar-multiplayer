@@ -89,6 +89,22 @@ mods\zar-coop. Delete it to enable again.
 
 WHAT WORKS, WHAT DOES NOT YET
 - Each player has their own loadout and their own ability pool.
+- Everybody sees everybody's mouse cursor and name plate on the map, and every
+  "ping" (a ring that grows and fades where a player held Left Alt and
+  left-clicked the map). The game itself only shows ONE partner cursor; with more players
+  the mod draws the others with the game's own drawing code, one more time per
+  player: the host is blue and guest 1 orange (the colours in the game's
+  config.ini [coop]), the others get fixed colours (green, purple, yellow,
+  white, red, grey) chosen to stay apart for colour-blind players, and every
+  cursor carries its player's name ("Guest 3" if the game has no name for it).
+  Every ping ring (Alt+left-click on the map) is drawn in the colour of the player
+  who made it, the same colour as that player's cursor, on every PC (your own
+  pings too). It is drawing only: nothing in the
+  battle, the planning or the saves depends on it. With just a host and ONE guest
+  nothing changes at all. Set  cursors = 0  in zar.ini to switch it off (then
+  you see only the partner the game itself shows). Everybody sees these extra
+  cursors only if they run this version; a player who has it off simply does not
+  see them.
 - Things guests place during planning belong to one shared "guest" seat (the
   game has only one guest seat). Guests can edit each other's placements.
 - Whenever one player opens their menu or pause screen it shows for everybody.
@@ -98,9 +114,13 @@ WHAT WORKS, WHAT DOES NOT YET
   planning phase.
 - Names: players the game has no name for show as "Guest 2", "Guest 3" ...
 - A guest who never presses READY blocks the start (by design).
-- Untested at release: a full battle on this build with more than 2 players
-  (the loopback start-up/handshake of 1, 2 and 4 guests was tested), real
-  networks, a real Steam launch. Crashes and desyncs are possible.
+- How far this has been tested: everything so far ran on ONE PC with several
+  game windows. A host with 2 guests has been played through planning and
+  battles, with cursors, name plates and ping colours checked on screen. NOT
+  tested yet: battles with 3 or more guests (only their start-up and handshake
+  were tested, up to 4 guests), separate PCs and real networks, a game started
+  from Steam in the real game folder, and the leaderboard block during a real
+  upload. Crashes and desyncs are possible; please report what you see.
 
 LEADERBOARDS
 The game can post scores to Steam leaderboards. The mod blocks score uploads
@@ -156,6 +176,11 @@ Lines worth knowing:
   this PC (game version differs / settings differ). Everybody needs the same game
   update and the same pool3 / plan3 settings (the defaults are fine).
 - "PLAN3 disabled ..." : guests beyond the second cannot take part in battles.
+- "CURSORS enabled ..." : the cursor / name plate / ping drawing for more than two
+  players is on (a following line "CURSORS ping colours ON" means the per-player ping colours are on too). "CURSORS disabled (...)" : it is off on this PC (cursors = 0, or
+  the game version differs) and everything else works as before. "CURSORS
+  DISABLED at run time" : the mod saw something unexpected while drawing and
+  switched only this feature off for the rest of the session.
 - "HASHCHECK ... MISMATCH" / "POOLCHECK ... MISMATCH": the PCs' game states have
   drifted apart (a desync). Note the time, restart the match, keep the logs.
 - "STALL" (host log): the host waits for a guest's PC; the line names who.
