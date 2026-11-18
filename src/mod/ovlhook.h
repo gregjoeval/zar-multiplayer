@@ -1,4 +1,4 @@
-// ovlhook.h (stage 20, mod 18.0) - the in-game panel inside the game process (role = menu only; included by zarhook.c after runtime.h).
+// ovlhook.h (stage 21, mod 19.0) - the in-game panel inside the game process (role = menu only; included by zarhook.c after runtime.h).
 //
 // WHAT IT INSTALLS (all on / for the game's MAIN thread, no thread of its own while the panel works):
 //   * ONE MinHook hook on the game's sokol event callback (rva 0x448F70; verified: 0x170 code bytes by FNV, the callback slot of sokol's state 0x6F0698 holds exactly that pointer, and the
@@ -15,20 +15,21 @@
 #include "ovlgfx.h"
 #include <dxgi.h>
 
-#define OVL_RVA_EVENT 0x448F70u
-#define OVL_LEN_EVENT 0x170u
-#define OVL_FNV_EVENT 0xD942256739C76A44ULL
-#define OVL_RVA_CALLEV 0x4BBAA0u
-#define OVL_LEN_CALLEV 0xF1u
-#define OVL_FNV_CALLEV 0xE39D15064077A007ULL
-#define OVL_RVA_PRESENT_SITE 0x4BD163u          // mov rcx,[swapchain]; mov rax,[rcx]; call [rax+0x40] (main loop)
-#define OVL_LEN_PRESENT_SITE 0x3Au
-#define OVL_FNV_PRESENT_SITE 0x8F8B8F3DF0D8091EULL
-#define OVL_RVA_EVSLOT 0x6F0698u                // sokol: desc.event_cb
-#define OVL_RVA_SC 0x6F0E08u                    // the swap chain
-#define OVL_RVA_HWND 0x6F0B50u
-#define OVL_RVA_FBW 0x6F0884u
-#define OVL_RVA_FBH 0x6F0888u
+#include "gameaddr.h"
+#define OVL_RVA_EVENT GA_FN_SOKOL_EVENT
+#define OVL_LEN_EVENT GA_WIN_SOKOL_EVENT_LEN
+#define OVL_FNV_EVENT GA_WIN_SOKOL_EVENT_FNV
+#define OVL_RVA_CALLEV GA_FN_SOKOL_CALL_EVENT
+#define OVL_LEN_CALLEV GA_WIN_SOKOL_CALL_EVENT_LEN
+#define OVL_FNV_CALLEV GA_WIN_SOKOL_CALL_EVENT_FNV
+#define OVL_RVA_PRESENT_SITE GA_WIN_PRESENT_SITE          // mov rcx,[swapchain]; mov rax,[rcx]; call [rax+0x40] (main loop)
+#define OVL_LEN_PRESENT_SITE GA_WIN_PRESENT_SITE_LEN
+#define OVL_FNV_PRESENT_SITE GA_WIN_PRESENT_SITE_FNV
+#define OVL_RVA_EVSLOT GA_G_SOKOL_EVENT_CB                // sokol: desc.event_cb
+#define OVL_RVA_SC GA_G_D3D_SWAPCHAIN                    // the swap chain
+#define OVL_RVA_HWND GA_G_WINDOW_HWND
+#define OVL_RVA_FBW GA_G_FB_WIDTH
+#define OVL_RVA_FBH GA_G_FB_HEIGHT
 enum { OS_OFF = 0, OS_PENDING = 1, OS_ACTIVE = 2, OS_FAILED = 3 };
 
 typedef struct {
@@ -233,7 +234,7 @@ static NOINLINE int ovl_frame_body(IDXGISwapChain *sc, int64_t mode, int shot_on
         ovl_logf("renderer ready: shaders compiled (d3dcompiler_47), font \"%s\" atlas %dx%d, back buffer format %d (%s), %dx%d", g_ovl.gfx.face, g_ovl.gfx.atlas_w, g_ovl.gfx.atlas_h, g_ovl.fmt, lin ? "colours converted to linear" : "direct", w, h);
     }
     ID3D11Device_Release(dev);
-    u->form_game = ovl_host_port(); u->form_data = g_cfg.data_port; u->form_ctl = g_cfg.ctl_port;
+    u->form_game = ovl_host_port();
     float sc2 = ui_calc_scale(w, h);
     int need = 0; for (int i = 0; i < 3; i++) if (g_ovl.gfx.f[i].px != ui_style_px(i, sc2)) need = 1;
     if (need && !ovg_make_fonts(&g_ovl.gfx, sc2)) { char b[220]; snprintf(b, sizeof b, "font build failed: %s", g_ovl.gfx.err); ovl_fault(b); return 0; }
@@ -336,7 +337,7 @@ static void ovl_pump(void) { if (!g_ovl.state) return; __try { ovl_pump_body(); 
 // ---------------------------------------------------------------- start-up (init thread of role menu, after the main-thread hook is installed and MH_Initialize succeeded)
 static void ovl_setup(void) {
     char e[32]; memset(&g_ovl, 0, sizeof g_ovl); InitializeCriticalSection(&g_ovl.cs); InterlockedExchange(&g_ovl_cs_ready, 1);
-    ui_init(&g_ovl.ui, "18.0"); int k = 0, m = 0; const char *hk = g_cfg.menu_key[0] ? g_cfg.menu_key : "ctrl+shift+o";
+    ui_init(&g_ovl.ui, "19.0"); int k = 0, m = 0; const char *hk = g_cfg.menu_key[0] ? g_cfg.menu_key : "ctrl+shift+o";
     if (!ui_hotkey_parse(hk, &k, &m)) { ovl_logf("menu_key \"%s\" is not usable (examples: Ctrl+Shift+O, F9, Insert, off): using Ctrl+Shift+O", hk); ui_hotkey_parse("ctrl+shift+o", &k, &m); }
     g_ovl.ui.hotkey = k; g_ovl.ui.hotmods = m;
     if (!g_cfg.overlay) { ovl_logf("overlay = 0 (%s): the in-game panel is OFF: no event hook, no Present hook, nothing is drawn; the co-op API still works (debug pipe / future callers)", g_cfg.src[20]); return; }

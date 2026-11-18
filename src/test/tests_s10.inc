@@ -1,4 +1,4 @@
-﻿// tests_s10.inc (stage 10): cursors / pings for every player - frame parsers, host-side routing (origin tagging, coalescing under back-pressure, rate limits, leave), the display table,
+// tests_s10.inc (stage 10): cursors / pings for every player - frame parsers, host-side routing (origin tagging, coalescing under back-pressure, rate limits, leave), the display table,
 // the per-frame loop over players, the control-frame decoders in session.h, the relay integration (1 guest = nothing changes) and the settings.
 // Included after tests_s9.inc (uses sg_join, nr, put_frame, parse_all).
 
@@ -182,7 +182,7 @@ static void t_s10_ctl(void) {
     n = cur_enc_cur(f, 3, 1, 4.f, 5.f); f[1] = 99; CHECK(!gctl_frame(&g, f, n) && g_cb_n == 2, "malformed cursor frame: control link dropped, no callback"); CHECK(!gctl_frame(&g, f, 5), "short");
     n = cur_enc_mark(f, 6, NAN, 8.f); CHECK(!gctl_frame(&g, f, n), "NaN mark refused");
     // host side: self-test frames from a bound guest only
-    SW *s = sw_new(NULL); s->S.game_port = 1; s->S.data_port = 2; SGuest gu; CHECK(sg_join(s, &gu, 1, NULL, 0), "join"); int cs = gu.cs;
+    SW *s = sw_new(NULL); s->S.port = 1; SGuest gu; CHECK(sg_join(s, &gu, 1, NULL, 0), "join"); int cs = gu.cs;
     g_cb_n = 0; s->S.env.cur_up = gcb; n = cur_enc_curup(f, 1, 2.f, 3.f); CHECK(sess_ctl_frame(&s->S, cs, f, n) && g_cb_n == 1 && g_cb_o == 1 && g_cb_v == 1, "CURUP from the bound guest -> callback with its index");
     n = cur_enc_markup(f, 2.f, 3.f); CHECK(sess_ctl_frame(&s->S, cs, f, n) && g_cb_n == 2 && g_cb_m == 1, "MARKUP");
     s->S.env.cur_up = NULL; n = cur_enc_curup(f, 1, 2.f, 3.f); CHECK(sess_ctl_frame(&s->S, cs, f, n), "no callback: accepted and ignored");

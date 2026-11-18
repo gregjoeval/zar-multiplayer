@@ -15,19 +15,20 @@
 #include <windows.h>
 #include "steamobs.h"
 
+#include "gameaddr.h"
 typedef struct { const char *name; uint32_t rva; } SoExpect;
 enum { SOS_INIT, SOS_MD_INIT, SOS_RUNFRAME, SOS_GETNEXT, SOS_FREELAST, SOS_APIRES, SOS_CREATE, SOS_JOIN, SOS_LEAVE, SOS_NUMEM, SOS_MEMIDX, SOS_OWNER, SOS_INVITE, SOS_GETID,
        SOS_SEND, SOS_RECV, SOS_ACCEPT, SOS_CLOSE, SOS_CFG, SO_NS };
 // slot RVAs: stage12\analysis\evidence-exe-steam-iat-slots.txt (the game exe's own import table)
 static const SoExpect SO_SLOTS[SO_NS] = {
-    { "SteamAPI_InitFlat", 0x634990 }, { "SteamAPI_ManualDispatch_Init", 0x6349A8 }, { "SteamAPI_ManualDispatch_RunFrame", 0x6349B0 }, { "SteamAPI_ManualDispatch_GetNextCallback", 0x6349B8 },
-    { "SteamAPI_ManualDispatch_FreeLastCallback", 0x6349C0 }, { "SteamAPI_ManualDispatch_GetAPICallResult", 0x6349C8 },
-    { "SteamAPI_ISteamMatchmaking_CreateLobby", 0x634780 }, { "SteamAPI_ISteamMatchmaking_JoinLobby", 0x634788 }, { "SteamAPI_ISteamMatchmaking_LeaveLobby", 0x634790 },
-    { "SteamAPI_ISteamMatchmaking_GetNumLobbyMembers", 0x634798 }, { "SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex", 0x6347A0 }, { "SteamAPI_ISteamMatchmaking_GetLobbyOwner", 0x6347A8 },
-    { "SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog", 0x634760 }, { "SteamAPI_ISteamUser_GetSteamID", 0x634738 },
-    { "SteamAPI_ISteamNetworkingMessages_SendMessageToUser", 0x634928 }, { "SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel", 0x634930 },
-    { "SteamAPI_ISteamNetworkingMessages_AcceptSessionWithUser", 0x634938 }, { "SteamAPI_ISteamNetworkingMessages_CloseSessionWithUser", 0x634940 },
-    { "SteamAPI_ISteamNetworkingUtils_SetGlobalConfigValueInt32", 0x634950 },
+    { "SteamAPI_InitFlat", GA_IMP_SteamAPI_InitFlat }, { "SteamAPI_ManualDispatch_Init", GA_IMP_SteamAPI_ManualDispatch_Init }, { "SteamAPI_ManualDispatch_RunFrame", GA_IMP_SteamAPI_ManualDispatch_RunFrame }, { "SteamAPI_ManualDispatch_GetNextCallback", GA_IMP_SteamAPI_ManualDispatch_GetNextCallback },
+    { "SteamAPI_ManualDispatch_FreeLastCallback", GA_IMP_SteamAPI_ManualDispatch_FreeLastCallback }, { "SteamAPI_ManualDispatch_GetAPICallResult", GA_IMP_SteamAPI_ManualDispatch_GetAPICallResult },
+    { "SteamAPI_ISteamMatchmaking_CreateLobby", GA_IMP_SteamAPI_ISteamMatchmaking_CreateLobby }, { "SteamAPI_ISteamMatchmaking_JoinLobby", GA_IMP_SteamAPI_ISteamMatchmaking_JoinLobby }, { "SteamAPI_ISteamMatchmaking_LeaveLobby", GA_IMP_SteamAPI_ISteamMatchmaking_LeaveLobby },
+    { "SteamAPI_ISteamMatchmaking_GetNumLobbyMembers", GA_IMP_SteamAPI_ISteamMatchmaking_GetNumLobbyMembers }, { "SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex", GA_IMP_SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex }, { "SteamAPI_ISteamMatchmaking_GetLobbyOwner", GA_IMP_SteamAPI_ISteamMatchmaking_GetLobbyOwner },
+    { "SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog", GA_IMP_SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog }, { "SteamAPI_ISteamUser_GetSteamID", GA_IMP_SteamAPI_ISteamUser_GetSteamID },
+    { "SteamAPI_ISteamNetworkingMessages_SendMessageToUser", GA_IMP_SteamAPI_ISteamNetworkingMessages_SendMessageToUser }, { "SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel", GA_IMP_SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel },
+    { "SteamAPI_ISteamNetworkingMessages_AcceptSessionWithUser", GA_IMP_SteamAPI_ISteamNetworkingMessages_AcceptSessionWithUser }, { "SteamAPI_ISteamNetworkingMessages_CloseSessionWithUser", GA_IMP_SteamAPI_ISteamNetworkingMessages_CloseSessionWithUser },
+    { "SteamAPI_ISteamNetworkingUtils_SetGlobalConfigValueInt32", GA_IMP_SteamAPI_ISteamNetworkingUtils_SetGlobalConfigValueInt32 },
 };
 
 // ---- state (one observer per process) ----

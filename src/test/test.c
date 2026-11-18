@@ -170,11 +170,13 @@ static void run_capture_plain(int rc, int sm, int rb) {
 #include "tests_s18.inc"
 #include "tests_s19.inc"
 #include "tests_s20.inc"
+#include "tests_s21.inc"
 
 int main(int argc, char **argv) {
     if (argc < 3) { puts("usage: test.exe <host-log> <S1 socket>"); return 2; }
     load(argv[1], atoi(argv[2])); build_ref();
     printf("capture: %d chunks, %d events, host->G1 %zu bytes, G1->host %zu bytes\n", nch, nev, S_ref.len, R_ref.len);
+    if (getenv("S21_ONLY")) { t_s21_all(); printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks); return fails ? 1 : 0; }
     if (getenv("S19_ONLY")) { t_s19_all(); t_s20_all(); printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks); return fails ? 1 : 0; }
     if (getenv("S18_ONLY")) { t_s18_all(); printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks); return fails ? 1 : 0; }
     if (getenv("S17_ONLY")) { t_s17_all(); printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks); return fails ? 1 : 0; }
@@ -191,6 +193,7 @@ int main(int argc, char **argv) {
     t_s17_all();
     t_s18_all();
     t_s19_all(); t_s20_all();
+    t_s21_all();
     printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks);
     return fails ? 1 : 0;
 }

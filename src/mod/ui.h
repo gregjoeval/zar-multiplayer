@@ -1,4 +1,4 @@
-// ui.h (stage 20, mod 18.0) - the PURE model of the in-game co-op panel: layout, hit testing, focus, one-line text fields, view selection from a ZarSnapshot, the draw list.
+// ui.h (stage 21, mod 19.0) - the PURE model of the in-game co-op panel: layout, hit testing, focus, one-line text fields, view selection from a ZarSnapshot, the draw list.
 // No Windows API, no D3D, no game memory: the renderer (ovlgfx.h) turns the draw list (rectangles + text runs) into quads, the glue (ovlhook.h) feeds events and performs the actions
 // (API calls, clipboard) that this model only RECORDS. Unit-tested offline (test\tests_s19.inc); the render harness (test\ovl-harness.c) draws every view of it through the real renderer.
 //
@@ -85,7 +85,7 @@ typedef struct Ui {
     int lx, ly, lw, lh, launcher_visible;       // launcher rectangle
     int fbw, fbh; float sc; int clipped;
     const char *version;
-    int form_game, form_data, form_ctl;         // the ports a session started from the host form would use (set by the glue from the engine's settings)
+    int form_game;                              // the port a session started from the host form would use (set by the glue from the engine's settings; the only port, stage 21)
 } Ui;
 #define KEY_MAX_UI 64
 
@@ -100,14 +100,12 @@ static float ui_calc_scale(int fbw, int fbh) {            // text / layout scale
 static int ui_style_px(int style, float sc) { float b = style == 1 ? 12.5f : style == 2 ? 21.f : 15.f; int p = (int)(b * sc + 0.5f); return p < 9 ? 9 : p; }
 static void ui_init(Ui *u, const char *version) {
     memset(u, 0, sizeof *u); u->version = version; u->page = PG_HOME; u->addr.max = 63; u->addr.mode = 0; u->pass.max = 64; u->pass.mode = 1; u->hpass.max = 64; u->hpass.mode = 1; u->last_state = -1;
-    u->focus = 0; u->sc = 1.f; u->form_game = 27015; u->form_data = 27016; u->form_ctl = 27017;
+    u->focus = 0; u->sc = 1.f; u->form_game = 27015;
 }
-// the one calm line about reachability, with the ACTUAL ports of the session: "27015-27017" when they are consecutive, else "27015, 27016 and 27018"
-static void ui_port_hint(char *o, size_t n, int g, int d, int c) {
-    char p[64]; if (d == g + 1 && c == g + 2) snprintf(p, sizeof p, "%d-%d", g, c); else snprintf(p, sizeof p, "%d, %d and %d", g, d, c);
-    snprintf(o, n, "Over the internet: forward TCP ports %s to this PC on your router. Same network or virtual LAN: no forwarding needed.", p);
-}
-static int ui_hotkey_parse(const char *s, int *key, int *mods) {         // "ctrl+shift+o", "F9", "insert", "off" (= none)
+// the one calm line about reachability, with the ACTUAL port of the session (stage 21: one port, the host forwards only this)
+static void ui_port_hint(char *o, size_t n, int g) {
+    snprintf(o, n, "Friends over the internet: forward TCP port %d to this PC on your router. Same home network or a virtual-LAN tool: no forwarding needed.", g);
+}static int ui_hotkey_parse(const char *s, int *key, int *mods) {         // "ctrl+shift+o", "F9", "insert", "off" (= none)
     *key = 0; *mods = 0; if (!s) return 0;
     char t[64]; size_t n = 0; for (; *s && n < sizeof t - 1; s++) if (*s != ' ') t[n++] = (char)tolower((unsigned char)*s); t[n] = 0;
     if (!strcmp(t, "off") || !strcmp(t, "none") || !strcmp(t, "0") || !t[0]) return 1;
@@ -286,7 +284,7 @@ static const char *ui_fail_text(int f) {          // plain words for the player
     case ZF_BUSY: return "The host is letting another player in. Try again in a few seconds.";
     case ZF_BAD_ADDRESS: return "That address cannot be used. Type the host's address like 192.168.1.20 or 192.168.1.20:27015.";
     case ZF_BAD_KEY: return "That password cannot be used (1 to 64 visible characters, no spaces, no quotation marks).";
-    case ZF_BAD_PORT: return "The port must be between 1 and 65533.";
+    case ZF_BAD_PORT: return "The port must be between 1 and 65535.";
     case ZF_SCREEN: return "Hosting and joining only work on the start menu or the globe, not during a battle.";
     case ZF_GAME_BUSY: return "The game is already in a co-op session of its own. Leave it in the game first.";
     case ZF_LISTEN: return "Could not start hosting: the port is in use (another game window or program).";
@@ -295,6 +293,8 @@ static const char *ui_fail_text(int f) {          // plain words for the player
     case ZF_WRONG_STATE: return "That is not possible right now.";
     case ZF_NOT_MENU: return "The co-op panel is not active.";
     case ZF_INTERNAL: return "The mod could not set itself up. See its log file.";
+    case ZF_INCOMPATIBLE: return "Not a compatible host (older mod version?). The host and every guest need mod version 19.";
+    case ZF_HOST_VERSION: return "The host uses a different mod version. The host and every guest need mod version 19.";
     case ZF_ENDED_IN_GAME: return "The session ended. The game ends it when its own partner (the first guest) leaves. Host again to continue.";
     default: return "Something went wrong.";
     }
@@ -440,7 +440,7 @@ static void ui_build(Ui *u, const ZarSnapshot *s, const UiMetrics *m, int fbw, i
         case V_HOST_FORM: {
             const char *why = ui_block_reason(s); int ok = !why[0];
             d_text(dd, 2, L->cx, L->cy, UC_TEXT, "HOST A GAME"); L->cy += L_lh(L, 2) + SC(8);
-            { char ph[200]; ui_port_hint(ph, sizeof ph, u->form_game, u->form_data, u->form_ctl); L_wrap(L, 1, UC_MUTED, ph, 3); L_gap(L, 6); }
+            { char ph[200]; ui_port_hint(ph, sizeof ph, u->form_game); L_wrap(L, 1, UC_MUTED, ph, 3); L_gap(L, 6); }
             L_text(L, 1, UC_MUTED, "Password (friends need it to join)");
             int sb = L_tw(L, 1, "SHOW") + SC(24), nb = L_tw(L, 1, "NEW") + SC(24); int fw = L->cw - sb - nb - SC(16); int fy = L->cy;
             L_field(L, W_HPASS, L->cx, fy, fw, &u->hpass, 1, u->show_h);
@@ -473,7 +473,7 @@ static void ui_build(Ui *u, const ZarSnapshot *s, const UiMetrics *m, int fbw, i
                 L_button(L, W_SHOWKEY, L->cx + fw + SC(8), fy, sb, L_lh(L, 0) + SC(12), u->show_k ? "HIDE" : "SHOW", UC_BLUE, UC_BLUE_B, 1, 1);
                 L_button(L, W_COPYKEY, L->cx + fw + sb + SC(16), fy, cb, L_lh(L, 0) + SC(12), "COPY", UC_BLUE, UC_BLUE_B, 1, 1);
                 memset(&kf, 0, sizeof kf);
-                { char ph[200]; int g = s->game_port > 0 ? s->game_port : u->form_game, d = s->data_port > 0 ? s->data_port : g + 1, c = s->ctl_port > 0 ? s->ctl_port : g + 2; ui_port_hint(ph, sizeof ph, g, d, c); L_wrap(L, 1, UC_MUTED, ph, 3); L_gap(L, 4); }
+                { char ph[200]; int g = s->game_port > 0 ? s->game_port : u->form_game; ui_port_hint(ph, sizeof ph, g); L_wrap(L, 1, UC_MUTED, ph, 3); L_gap(L, 4); }
             }
             if (u->msg[0]) L_wrap(L, 0, u->msg_col, u->msg, 2);
             if (s->players > 0) ui_players(L, s);

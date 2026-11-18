@@ -25,7 +25,7 @@ typedef struct ModelCfg {
     const char *key;                            // the session key, NUL-terminated (the session table and the notice name filter use it); NULL = none
     void (*relay_logf)(void *, const char *, ...);
     int (*io_rr)(void *, char *, int, int *); int (*io_rs)(void *, const char *, int, int *); void (*io_egx)(void *, int, const uint8_t *, uint32_t);
-    SessEnv se; int game_port, data_port;
+    SessEnv se; int game_port;
     int notices_on; int cursor_selftest;
     void (*grx_logf)(const char *fmt, ...); void (*grx_dumpf)(const char *, const uint8_t *, uint32_t);
     void (*gctl_cur_cb)(void *, int, int, int, float, float);
@@ -34,7 +34,7 @@ static void models_reset(ModelSet *m, const ModelCfg *c) {
     // host side
     relay_free(m->R); relay_init(m->R, NULL, NULL, c->relay_logf);
     hio_free(m->hio); hio_init(m->hio, m->R, NULL, c->io_rr, c->io_rs, c->io_egx);
-    sess_init(m->S, &c->se, (const uint8_t *)(c->key ? c->key : ""), c->key ? strlen(c->key) : 0); m->S->game_port = c->game_port; m->S->data_port = c->data_port;
+    sess_init(m->S, &c->se, (const uint8_t *)(c->key ? c->key : ""), c->key ? strlen(c->key) : 0); m->S->port = c->game_port;
     memset(m->neg, 0, sizeof *m->neg);
     memset(m->fz_lo, 0, sizeof *m->fz_lo); *m->fz_ok = 0;
     // guest side

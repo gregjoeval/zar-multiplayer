@@ -1,4 +1,4 @@
-// zarapi.h (stage 18) - the run-time co-op API of zar-coop.dll for the in-game menu / overlay. PUBLIC: plain C types and prototypes only, no Windows or game types.
+// zarapi.h (stage 18; mod 19.0: one port per session) - the run-time co-op API of zar-coop.dll for the in-game menu / overlay. PUBLIC: plain C types and prototypes only, no Windows or game types.
 // The implementation is in zarhook.c (inside the same DLL) and runtime.h; the pure parts (state machine, address / key checks, ini merge, test-control parser) are in rtapi.h.
 //
 // Preconditions: the process was started with role = menu in zar.ini (otherwise every call is refused with ZAR_E_NOT_MENU) and the game build is the one the mod was written for
@@ -36,7 +36,7 @@ typedef enum ZarFail {
     ZF_BUSY,                // the host is busy admitting another guest: try again in a few seconds
     ZF_BAD_ADDRESS,         // the address text is not usable
     ZF_BAD_KEY,             // the key text is not usable (1..64 printable characters, no space, no quote)
-    ZF_BAD_PORT,            // the port is out of range (1..65533: the mod uses port+1 and port+2)
+    ZF_BAD_PORT,            // the port is out of range (1..65535: one port per session)
     ZF_SCREEN,              // not allowed on this screen (host / join only on the start menu / globe)
     ZF_GAME_BUSY,           // the game itself is in a co-op session that this mod did not start (leave it in the game first)
     ZF_LISTEN,              // the game or the mod could not listen on the port (in use?)
@@ -45,7 +45,9 @@ typedef enum ZarFail {
     ZF_WRONG_STATE,         // the call is not allowed in the current state (already hosting / connecting / leaving, nothing to leave ...)
     ZF_NOT_MENU,            // the mod is not running in role = menu
     ZF_INTERNAL,            // the mod could not set itself up (see its log)
-    ZF_ENDED_IN_GAME        // the session was ended from the game's own menu (host side)
+    ZF_ENDED_IN_GAME,       // the session was ended from the game's own menu (host side)
+    ZF_INCOMPATIBLE,        // stage 21: what answers on that port is not a compatible host (an older mod version, or another service)
+    ZF_HOST_VERSION         // stage 21: the host runs another mod protocol version ("host uses a different mod version")
 } ZarFail;
 
 #define ZAR_MAX_PLAYERS 8
@@ -59,8 +61,7 @@ typedef struct ZarSnapshot {
     int my_index;                       // 0 = host, >= 1 = guest number, -1 = none
     int players;                        // players in the session, host included (0 when idle)
     ZarPlayer roster[ZAR_MAX_PLAYERS];  // by index
-    int data_port, ctl_port;            // stage 20: the other two ports of the session (the engine's settings; default game port + 1 / + 2)
-    int game_port;                      // hosting / joined: the game port
+    int game_port;                      // hosting / joined: THE port of the session (the only one a host must forward; stage 21)
     int lan;                            // hosting: 1 = other PCs may connect
     char peer[64];                      // joined / connecting: the host address as given
     int n_cand; char cand[ZAR_MAX_CAND][48];   // hosting: "a.b.c.d:port" strings other players can type (127.0.0.1 only when not lan)

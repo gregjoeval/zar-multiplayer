@@ -19,7 +19,7 @@ enum { ROLE_PASSIVE = 0, ROLE_HOST = 1, ROLE_GUEST = 2, ROLE_OFF = 3, ROLE_STEAM
 
 typedef struct {
     char role[16], host[128], bind[64], label[64], key[KEY_MAX + 1], logdir_s[520], last_host[128];
-    int solo_fallback, role_id, role_known, data_port, ctl_port, game_port, pool3, strict, plan3, barfix, no_merge, debug, link, cursors, cursor_selftest, messages;   // link: 0 = auto (host assigns), 1 / 2 = forced (development)
+    int solo_fallback, role_id, role_known, legacy_ports, game_port, pool3, strict, plan3, barfix, no_merge, debug, link, cursors, cursor_selftest, messages;   // link: 0 = auto (host assigns), 1 / 2 = forced (development)
     int overlay; char menu_key[32];                   // stage 19: the in-game panel (role menu): overlay on/off, hotkey text
     int bind_loopback; unsigned long bind_addr;       // network order (set by the Windows glue)
     wchar_t logdir[260]; char logdir8[780];
@@ -69,7 +69,7 @@ static int role_parse(const char *s, int *known) {      // unknown text = off (n
 }
 static int flag_on(const char *b, int def_on) { return def_on ? b[0] != '0' : b[0] == '1'; }
 // Fills c from the ini text (may be NULL) and the environment. Defaults: role off; with role host/guest pool3, plan3 and barfix are ON, debug OFF.
-// Keys / environment: role ZAR_ROLE, host ZAR_HOST, bind ZAR_BIND, data_port ZAR_DATA_PORT, control_port ZAR_CTL_PORT, game_port ZAR_GAME_PORT, label ZAR_LABEL, key ZAR_KEY,
+// Keys / environment: role ZAR_ROLE, host ZAR_HOST, bind ZAR_BIND, game_port ZAR_GAME_PORT (the ONE port of a session since mod 19.0; data_port / control_port are ignored: legacy_ports tells the caller to log it), label ZAR_LABEL, key ZAR_KEY,
 // log_dir ZAR_LOG_DIR, cursors ZAR_CURSORS, messages ZAR_MESSAGES (default on), solo_fallback ZAR_SOLO_FALLBACK (default on), pool3 ZAR_POOL3, pool3_strict ZAR_POOL3_STRICT, plan3 ZAR_PLAN3, barfix ZAR_BARFIX, no_merge ZAR_NO_MERGE, debug ZAR_DEBUG, link ZAR_LINK (auto|1|2).
 static void modcfg_load(Cfg *c, const char *ini, EnvFn envf, const char *cmdline_join_host, int cmdline_join_port) {
     memset(c, 0, sizeof *c); char b[64];
@@ -79,8 +79,8 @@ static void modcfg_load(Cfg *c, const char *ini, EnvFn envf, const char *cmdline
     mc_str(c, envf, ini, 1, "ZAR_HOST", "host", c->join_host[0] ? c->join_host : "127.0.0.1", c->host, sizeof c->host);
     if (!strcmp(c->src[1], "default") && c->join_host[0]) strcpy(c->src[1], "--coop-join");
     mc_str(c, envf, ini, 2, "ZAR_BIND", "bind", "127.0.0.1", c->bind, sizeof c->bind);
-    c->data_port = mc_int(c, envf, ini, 3, "ZAR_DATA_PORT", "data_port", 27016, 1, 65535);
-    c->ctl_port = mc_int(c, envf, ini, 4, "ZAR_CTL_PORT", "control_port", 27017, 1, 65535);
+    strcpy(c->src[3], "unused"); strcpy(c->src[4], "unused");       // stage 21: data_port / control_port no longer exist (one port); only their presence is noted
+    { char t1[8]; c->legacy_ports = (envf && (envf("ZAR_DATA_PORT", t1, sizeof t1) || envf("ZAR_CTL_PORT", t1, sizeof t1))) || ini_find(ini, "data_port", t1, sizeof t1) || ini_find(ini, "control_port", t1, sizeof t1); }
     c->game_port = mc_int(c, envf, ini, 5, "ZAR_GAME_PORT", "game_port", 27015, 1, 65535);
     mc_str(c, envf, ini, 6, "ZAR_LABEL", "label", "", c->label, sizeof c->label);
     mc_str(c, envf, ini, 7, "ZAR_KEY", "key", "", c->key, sizeof c->key);
@@ -144,7 +144,7 @@ static int log_class(const char *m) {
         "FALLBACK", "cannot", "error", "dropped", "STALL", "rejected", "LEADERBOARD", "SKIPPED", "NOT queued", "desync", "bypassed", "lost", NULL };
     static const char *const pre[] = { "SESSION", "ROSTER", "SUMMARY", "CONFIG", "role=", "zarhook", "ARGS", "SLOT", "LOG ", "POOL3 enabled", "POOL3 INIT", "POOL3 runtime", "POOL3 strict", "POOL3 CTL", "POOL3 swap self-test",
         "POOL3 hooks", "CURSORS", "POOL3 HASH", "PLAN3 flag", "PLAN3 loadouts", "PLAN3 G2 loadout at Start", "PLAN3 P_g2", "PLAN3: planning paths", "PLAN3 LOADOUT frame NOT", "RX path", "TX path", "RELAY: S1",
-        "DLL data listener", "DLL control listener", "hook ", "MH_", "host:", "control channel", "GRX: game socket", "GRX: join preamble", "GRX: connection closed", "window label", "NAME ", "cmdline", "image base",
+        "DLL data listener", "DLL control listener", "DLL public listener", "FRONT", "relay worker", "hook ", "MH_", "host:", "control channel", "GRX: game socket", "GRX: join preamble", "GRX: connection closed", "window label", "NAME ", "cmdline", "image base",
         "BAR ", "G1 relay", "G2 relay", "G3 relay", "G4 relay", "G5 relay", "G6 relay", "G7 relay", "guest:", "lockstep_", "link_send", "scan:", "multi", "MENU_OFF_FIXUP", "REACH", "SOLO", "VERSION", "DEBUG:", "MSG", "LAT ", "API", "MENU", "OVL", "MT ", "MT:", "SETTINGS", "TESTCTL", "RT ", NULL };
     if (has_any(m, kw) || has_prefix_any(m, pre)) return LC_KEEP;
     if ((!strncmp(m, "HASHCHECK", 9) || !strncmp(m, "POOLCHECK", 9)) && strstr(m, "MATCH")) return LC_SAMPLE;

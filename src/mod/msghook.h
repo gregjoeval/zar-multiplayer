@@ -13,19 +13,20 @@
 #ifndef MSGHOOK_H
 #define MSGHOOK_H
 #include "notice.h"
-#define MSG_RVA_LAYER 0x798D0u      // the game's free_all(&context.temp_allocator, loc, Ctx*): the frame function (0x3A20C0) calls it ONCE per frame, unconditionally, right after the event queue was handled and before any screen is drawn; Ctx = R8
-#define MSG_RVA_SITE 0x3A2327u      // the instruction after that call in the frame function: the hook acts only when called from there (7 other functions call free_all as well)
-#define MSG_RVA_SITEWIN 0x3A2310u   // window around the call (lea rdx / lea rbp / mov rcx,r14 / mov r8,rbp / call rel32): pins the call site and its target
-#define MSG_RVA_SAY 0x2AB30u        // coop_say(string *msg, Ctx *ctx): the game's own flash / menu-status message routine (takes final text, logs "told the player: ...")
-#define MSG_RVA_TR 0xBA740u         // tr_format(string *out, key header *key, slice<named arg> *args): lang lookup + {placeholder} substitution, result in the game's ring buffer
-#define MSG_RVA_KEY_CONN 0x5B34C0u  // key header of "coop.status.connected" = "CO-OP  with {name}  {ms} ms"
-#define MSG_RVA_KEY_GLOBE 0x5C85F0u // key header of "globe.coop_connected" = "{name}  CONNECTED" (the green box: since stage 17 only the self-test formats it, to show it is unchanged)
-#define MSG_RVA_MENU_LINE 0x6B7650u // {ptr, len} of the persistent blue menu status line (written by coop_say on the menu screens; the game frees the old string itself)
-#define MSG_RVA_RTT 0x6C7E4Cu       // f32 smoothed round trip (seconds) of the game's own link to its one partner (guest 1 on the host, the host on a guest)
-#define MSG_RVA_RTT_FACTOR 0x60BF70u // f32 factor the status line multiplies it by before printing {ms} (1000)
-#define MSG_RVA_MODE 0x6B6FF0u      // i64 screen mode: (mode & ~4) == 0 -> menu-type screens (coop_say sets the persistent menu status line), else the HUD flash slot
-#define MSG_RVA_FLASH_REM 0x6BF960u // f32 seconds the flash still has to show (<= 0: none); counted down by the frame function
-#define MSG_RVA_FLASH_LEN 0x6BF970u // i64 flash text length
+#include "gameaddr.h"
+#define MSG_RVA_LAYER GA_FN_FREE_ALL      // the game's free_all(&context.temp_allocator, loc, Ctx*): the frame function (0x3A20C0) calls it ONCE per frame, unconditionally, right after the event queue was handled and before any screen is drawn; Ctx = R8
+#define MSG_RVA_SITE GA_SITE_FRAME_FREE_ALL      // the instruction after that call in the frame function: the hook acts only when called from there (7 other functions call free_all as well)
+#define MSG_RVA_SITEWIN GA_WIN_FRAME_FREE_CALL   // window around the call (lea rdx / lea rbp / mov rcx,r14 / mov r8,rbp / call rel32): pins the call site and its target
+#define MSG_RVA_SAY GA_FN_COOP_SAY        // coop_say(string *msg, Ctx *ctx): the game's own flash / menu-status message routine (takes final text, logs "told the player: ...")
+#define MSG_RVA_TR GA_FN_TR_FORMAT         // tr_format(string *out, key header *key, slice<named arg> *args): lang lookup + {placeholder} substitution, result in the game's ring buffer
+#define MSG_RVA_KEY_CONN GA_D_KEY_CONN  // key header of "coop.status.connected" = "CO-OP  with {name}  {ms} ms"
+#define MSG_RVA_KEY_GLOBE GA_D_KEY_GLOBE // key header of "globe.coop_connected" = "{name}  CONNECTED" (the green box: since stage 17 only the self-test formats it, to show it is unchanged)
+#define MSG_RVA_MENU_LINE GA_G_MENU_LINE // {ptr, len} of the persistent blue menu status line (written by coop_say on the menu screens; the game frees the old string itself)
+#define MSG_RVA_RTT GA_G_RTT       // f32 smoothed round trip (seconds) of the game's own link to its one partner (guest 1 on the host, the host on a guest)
+#define MSG_RVA_RTT_FACTOR GA_D_RTT_FACTOR // f32 factor the status line multiplies it by before printing {ms} (1000)
+#define MSG_RVA_MODE GA_G_SCREEN_MODE      // i64 screen mode: (mode & ~4) == 0 -> menu-type screens (coop_say sets the persistent menu status line), else the HUD flash slot
+#define MSG_RVA_FLASH_REM GA_G_FLASH_REM // f32 seconds the flash still has to show (<= 0: none); counted down by the frame function
+#define MSG_RVA_FLASH_LEN GA_G_FLASH_LEN // i64 flash text length
 static Ntc g_ntc; static CRITICAL_SECTION g_ntc_cs;
 static volatile LONG g_msg_state;                       // 0 = not installed, 1 = active, 2 = switched off at run time
 static void (*g_msg_say)(const void *, void *);         // the game's coop_say
@@ -69,7 +70,7 @@ static NOINLINE void msg_layer_body(void *ctx) {      // ctx = the frame's Odin 
     DWORD tid = GetCurrentThreadId();
     if (!g_msg_tid) {
         g_msg_tid = tid;
-        HWND hw = (HWND)(uintptr_t)msg_rd_i64(g_base + 0x6F0B50u); DWORD wt = 0; if (hw && IsWindow(hw)) wt = GetWindowThreadProcessId(hw, NULL);
+        HWND hw = (HWND)(uintptr_t)msg_rd_i64(g_base + GA_G_WINDOW_HWND); DWORD wt = 0; if (hw && IsWindow(hw)) wt = GetWindowThreadProcessId(hw, NULL);
         logf_("MSG main-thread hook: first call on thread %lu (the game window belongs to thread %lu: %s)", (unsigned long)tid, (unsigned long)wt, !wt ? "not read" : wt == tid ? "same thread" : "DIFFERENT thread");
     } else if (tid != g_msg_tid) { g_mst.other_thread++; return; }
     g_mst.layer++;

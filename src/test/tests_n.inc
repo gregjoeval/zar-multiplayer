@@ -1,4 +1,4 @@
-﻿// included by test.c: stage 8 tests for N guests (N = 1 .. NG_MAX): merge/ordering model, pool bookkeeping, plan merge + ack, READY gate, LOADOUT frame, join/leave,
+// included by test.c: stage 8 tests for N guests (N = 1 .. NG_MAX): merge/ordering model, pool bookkeeping, plan merge + ack, READY gate, LOADOUT frame, join/leave,
 // session handshake / index assignment, and fuzz-style tests of every DLL-side parser. Uses the real Relay with a capturing emitter (HostIO is covered by the older tests).
 #include "../mod/session.h"
 
@@ -292,14 +292,11 @@ static void sw_log(void *ud, const char *fmt, ...) { (void)ud; (void)fmt; }
 static void sw_hash(void *ud, int who, int pool, int64_t tick, uint64_t h) { (void)who; (void)pool; (void)tick; (void)h; ((SW *)ud)->hashes++; }
 static void sw_neg(void *ud, int idx, int present, int want, int ok, uint32_t tag, int plan) { (void)want; (void)ok; (void)tag; (void)plan; ((SW *)ud)->neg_present[idx] = present; }
 static SW *sw_new(const char *key) { SW *s = (SW *)calloc(1, sizeof *s); SessEnv e = { s, sw_ctl_send, sw_ctl_drop, sw_data_drop, sw_log, sw_hash, sw_neg }; sess_init(&s->S, &e, (const uint8_t *)key, key ? strlen(key) : 0); return s; }
-static int sw_join_x(SW *s, uint64_t nonce, const char *key, int ctl_first, int *cslot_out) {     // returns the assigned index or 0
-    uint8_t f[100]; int g = 0, cs = -1;
+static int sw_join_x(SW *s, uint64_t nonce, const char *key, int ctl_first, int *cslot_out) {     // returns the assigned index or 0. (stage 21: the control connection (key check) always comes first; a data connection needs its authenticated nonce)
+    (void)ctl_first; uint8_t f[100]; int g = 0, cs = -1;
     uint32_t n = ctl_enc_hello(f, 2, 1, 1, 0x1234, 1, nonce, (const uint8_t *)key, key ? strlen(key) : 0);
-    if (ctl_first) { cs = sess_ctl_accept(&s->S, 100); if (cs < 0) return 0; if (!sess_ctl_frame(&s->S, cs, f, n)) return 0; }
-    g = sess_data_accept(&s->S, 100); if (!g) return 0;
-    uint8_t x[100]; uint32_t xn = xjoin_enc(x, nonce, (const uint8_t *)key, key ? strlen(key) : 0);
-    if (!sess_data_first(&s->S, g, x, xn)) { sess_data_closed(&s->S, g); return 0; }
-    if (!ctl_first) { cs = sess_ctl_accept(&s->S, 100); if (cs < 0) return 0; if (!sess_ctl_frame(&s->S, cs, f, n)) return 0; }
+    cs = sess_ctl_accept(&s->S, 100); if (cs < 0) return 0; if (!sess_ctl_frame(&s->S, cs, f, n)) { sess_ctl_closed(&s->S, cs); return 0; }
+    g = sess_data_attach(&s->S, nonce, 100); if (!g) { sess_ctl_closed(&s->S, cs); return 0; }
     if (cslot_out) *cslot_out = cs;
     GCtl gc; memset(&gc, 0, sizeof gc); Fr *v; int nv; parse_all(s->ctl_out[cs].p, s->ctl_out[cs].len, &v, &nv); for (int i = 0; i < nv; i++) CHECK(gctl_frame(&gc, v[i].p, v[i].n), "guest rejects host control frame"); free_frs(v, nv);
     CHECK(gc.have_assign && gc.idx == g, "ASSIGN idx %d, expected %d", gc.idx, g); return g;
@@ -320,7 +317,8 @@ static void t_n_session(void) {
     SW *k2 = sw_new("sesame"); CHECK(sw_join_x(k2, 1, "wrong!", 0, NULL) == 0 && sw_join_x(k2, 2, NULL, 1, NULL) == 0, "wrong or missing key accepted"); CHECK(k2->S.n_bad_key >= 1, "bad-key counter");
     { SW *k3 = sw_new(NULL); CHECK(sw_join_x(k3, 3, NULL, 0, NULL) == 2, "no key configured: join"); free(k3); }
     // timeouts: a connection that never speaks is dropped; a hello whose data link never comes is dropped
-    SW *t = sw_new(NULL); int c0 = sess_ctl_accept(&t->S, 0); int g0 = sess_data_accept(&t->S, 0); (void)c0; (void)g0; sess_tick(&t->S, 6000); CHECK(t->ctl_dropped[0] == 1 && t->data_dropped[2] == 1, "silent connections not dropped");
+    SW *t = sw_new(NULL); int c0 = sess_ctl_accept(&t->S, 0); (void)c0; sess_tick(&t->S, 6000); CHECK(t->ctl_dropped[0] == 1, "silent control connection not dropped");
+    { uint8_t f[100]; uint32_t n = ctl_enc_hello(f, 2, 1, 1, 1, 1, 43, NULL, 0); int c = sess_ctl_accept(&t->S, 6500); sess_ctl_frame(&t->S, c, f, n); int g = sess_data_attach(&t->S, 43, 6500); CHECK(g == 2, "attach"); sess_ctl_closed(&t->S, c); sess_tick(&t->S, 6500 + PEND_TIMEOUT_MS + 1); CHECK(t->data_dropped[2] == 1, "a data link whose control link vanished is not dropped"); }
     { uint8_t f[100]; uint32_t n = ctl_enc_hello(f, 2, 1, 1, 1, 1, 42, NULL, 0); int c = sess_ctl_accept(&t->S, 7000); int before = t->ctl_dropped[c]; sess_ctl_frame(&t->S, c, f, n); sess_tick(&t->S, 7000 + PEND_TIMEOUT_MS + 1); CHECK(t->ctl_dropped[c] == before + 1, "unmatched hello not dropped"); }
     free(t); free(k2);
     // roster: defaults and names; change detection
@@ -386,17 +384,16 @@ static void t_n_fuzz(void) {
     for (int it = 0; it < 4000; it++) {
         uint8_t f[200]; size_t n = nr(120); rnd_bytes(f, n);
         if (nr(2) && n) { uint32_t k = nr(8); f[0] = (uint8_t)(k == 0 ? K_P3_HELLO : k == 1 ? K_X_JOIN : k == 2 ? K_P3_ASSIGN : k == 3 ? K_P3_ROSTER : k == 4 ? K_P3_MODE : k == 5 ? K_P3_HASH : K_P3_FAULT); }
-        CtlHello h; XJoin j; CtlAssign as; Roster ro; GCtl gc; memset(&gc, 0, sizeof gc);
-        int r1 = ctl_parse_hello(f, (uint32_t)n, &h), r2 = xjoin_parse(f, (uint32_t)n, &j), r3 = ctl_parse_assign(f, (uint32_t)n, &as), r4 = roster_parse(f, (uint32_t)n, &ro), r5 = gctl_frame(&gc, f, (uint32_t)n);
+        CtlHello h; CtlAssign as; Roster ro; GCtl gc; memset(&gc, 0, sizeof gc);
+        int r1 = ctl_parse_hello(f, (uint32_t)n, &h), r3 = ctl_parse_assign(f, (uint32_t)n, &as), r4 = roster_parse(f, (uint32_t)n, &ro), r5 = gctl_frame(&gc, f, (uint32_t)n);
         if (r1) { CHECK(h.keylen <= KEY_MAX && (h.link == 1 || h.link == 2), "hello parsed with out-of-range fields"); okc++; } else badc++;
-        if (r2) CHECK(j.keylen <= KEY_MAX, "xjoin keylen");
         if (r3) CHECK(as.idx <= NG_MAX && as.count <= NG_MAX && (as.idx == 0 || as.idx <= as.maxg), "assign out of range");
         if (r4) { CHECK(ro.count <= NG_MAX + 1, "roster count"); for (int i = 0; i <= NG_MAX; i++) if (ro.present[i]) { CHECK(strlen(ro.name[i]) <= NAME_MAX, "roster name too long"); for (const char *q = ro.name[i]; *q; q++) CHECK((uint8_t)*q >= 0x20 && *q != 0x7f, "roster name control char"); } }
         if (r5 && n && f[0] == K_P3_ASSIGN) CHECK(gc.idx >= 0 && gc.idx <= NG_MAX, "guest took an out-of-range index");
         // session table fed the same bytes: never crashes, never exceeds the limits
         static SW *sw; if (!sw || it % 500 == 0) { if (sw) free(sw); sw = sw_new(nr(2) ? "k" : NULL); }
         int cs = sess_ctl_accept(&sw->S, it); if (cs >= 0) { if (!sess_ctl_frame(&sw->S, cs, f, (uint32_t)n)) { sess_ctl_closed(&sw->S, cs); drops++; } else if (nr(4) == 0) sess_ctl_closed(&sw->S, cs); }
-        int g = sess_data_accept(&sw->S, it); if (g) { CHECK(g >= 2 && g <= NG_MAX, "data slot out of range"); if (!sess_data_first(&sw->S, g, f, (uint32_t)n)) sess_data_closed(&sw->S, g); else if (nr(2)) sess_data_closed(&sw->S, g); }
+        { uint64_t nn = n >= 17 ? rd64(f + 9) : nr(1000); if (nr(3) == 0) sw->S.g1_data = 0; int g = sess_data_attach(&sw->S, nn, it); if (g) { CHECK(g >= 1 && g <= NG_MAX, "data attach index out of range"); if (g >= 2 && nr(2)) sess_data_closed(&sw->S, g); } }
         CHECK(sess_count(&sw->S) <= NG_MAX, "more guests than the maximum");
         cases++;
     }

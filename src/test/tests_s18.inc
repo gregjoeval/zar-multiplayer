@@ -138,7 +138,7 @@ static void s18_checks(void) {
     struct { const char *in; int ok; const char *host; int port; } A[] = {
         { "127.0.0.1", 1, "127.0.0.1", 27015 }, { "127.0.0.1:28015", 1, "127.0.0.1", 28015 }, { "  192.168.1.20:1 ", 1, "192.168.1.20", 1 }, { "my-host.example.com", 1, "my-host.example.com", 27015 },
         { "host_1:65533", 1, "host_1", 65533 }, { "localhost:27015", 1, "localhost", 27015 }, { "10.0.0.1\r\n", 1, "10.0.0.1", 27015 },
-        { "", 0 }, { "   ", 0 }, { NULL, 0 }, { "a b", 0 }, { "127.0.0.1:", 0 }, { "127.0.0.1:0", 0 }, { "127.0.0.1:65534", 0 }, { "127.0.0.1:99999", 0 }, { "127.0.0.1:12ab", 0 }, { "127.0.0.1:-5", 0 },
+        { "", 0 }, { "   ", 0 }, { NULL, 0 }, { "a b", 0 }, { "127.0.0.1:", 0 }, { "127.0.0.1:0", 0 }, { "127.0.0.1:65536", 0 }, { "127.0.0.1:99999", 0 }, { "127.0.0.1:12ab", 0 }, { "127.0.0.1:-5", 0 },
         { "[::1]:27015", 0 }, { "::1", 0 }, { "1:2:3", 0 }, { "256.1.1.1", 0 }, { "1.2.3", 0 }, { "1.2.3.4.5", 0 }, { "0.0.0.0", 0 }, { "1..2.3", 0 }, { ".host", 0 }, { "host.", 0 }, { "ho$t", 0 }, { "ho/st", 0 },
         { "host\x01name", 0 }, { "host\xc3\xa9", 0 }, { "-- coop-join", 0 }, { ":27015", 0 },
     };
@@ -152,9 +152,9 @@ static void s18_checks(void) {
     CHECK(api_key_ok("abc") && api_key_ok("A1!#$%&*+=-_.~") && api_key_ok("x"), "S18 key: ok");
     CHECK(!api_key_ok("") && !api_key_ok(NULL) && !api_key_ok("a b") && !api_key_ok("a\"b") && !api_key_ok("a\tb") && !api_key_ok("a\xc3\xa9"), "S18 key: refused");
     { char k[80]; memset(k, 'k', 64); k[64] = 0; CHECK(api_key_ok(k), "S18 key: 64 ok"); k[64] = 'k'; k[65] = 0; CHECK(!api_key_ok(k), "S18 key: 65 refused"); }
-    CHECK(api_port_ok(1) && api_port_ok(27015) && api_port_ok(65533) && !api_port_ok(0) && !api_port_ok(65534) && !api_port_ok(-1), "S18 ports");
+    CHECK(api_port_ok(1) && api_port_ok(27015) && api_port_ok(65535) && !api_port_ok(0) && !api_port_ok(65536) && !api_port_ok(-1), "S18 ports");
     CHECK(api_screen_ok(4) && api_screen_ok(0) && !api_screen_ok(2) && !api_screen_ok(1) && !api_screen_ok(3) && !api_screen_ok(-1) && !api_screen_ok(5), "S18 screen policy: only the menu-type modes 0 and 4");
-    for (int f = 0; f <= ZF_ENDED_IN_GAME; f++) { CHECK(ap_fail_name(f)[0] && strcmp(ap_fail_name(f), "?"), "S18 fail name %d", f); if (f) CHECK(ap_fail_text(f)[0], "S18 fail text %d", f); }
+    for (int f = 0; f <= ZF_HOST_VERSION; f++) { CHECK(ap_fail_name(f)[0] && strcmp(ap_fail_name(f), "?"), "S18 fail name %d", f); if (f) CHECK(ap_fail_text(f)[0], "S18 fail text %d", f); }
     for (int s = 0; s <= ZS_LEAVING; s++) CHECK(strcmp(ap_state_name(s), "?"), "S18 state name %d", s);
 }
 // ---------------------------------------------------------------- zar.ini merge
@@ -218,7 +218,7 @@ static void s18_tc(void) {
     CHECK(tc_parse("join 10.0.0.2", &c, w, sizeof w) && !c.key[0], "S18 tc join without key");
     CHECK(tc_parse("leave", &c, w, sizeof w) && c.cmd == TC_LEAVE && tc_parse("cancel", &c, w, sizeof w) && c.cmd == TC_CANCEL && tc_parse("state", &c, w, sizeof w) && c.cmd == TC_STATE && tc_parse("ping", &c, w, sizeof w) && c.cmd == TC_PING, "S18 tc simple");
     CHECK(tc_parse("stall", &c, w, sizeof w) && c.cmd == TC_STALL && !c.reset && tc_parse("stall reset", &c, w, sizeof w) && c.reset, "S18 tc stall");
-    const char *bad[] = { "", "   ", "bogus", "host 0", "host 65534", "host 12x", "host key=" "\x01", "join", "join a b c", "leave now", "stall x", "state 1", "host lan lan lan lan lan lan lan lan lan", "join a\x7f", "\xff\xfe" };
+    const char *bad[] = { "", "   ", "bogus", "host 0", "host 65536", "host 12x", "host key=" "\x01", "join", "join a b c", "leave now", "stall x", "state 1", "host lan lan lan lan lan lan lan lan lan", "join a\x7f", "\xff\xfe" };
     for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++) { int ok = tc_parse(bad[i], &c, w, sizeof w); CHECK(!ok && w[0], "S18 tc bad '%s' accepted / no reason", bad[i]); }
     { char big[600]; memset(big, 'a', 500); big[500] = 0; CHECK(!tc_parse(big, &c, w, sizeof w), "S18 tc over-long refused"); char k[200]; strcpy(k, "host key="); memset(k + 9, 'z', 70); k[79] = 0; CHECK(!tc_parse(k, &c, w, sizeof w), "S18 tc key over 64 refused"); }
     CHECK(!tc_parse(NULL, &c, w, sizeof w), "S18 tc NULL");
@@ -244,7 +244,7 @@ static void s18_glog(const char *fmt, ...) { (void)fmt; }
 static ModelSet s18_ms(S18W *w) { ModelSet m = { &w->R, &s18_hio, &s18_S, &s18_p3, &s18_neg, &s18_rx, &s18_gctl, &s18_ntc, &s18_disp, &s18_fz, &s18_fzok }; return m; }
 static ModelCfg s18_mc(const char *key, int role) {
     ModelCfg c; memset(&c, 0, sizeof c); c.role = role; c.key = key; c.relay_logf = s18_rlog; c.io_rr = s18_rr; c.io_rs = s18_rs_; c.io_egx = s18_egx;
-    SessEnv se = { NULL, s18_sc_send, s18_sc_drop, s18_sc_drop, s18_sc_log, NULL, NULL, NULL, NULL }; c.se = se; c.game_port = 28015; c.data_port = 28016; c.notices_on = 1; c.grx_logf = s18_glog; return c; }
+    SessEnv se = { NULL, s18_sc_send, s18_sc_drop, s18_sc_drop, s18_sc_log, NULL, NULL, NULL, NULL }; c.se = se; c.game_port = 28015; c.notices_on = 1; c.grx_logf = s18_glog; return c; }
 static uint64_t s18_fnv(uint64_t h, const void *p, size_t n) { const uint8_t *b = (const uint8_t *)p; for (size_t i = 0; i < n; i++) { h ^= b[i]; h *= 1099511628211ULL; } return h; }
 // A whole host session through the relay: Hello / Where / Rules, G1 and N-1 extra guests, battle Start, commands + seals in random order, one leaver. Returns a hash of everything emitted + the relay's counters.
 static uint64_t s18_scenario(S18W *w, int N, uint64_t seed, int leaver) {

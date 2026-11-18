@@ -132,14 +132,14 @@ static void s19_views(void) {
     ui_init(&u, "17.0"); u.open = 1; s = s19_snap(ZS_JOINED, 2); s19_build(&u, &s, 1280, 720); CHECK(s19_w(&u, W_LEAVE) && s19_w(&u, W_LEAVE)->enabled, "S19 LEAVE is available during a battle");
     ui_init(&u, "17.0"); u.open = 1; s = s19_snap(ZS_HOSTING, 2); s19_build(&u, &s, 1280, 720); CHECK(s19_w(&u, W_STOP) && s19_w(&u, W_STOP)->enabled, "S19 STOP HOSTING is available during a battle");
     // failure texts
-    for (int f = 1; f <= ZF_ENDED_IN_GAME; f++) { const char *t = ui_fail_text(f); CHECK(f == ZF_CANCELLED ? t[0] == 0 : strlen(t) > 10, "S19 fail text %d", f); }
+    for (int f = 1; f <= ZF_HOST_VERSION; f++) { const char *t = ui_fail_text(f); CHECK(f == ZF_CANCELLED ? t[0] == 0 : strlen(t) > 10, "S19 fail text %d", f); }
     { const char *w = "wrong password"; CHECK(strstr(ui_fail_text(ZF_WRONG_KEY), "Wrong password") != NULL && strstr(ui_fail_text(ZF_UNREACHABLE), "Could not reach") != NULL && strstr(ui_fail_text(ZF_FULL), "full") != NULL && strstr(ui_fail_text(ZF_VERSION), "version") != NULL, "S19 plain-words reasons (%s)", w); }
     // failure shown on the join form, fields kept
     ui_init(&u, "17.0"); u.open = 1; u.page = PG_JOIN; uf_set(&u.addr, "1.2.3.4"); uf_set(&u.pass, "pw12345"); s = s19_snap(ZS_FAILED, 4); s.fail = ZF_WRONG_KEY; s19_build(&u, &s, 1280, 720);
     { char t[2500]; s19_alltext(&s19_draw, t, sizeof t); CHECK(u.view == V_JOIN && strstr(t, "Wrong password") && !strcmp(u.addr.t, "1.2.3.4") && !strcmp(u.pass.t, "pw12345") && s19_w(&u, W_DOJOIN)->enabled, "S19 join failure: reason in words, fields kept, retry possible"); }
     // hosting view content
     ui_init(&u, "17.0"); u.open = 1; strcpy(u.host_key, "ABCD2345EFGH"); s = s19_snap(ZS_HOSTING, 4); s19_build(&u, &s, 1280, 720);
-    { char t[3000]; s19_alltext(&s19_draw, t, sizeof t); CHECK(!strstr(t, "192.168.1.20") && !strstr(t, "10.0.0.5") && !strstr(t, "more addresses") && !strstr(t, "public address") && !strstr(t, "INVITE") && strstr(t, "Same network or virtual LAN") && strstr(t, "HostName") && strstr(t, "Guest 2") && strstr(t, "3 players") && strstr(t, "HOST") && strstr(t, "20 ms"), "S19 hosting view text: %s", t);
+    { char t[3000]; s19_alltext(&s19_draw, t, sizeof t); CHECK(!strstr(t, "192.168.1.20") && !strstr(t, "10.0.0.5") && !strstr(t, "more addresses") && !strstr(t, "public address") && !strstr(t, "INVITE") && strstr(t, "Same home network or a virtual-LAN tool") && strstr(t, "HostName") && strstr(t, "Guest 2") && strstr(t, "3 players") && strstr(t, "HOST") && strstr(t, "20 ms"), "S19 hosting view text: %s", t);
       CHECK(s19_w(&u, W_COPYKEY) && s19_w(&u, W_SHOWKEY) && s19_w(&u, W_STOP), "S19 hosting view widgets");
       for (int i = 0; i < u.nw; i++) CHECK(u.w[i].id != 40 && u.w[i].id < 40, "S20 no address / invite widget in the hosting view (id %d)", u.w[i].id);
       CHECK(u.w[0].id != 0 && !s19_w(&u, 24) && !s19_w(&u, 25) && !s19_w(&u, 26), "S20 no address box, DETECT or address COPY"); }
@@ -219,7 +219,7 @@ static void s19_flows(void) {
     Ui u; ZarSnapshot s = s19_snap(ZS_IDLE, 4); UiAct a;
     ui_init(&u, "17.0"); u.open = 1; s19_build(&u, &s, 1280, 720);
     // HOST -> form -> START (this PC only)
-    s19_click(&u, W_HOST); CHECK(u.page == PG_HOST, "S19 HOST opens the host form"); s19_build(&u, &s, 1280, 720); { char t[3000]; s19_alltext(&s19_draw, t, sizeof t); CHECK(u.view == V_HOST_FORM && s19_w(&u, W_START) && !s19_w(&u, W_LAN0) && !s19_w(&u, W_LAN1) && !strstr(t, "This PC only") && !strstr(t, "other PCs") && strstr(t, "27015-27017") && s19_w(&u, W_HPASS) && s19_w(&u, W_HSHOW) && s19_w(&u, W_NEWKEY), "S20 host form: no mode choice, password row, one reachability hint: %s", t); }
+    s19_click(&u, W_HOST); CHECK(u.page == PG_HOST, "S19 HOST opens the host form"); s19_build(&u, &s, 1280, 720); { char t[3000]; s19_alltext(&s19_draw, t, sizeof t); CHECK(u.view == V_HOST_FORM && s19_w(&u, W_START) && !s19_w(&u, W_LAN0) && !s19_w(&u, W_LAN1) && !strstr(t, "This PC only") && !strstr(t, "other PCs") && strstr(t, "forward TCP port 27015") && s19_w(&u, W_HPASS) && s19_w(&u, W_HSHOW) && s19_w(&u, W_NEWKEY), "S20 host form: no mode choice, password row, one reachability hint: %s", t); }
     s19_build(&u, &s, 1280, 720);
     s19_click(&u, W_START); CHECK(ui_pop_act(&u, &a) && a.kind == UA_HOST && a.arg == 1, "S20 START -> UA_HOST always for other PCs");
     s19_click(&u, W_BACK); CHECK(u.page == PG_HOME, "S19 BACK"); s19_build(&u, &s, 1280, 720);

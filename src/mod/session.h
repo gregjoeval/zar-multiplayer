@@ -2,16 +2,17 @@
 // guest-side parser of the host's control frames. Every function here parses UNTRUSTED bytes (a non-loopback listener hears other machines): strict lengths, ranges
 // checked, caps everywhere, no allocation proportional to a wire value. A parser that returns 0 means "malformed: drop the connection".
 //
-// Two connections per extra guest (guest index >= 2):
-//   data link    guest game -> host DLL port (default 27016): [K_X_JOIN preamble sent by the guest DLL before the game's first byte] then the game's own frames
-//   control link guest DLL  -> host DLL port (default 27017): K_P3_HELLO (carries the same nonce + key) -> K_P3_ASSIGN / K_P3_MODE / K_P3_ROSTER ...
-// Guest 1 uses the game's own connection (S1) and only the control link (link 1); the host DLL hands it index 1.
+// Stage 21 (mod 19.0): ONE public port P owned by the mod (see portmux.h); two connections per guest, both to P, told apart by their preamble:
+//   control link guest DLL  -> host P: preamble (control) -> ack -> K_P3_HELLO (key + nonce) -> K_P3_SLOT / K_P3_ASSIGN / K_P3_MODE / K_P3_ROSTER ...   (the key is checked HERE, for every guest)
+//   data link    guest game -> host P: preamble (data, carries the nonce of an authenticated control link) then the game's own frames, untouched
+// Guest 1's data link is handed to the host game (accept substitution, zarhook.c); extra guests' (index >= 2) data links go to the relay (relay.h).
 #ifndef SESSION_H
 #define SESSION_H
 #include "relay.h"
 
 #define KEY_MAX 64
-#define CTL_SLOTS NG_MAX            // control connections: one per guest at most (connection limit = guest maximum)
+#define CTL_UNAUTH_HEADROOM 4       // stage 21: room for control connections that have not yet sent a valid hello (portmux.h caps them at this many)
+#define CTL_SLOTS (NG_MAX + CTL_UNAUTH_HEADROOM)   // control connections: one per guest at most plus the unauthenticated ones (the guest limit itself is enforced by sess_pick_link / the data slots)
 #define XCONN_SLOTS (NG_MAX - 1)    // data connections: extra guests 2..NG_MAX
 #define PRE_TIMEOUT_MS 5000         // a new connection must send its first frame (preamble / hello) within this
 #define PEND_TIMEOUT_MS 15000       // a control hello waiting for its data link (or vice versa)
@@ -40,21 +41,6 @@ static int ctl_parse_hello(const uint8_t *f, uint32_t n, CtlHello *h) {
     h->link = f[1]; h->want = f[2]; h->ok = f[3]; h->tag = rd32(f + 4); h->plan = f[8]; h->nonce = rd64(f + 9); h->keylen = kl; memcpy(h->key, f + 18, kl);
     return 1;
 }
-// ---- wire: data-link preamble (guest DLL -> host DLL) ----
-typedef struct { uint64_t nonce; uint8_t key[KEY_MAX]; size_t keylen; } XJoin;
-static uint32_t xjoin_enc(uint8_t *f, uint64_t nonce, const uint8_t *key, size_t keylen) {
-    if (keylen > KEY_MAX) keylen = KEY_MAX;
-    f[0] = K_X_JOIN; f[1] = 1; wr64(f + 2, nonce); f[10] = (uint8_t)keylen; if (keylen) memcpy(f + 11, key, keylen);
-    return (uint32_t)(11 + keylen);
-}
-static int xjoin_parse(const uint8_t *f, uint32_t n, XJoin *j) {
-    memset(j, 0, sizeof *j);
-    if (n < 11 || f[0] != K_X_JOIN || f[1] != 1) return 0;
-    size_t kl = f[10];
-    if (kl > KEY_MAX || n != 11 + kl) return 0;
-    j->nonce = rd64(f + 2); j->keylen = kl; memcpy(j->key, f + 11, kl);
-    return 1;
-}
 // ---- wire: host -> guest control frames ----
 static uint32_t ctl_enc_assign(uint8_t *f, int idx, int count, int reason) { f[0] = K_P3_ASSIGN; f[1] = 1; f[2] = (uint8_t)idx; f[3] = (uint8_t)count; f[4] = idx ? NG_MAX : (uint8_t)reason; return 5; }
 typedef struct { int idx, count, maxg, reason; } CtlAssign;
@@ -65,7 +51,7 @@ static int ctl_parse_assign(const uint8_t *f, uint32_t n, CtlAssign *a) {
     if (a->idx) { if (f[4] < 1 || f[4] > NG_MAX || a->idx > f[4]) return 0; a->maxg = f[4]; } else a->reason = f[4];
     return 1;
 }
-// K_P3_SLOT (stage 9): the host's answer to a hello with link 0. link 1 = connect the game to the host's game port, 2 = to the DLL data port, 0 = no slot (reason 1 full, 2 wrong key, 3 busy: ask again)
+// K_P3_SLOT (stage 9): the host's answer to a hello with link 0. link 1 = guest 1 (its game's connection reaches the host game), 2 = extra guest (relay), the port is always the one public port (stage 21), 0 = no slot (reason 1 full, 2 wrong key, 3 busy: ask again)
 #define SLOT_FULL 1
 #define SLOT_BADKEY 2
 #define SLOT_BUSY 3
@@ -140,10 +126,11 @@ typedef struct Session {
     struct { int used; int hello; int bound_idx; int pending; uint64_t nonce; int link; int64_t t0; CtlHello h; } c[CTL_SLOTS];   // control links
     int64_t now_ms;
     int s1_up;                                 // the host game's connection to guest 1 (S1) exists (set by the glue)
-    int game_port, data_port;                  // ports told to guests in K_P3_SLOT (set by the glue)
+    int port;                                  // the one public port, told to guests in K_P3_SLOT (set by the glue)
+    int g1_data;                               // stage 21: guest 1's authenticated data connection has been attached (handed to the glue, then to the game); cleared when S1 goes / the control link goes before S1 exists
     int64_t g1_t0;                             // when the current guest-1 link was bound
     unsigned roster_sent_ver; uint8_t roster_last[2 + (NG_MAX + 1) * (2 + NAME_MAX)]; uint32_t roster_last_n;
-    uint64_t n_refused, n_dropped_malformed, n_bad_key;
+    uint64_t n_refused, n_dropped_malformed, n_bad_key, n_bad_nonce;
 } Session;
 #define SLOG(S, ...) do { if ((S)->env.logf) (S)->env.logf((S)->env.ud, __VA_ARGS__); } while (0)
 static void sess_init(Session *S, const SessEnv *env, const uint8_t *key, size_t keylen) {
@@ -167,12 +154,6 @@ static int sess_pick_link(const Session *S, int64_t now_ms, int *reason) {
     if (used >= NG_MAX - 1) { *reason = SLOT_FULL; return 0; }
     return 2;
 }
-// a new data connection arrived: reserve the lowest free guest index (2..NG_MAX); 0 = none free (connection limit) -> caller closes it
-static int sess_data_accept(Session *S, int64_t now_ms) {
-    S->now_ms = now_ms;
-    for (int g = 2; g <= NG_MAX; g++) if (!S->x[g].used) { memset(&S->x[g], 0, sizeof S->x[g]); S->x[g].used = 1; S->x[g].t0 = now_ms; return g; }
-    S->n_refused++; return 0;
-}
 static void sess_send_assign(Session *S, int cs, int idx) {
     uint8_t f[8]; uint32_t n = ctl_enc_assign(f, idx, sess_count(S), 0); S->env.ctl_send(S->env.ud, cs, f, n);
     int fin = S->mode_final, md = S->mode_final ? S->mode_val : 0; if (S->env.mode_for) S->env.mode_for(S->env.ud, idx, &fin, &md);
@@ -187,15 +168,25 @@ static void sess_bind(Session *S, int cs, int idx) {
     SLOG(S, "SESSION: control link %d bound to guest %d (link %d, want=%d verified=%d tag=%08x plan3=%d); %d guest(s) connected", cs, idx, h->link, h->want, h->ok, h->tag, h->plan, sess_count(S));
     sess_send_assign(S, cs, idx);
 }
-// the first frame of an extra guest's data link (the preamble). 1 = ok, 0 = malformed / wrong key: the caller drops the link
-static int sess_data_first(Session *S, int g, const uint8_t *f, uint32_t n) {
-    if (g < 2 || g > NG_MAX || !S->x[g].used || S->x[g].pre_ok) return 0;
-    XJoin j;
-    if (!xjoin_parse(f, n, &j)) { S->n_dropped_malformed++; SLOG(S, "SESSION: data link of guest %d: first frame is not a valid join preamble (kind %u, %u bytes): dropped", g, n ? f[0] : 0, n); return 0; }
-    if (S->keylen && !ct_eq(j.key, j.keylen, S->key, S->keylen)) { S->n_bad_key++; SLOG(S, "SESSION: data link of guest %d presented a wrong/missing session key: dropped", g); return 0; }
-    S->x[g].pre_ok = 1; S->x[g].nonce = j.nonce; S->x[g].t0 = S->now_ms;
-    for (int i = 0; i < CTL_SLOTS; i++) if (S->c[i].used && S->c[i].hello && S->c[i].pending && S->c[i].link == 2 && S->c[i].nonce == j.nonce && !S->x[g].bound) { sess_bind(S, i, g); break; }
-    return 1;
+// stage 21: a data connection whose preamble (portmux.h) carried this nonce. It is bound to the AUTHENTICATED control link that sent the same nonce in its hello (the key was checked there):
+//   link 1 (guest 1): the control link must be bound to index 1, S1 must not exist yet and no data link was attached before -> returns 1 (the glue hands the socket to the game);
+//   link 2 (extra guest): the control link must be waiting for its data link -> the lowest free extra index is reserved and the control link is bound to it -> returns that index (>= 2).
+// 0 = no authenticated control link with that nonce / nothing free: the caller closes the connection (no byte of it reaches the game or the relay).
+static int sess_data_attach(Session *S, uint64_t nonce, int64_t now_ms) {
+    S->now_ms = now_ms;
+    for (int i = 0; i < CTL_SLOTS; i++) {
+        if (!S->c[i].used || !S->c[i].hello || S->c[i].nonce != nonce) continue;
+        if (S->c[i].link == 1) {
+            if (S->c[i].bound_idx != 1 || S->g1_data || S->s1_up) continue;
+            S->g1_data = 1; SLOG(S, "SESSION: guest 1's data connection attached (control link %d)", i); return 1;
+        }
+        if (S->c[i].link == 2) {
+            if (!S->c[i].pending) continue;
+            for (int g = 2; g <= NG_MAX; g++) if (!S->x[g].used) { memset(&S->x[g], 0, sizeof S->x[g]); S->x[g].used = 1; S->x[g].pre_ok = 1; S->x[g].nonce = nonce; S->x[g].t0 = now_ms; sess_bind(S, i, g); return g; }
+            S->n_refused++; return 0;
+        }
+    }
+    S->n_bad_nonce++; return 0;
 }
 static void sess_data_closed(Session *S, int g) {
     if (g < 2 || g > NG_MAX || !S->x[g].used) return;
@@ -211,6 +202,7 @@ static void sess_ctl_closed(Session *S, int cs) {
     if (cs < 0 || cs >= CTL_SLOTS || !S->c[cs].used) return;
     int idx = S->c[cs].bound_idx;
     if (idx >= 2) S->x[idx].bound = 0;
+    if (idx == 1 && !S->s1_up) S->g1_data = 0;
     if (idx && S->env.neg) S->env.neg(S->env.ud, idx, 0, 0, 0, 0, 0);
     if (idx) SLOG(S, "SESSION: control link of guest %d closed", idx);
     memset(&S->c[cs], 0, sizeof S->c[cs]);
@@ -235,8 +227,8 @@ static int sess_ctl_frame(Session *S, int cs, const uint8_t *f, uint32_t n) {
                 return 0;
             }
             h.link = pl;
-            uint8_t a[8]; uint32_t k = ctl_enc_slot(a, pl, sess_count(S), pl == 1 ? S->game_port : S->data_port); S->env.ctl_send(S->env.ud, cs, a, k);
-            SLOG(S, "SLOT: control link %d gets link %d (%s, port %d)", cs, pl, pl == 1 ? "guest 1: the game's own port" : "extra guest: the DLL data port", pl == 1 ? S->game_port : S->data_port);
+            uint8_t a[8]; uint32_t k = ctl_enc_slot(a, pl, sess_count(S), S->port); S->env.ctl_send(S->env.ud, cs, a, k);
+            SLOG(S, "SLOT: control link %d gets link %d (%s, port %d)", cs, pl, pl == 1 ? "guest 1: its game's data connection goes to the host game" : "extra guest: its game's data connection goes to the relay", S->port);
         }
         S->c[cs].hello = 1; S->c[cs].h = h; S->c[cs].nonce = h.nonce; S->c[cs].link = h.link;
         if (h.link == 1) {

@@ -1,4 +1,4 @@
-// ovlgfx.h (stage 19, mod 17.0) - the D3D11 drawing code of the in-game panel. Used by the game DLL (ovlhook.h, on the game's own device, just before Present) and by the offline render harness
+// ovlgfx.h (stage 21, mod 19.0) - the D3D11 drawing code of the in-game panel. Used by the game DLL (ovlhook.h, on the game's own device, just before Present) and by the offline render harness
 // (test\ovl-harness.c, on a window-less WARP device): the SAME code draws both.
 //
 //   * shaders: HLSL text compiled at run time with d3dcompiler_47.dll (the one the game already loaded, else System32's); no precompiled blobs. Any failure -> ovg_init returns 0 with g->err set, nothing is left half-created.

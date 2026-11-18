@@ -4,18 +4,19 @@
 // logf_(), the Win32 API, MinHook types, modcore.h (ROLE_*), cursors.h.
 #ifndef CURHOOK_H
 #define CURHOOK_H
-#define CUR_RVA_VIS 0x655020u       // u8 visible (the handler writes 8 bytes, only the low byte is read)
-#define CUR_RVA_X   0x655024u       // f32 world x
-#define CUR_RVA_Y   0x655028u       // f32 world y
-#define CUR_RVA_NPTR 0x6c7d20u      // partner name: Odin string {u8 *ptr, i64 len}
-#define CUR_RVA_NLEN 0x6c7d28u
-#define CUR_RVA_COL 0x6afc88u       // host colour RGBA f32 x4, guest colour RGBA f32 x4 (config [coop] host_color / guest_color, 0..1)
-#define CUR_RVA_PINGS 0x65503cu     // ping list: 8 entries of 16 bytes {f32 x, f32 y, f32 age, u8 host_flag + 3 pad}
-#define CUR_RVA_PINGN 0x6550c0u     // i64 ping count
-#define CUR_RVA_LIM 0x60eda0u       // f32 1e7: the game's own range limit of cursor / ping coordinates
+#include "gameaddr.h"
+#define CUR_RVA_VIS GA_G_CUR_VIS       // u8 visible (the handler writes 8 bytes, only the low byte is read)
+#define CUR_RVA_X   GA_G_CUR_X       // f32 world x
+#define CUR_RVA_Y   GA_G_CUR_Y       // f32 world y
+#define CUR_RVA_NPTR GA_G_PARTNER_NAME_PTR      // partner name: Odin string {u8 *ptr, i64 len}
+#define CUR_RVA_NLEN GA_G_PARTNER_NAME_LEN
+#define CUR_RVA_COL GA_G_CUR_COLORS       // host colour RGBA f32 x4, guest colour RGBA f32 x4 (config [coop] host_color / guest_color, 0..1)
+#define CUR_RVA_PINGS GA_G_PING_LIST     // ping list: 8 entries of 16 bytes {f32 x, f32 y, f32 age, u8 host_flag + 3 pad}
+#define CUR_RVA_PINGN GA_G_PING_COUNT     // i64 ping count
+#define CUR_RVA_LIM GA_D_CUR_LIMIT       // f32 1e7: the game's own range limit of cursor / ping coordinates
 #define CUR_SITE_N 4
-#define CUR_PING_RVA 0x36484Fu      // stage 11: inside the game's ping ring loop (FUN_140362cd0), after the entry's colour has been loaded (and after movd ecx,xmm6 / pextrd eax,xmm6,1, which MinHook's length decoder cannot copy): shl rax,32 / or rcx,rax (4 + 3 bytes, no branch target inside)
-static const uint32_t g_cur_hook_rva[CUR_SITE_N] = { 0x364153, 0x364523, 0x36F2BC, 0x36F557 };      // A entry, A exit, B entry, B exit
+#define CUR_PING_RVA GA_HK_CUR_PING      // stage 11: inside the game's ping ring loop (FUN_140362cd0), after the entry's colour has been loaded (and after movd ecx,xmm6 / pextrd eax,xmm6,1, which MinHook's length decoder cannot copy): shl rax,32 / or rcx,rax (4 + 3 bytes, no branch target inside)
+static const uint32_t g_cur_hook_rva[CUR_SITE_N] = { GA_HK_CUR_A_ENTRY, GA_HK_CUR_A_EXIT, GA_HK_CUR_B_ENTRY, GA_HK_CUR_B_EXIT };      // A entry, A exit, B entry, B exit
 extern void cur_stub_a_entry(void), cur_stub_a_exit(void), cur_stub_b_entry(void), cur_stub_b_exit(void), cur_stub_p(void);
 unsigned char g_cur_ctx[5][384] __attribute__((aligned(16)));      // saved registers: [0] A entry, [1] A exit, [2] B entry, [3] B exit, [4] ping colour (16 GPR x 8, then 16 XMM x 16; slot 4 = RSP)
 void *g_cur_tramp[5];                                              // MinHook trampolines (the original instructions + jump back), same order, [4] = ping colour hook
@@ -86,8 +87,8 @@ static volatile LONG g_cur_ping_hooked;            // 1 when the ring colour hoo
 
 static uint8_t *cur_p(uint32_t rva) { return g_base + rva; }
 static int cur_game_ok(void) {       // the game's own conditions for showing / accepting the partner's cursor and pings
-    return *(volatile uint8_t *)cur_p(0x6c7ba8) == 2 && *(volatile uint8_t *)cur_p(0x6c7d18) != 0 && *(volatile int64_t *)cur_p(0x6b6ff0) == 2 &&
-           *(volatile int64_t *)cur_p(0x6bdf88) == 0 && *(volatile uint8_t *)cur_p(0x6c82e9) == 0;
+    return *(volatile uint8_t *)cur_p(GA_G_COOP_PHASE) == 2 && *(volatile uint8_t *)cur_p(GA_G_CUR_GATE_A) != 0 && *(volatile int64_t *)cur_p(GA_G_SCREEN_MODE) == 2 &&
+           *(volatile int64_t *)cur_p(GA_G_CUR_GATE_B) == 0 && *(volatile uint8_t *)cur_p(GA_G_CUR_GATE_C) == 0;
 }
 static void cur_nat_read(CurNat *n) {
     n->vis = *(volatile uint8_t *)cur_p(CUR_RVA_VIS); n->x = *(volatile float *)cur_p(CUR_RVA_X); n->y = *(volatile float *)cur_p(CUR_RVA_Y);

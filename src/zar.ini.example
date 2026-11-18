@@ -1,7 +1,7 @@
 ; zar.ini - settings of the co-op mod. This file lives in <game folder>\mods\zar-coop\ (it comes ready-made in the zip; Setup.cmd / Host a session.cmd can also write it). Lines starting with ';' or '#' are comments.
 ; Everything not listed in your zar.ini has the default shown here. Change a setting, save, start the game again.
 
-; role: off | menu | host | guest | steam-observe.   menu = the in-game CO-OP MOD panel (version 17; since 18 hosting from the panel always accepts other PCs and the host only sets the password): choose HOST or JOIN inside the game. off = the mod does NOTHING (the game runs exactly as if it were not installed).  (default: off)
+; role: off | menu | host | guest | steam-observe.   menu = the in-game CO-OP MOD panel (version 17; since 18 hosting from the panel always accepts other PCs and the host only sets the password; 19: ONE port, and the password now protects every seat, the first guest included): choose HOST or JOIN inside the game. off = the mod does NOTHING (the game runs exactly as if it were not installed).  (default: off)
 ;   host  = you host the co-op game; guests connect to your PC.
 ;   guest = you join a host: set host = (and key =) below.
 ;   steam-observe = test mode (version 12): the game runs exactly as normal (use its own Invite Friend / Steam co-op); the mod only writes a log of what the game and Steam do
@@ -12,19 +12,17 @@ role = off
 ; guest only: the address of the host PC (IP address or name, without a port). Default: 127.0.0.1 (this PC)
 ;host = 192.168.1.20
 
-; host only: who may connect to the mod's two extra listeners. 127.0.0.1 = this PC only (nobody on the network). 0.0.0.0 = other PCs may connect: then set a key.
+; host only: who may connect to the mod's ONE public port (game_port). 127.0.0.1 = this PC only (nobody on the network). 0.0.0.0 = other PCs may connect: then set a key. (The game's own listener always stays on 127.0.0.1, on an internal port.)
 ;bind = 127.0.0.1
 
-; shared key (max 64 characters, no spaces). If the host sets one, every guest needs the same. It is a door lock, NOT encryption (it is sent as plain text).
+; shared key (max 64 characters, no spaces). If the host sets one, every guest needs the same; since version 19 EVERY guest is checked against it, the first one included, before anything reaches the game. It is a door lock, NOT encryption (it is sent as plain text).
 ;key = my-secret
 
-; ports (TCP). Everybody must use the same values. The host PC must be reachable on all three.
-; game_port = the game's own co-op port. data_port = extra guests (2..7). control_port = the mod's handshake. Defaults:
+; port (TCP). Everybody must use the same value. Since version 19 a session needs ONE port: the host PC must be reachable on game_port and on nothing else (data_port and control_port of version 18 and
+; earlier no longer exist: if they are still in your zar.ini they are ignored, with one line in the log). Everyone in a session needs version 19: older versions cannot join, and cannot be joined.
 ;game_port = 27015
-;data_port = 27016
-;control_port = 27017
 
-; guest only: before joining, the mod makes ONE short check (at most 1.5 seconds) whether the host answers on its control port. If it does not, the game starts as a normal solo game (no join attempt;
+; guest only: before joining, the mod makes ONE short check (at most 1.5 seconds) whether something answers on game_port that speaks this mod's protocol. If not (nothing there, or an older mod version), the game starts as a normal solo game (no join attempt;
 ; the window title says "host not reachable - playing solo"). Restart the game once the host is up. solo_fallback = 0 turns the check off (always try to join, as version 12 did).
 ;solo_fallback = 1
 
@@ -55,7 +53,7 @@ role = off
 ; where the logs go (relative to this folder). Default: logs. At most 12 log files / 40 MB are kept (oldest deleted at start).
 ;log_dir = logs
 
-; developer override: link = 1 or 2 forces "guest 1 (game port)" / "extra guest (data port)" instead of letting the host decide (default: auto).
+; developer override: link = 1 or 2 forces "guest 1" / "extra guest" instead of letting the host decide (default: auto). Not for normal use: both kinds of guest connect to the same one port.
 ;link = auto
 
 ; role = menu (version 16, for the in-game menu): the mod starts idle, with no session and no network use; hosting / joining / leaving is started at run time (internal API zarapi.h). Remembers last_host and key here.

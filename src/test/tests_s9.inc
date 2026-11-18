@@ -20,15 +20,13 @@ static int sg_join(SW *s, SGuest *gu, uint64_t nonce, const char *key, int64_t n
     sg_read(s, gu, cs);
     if (!ok) { sess_ctl_closed(&s->S, cs); CHECK(gu->link == 0 && gu->reason >= 1 && gu->reason <= 3, "a refused hello must carry a refusal reason (got link %d reason %d)", gu->link, gu->reason); return 0; }
     CHECK(gu->link == 1 || gu->link == 2, "slot link %d", gu->link);
-    CHECK(gu->port == (gu->link == 1 ? s->S.game_port : s->S.data_port), "slot port %d for link %d", gu->port, gu->link);
+    CHECK(gu->port == s->S.port, "slot port %d for link %d (the one public port %d)", gu->port, gu->link, s->S.port);
     if (gu->link == 1) { CHECK(gu->idx == 1, "link 1 must bind guest 1 at once (idx %d)", gu->idx); return 1; }
-    int g = sess_data_accept(&s->S, now); CHECK(g >= 2, "data slot for link 2");
-    uint8_t x[100]; uint32_t xn = xjoin_enc(x, nonce, (const uint8_t *)key, key ? strlen(key) : 0);
-    CHECK(sess_data_first(&s->S, g, x, xn), "preamble accepted");
+    int g = sess_data_attach(&s->S, nonce, now); CHECK(g >= 2, "data attach for link 2 (nonce bound to the authenticated control link)");
     int pl = gu->link, pp = gu->port; sg_read(s, gu, cs); gu->link = pl; gu->port = pp; CHECK(gu->idx == g && g >= 2, "extra guest bound idx %d (data slot %d)", gu->idx, g); gu->g = g; return 1;
 }
 static void t_s9_slot(void) {
-    SW *s = sw_new("k3y"); s->S.game_port = 27015; s->S.data_port = 27016; SGuest gu[NG_MAX + 2]; int64_t now = 1000;
+    SW *s = sw_new("k3y"); s->S.port = 27015; SGuest gu[NG_MAX + 2]; int64_t now = 1000;
     // empty host: first guest = link 1; before its game connects (s1 not up) the next one is told to retry
     CHECK(sg_join(s, &gu[0], 1, "k3y", now) && gu[0].link == 1 && gu[0].idx == 1, "first guest must get link 1");
     CHECK(!sg_join(s, &gu[1], 2, "k3y", now + 10) && gu[1].reason == SLOT_BUSY, "second guest while guest 1's game is not connected: busy (reason %d)", gu[1].reason);
@@ -45,31 +43,31 @@ static void t_s9_slot(void) {
     s->S.s1_up = 1; sess_data_closed(&s->S, 4);
     SGuest re; CHECK(sg_join(s, &re, 124, "k3y", now + 60) && re.link == 2 && re.idx == 4, "freed extra slot 4 reused (got %d)", re.idx);
     // wrong / missing key -> refused with reason 'bad key' (explicit text for the player)
-    free(s); s = sw_new("k3y"); s->S.game_port = 27015; s->S.data_port = 27016;
+    free(s); s = sw_new("k3y"); s->S.port = 27015;
     SGuest bad; CHECK(!sg_join(s, &bad, 5, "nope", now + 70) && bad.reason == SLOT_BADKEY, "wrong key: reason %d", bad.reason);
     CHECK(!sg_join(s, &bad, 6, NULL, now + 71) && bad.reason == SLOT_BADKEY, "missing key: reason %d", bad.reason);
     free(s);
     // a guest-1 reservation whose game never connects stops blocking the others after G1_WAIT_MS
-    s = sw_new(NULL); s->S.game_port = 1; s->S.data_port = 2;
+    s = sw_new(NULL); s->S.port = 1;
     CHECK(sg_join(s, &gu[0], 1, NULL, 0) && gu[0].link == 1, "g1 reserved");
     CHECK(!sg_join(s, &gu[1], 2, NULL, G1_WAIT_MS - 1) && gu[1].reason == SLOT_BUSY, "still busy just before the wait ends");
     CHECK(sg_join(s, &gu[1], 3, NULL, G1_WAIT_MS + 1) && gu[1].link == 2, "stuck guest-1 reservation no longer holds the others up");
     free(s);
     // explicit links (development override / old behaviour) still work next to auto guests; a second explicit guest-1 is still refused
-    s = sw_new(NULL); s->S.game_port = 27015; s->S.data_port = 27016;
+    s = sw_new(NULL); s->S.port = 27015;
     { uint8_t f[100]; uint32_t n = ctl_enc_hello(f, 1, 1, 1, 0x1234, 1, 0, NULL, 0); int c1 = sess_ctl_accept(&s->S, 0); CHECK(sess_ctl_frame(&s->S, c1, f, n), "explicit g1"); int c2 = sess_ctl_accept(&s->S, 0); CHECK(!sess_ctl_frame(&s->S, c2, f, n), "explicit second g1 refused"); sess_ctl_closed(&s->S, c2); }
     s->S.s1_up = 1; CHECK(sg_join(s, &gu[1], 9, NULL, 5) && gu[1].link == 2 && gu[1].idx == 2, "auto guest next to an explicit guest 1");
     free(s);
     // the host game's guest-1 connection exists but no guest-1 control link is bound (a guest-1 without this mod / dropped control link): the next auto guest is an extra guest
-    s = sw_new(NULL); s->S.game_port = 1; s->S.data_port = 2; s->S.s1_up = 1;
+    s = sw_new(NULL); s->S.port = 1; s->S.s1_up = 1;
     CHECK(sg_join(s, &gu[0], 1, NULL, 0) && gu[0].link == 2 && gu[0].idx == 2, "S1 up without a guest-1 control link: link 2 (got link %d idx %d)", gu[0].link, gu[0].idx);
     // no guest 1 at all: the extra slots (NG_MAX-1) fill up, the next one is told "full"
-    free(s); s = sw_new(NULL); s->S.game_port = 1; s->S.data_port = 2; s->S.s1_up = 1;
+    free(s); s = sw_new(NULL); s->S.port = 1; s->S.s1_up = 1;
     for (int k = 0; k < NG_MAX - 1; k++) CHECK(sg_join(s, &gu[k], 50 + (uint64_t)k, NULL, 0) && gu[k].idx == 2 + k, "extra guest %d without guest 1", k);
     CHECK(!sg_join(s, &gu[NG_MAX], 99, NULL, 0) && gu[NG_MAX].reason == SLOT_FULL, "all extra slots used: full (reason %d)", gu[NG_MAX].reason); free(s);
     // random join / leave / s1 sequences: invariants (link 1 <=> index 1, unique indices, never two guest-1 links, counts consistent)
     for (int run = 0; run < 400; run++) {
-        s = sw_new(run & 1 ? "kk" : NULL); s->S.game_port = 5; s->S.data_port = 6; SGuest act[NG_MAX + 1]; memset(act, 0, sizeof act); int live[NG_MAX + 1] = { 0 }; int64_t t = 0; uint64_t nonce = 1;
+        s = sw_new(run & 1 ? "kk" : NULL); s->S.port = 5; SGuest act[NG_MAX + 1]; memset(act, 0, sizeof act); int live[NG_MAX + 1] = { 0 }; int64_t t = 0; uint64_t nonce = 1;
         for (int step = 0; step < 60; step++) {
             t += (int64_t)nr(3000); int op = (int)nr(10);
             if (op < 6) {
@@ -120,14 +118,14 @@ static void t_s9_cfg(void) {
     modcfg_load(&c, NULL, envstub, NULL, 0);
     CHECK(c.role_id == ROLE_OFF && c.role_known, "no zar.ini: role off");
     CHECK(c.pool3 && c.plan3 && c.barfix && c.strict && !c.no_merge && !c.debug && c.link == 0, "defaults: pool3/plan3/barfix on, strict on, debug off, link auto");
-    CHECK(c.data_port == 27016 && c.ctl_port == 27017 && c.game_port == 27015 && !strcmp(c.bind, "127.0.0.1") && !strcmp(c.host, "127.0.0.1") && !c.key[0], "default ports / bind / host");
+    CHECK(!c.legacy_ports && c.game_port == 27015 && !strcmp(c.bind, "127.0.0.1") && !strcmp(c.host, "127.0.0.1") && !c.key[0], "default ports / bind / host");
     modcfg_load(&c, "", envstub, NULL, 0); CHECK(c.role_id == ROLE_OFF, "empty file: off");
     modcfg_load(&c, "; role = host\n# role = host\n", envstub, NULL, 0); CHECK(c.role_id == ROLE_OFF, "commented role: off");
     modcfg_load(&c, "role = host\r\nbind = 0.0.0.0\r\nkey = \"abc-123\"\r\n[x]\r\ndata_port = 30000\r\n", envstub, NULL, 0);
-    CHECK(c.role_id == ROLE_HOST && !strcmp(c.bind, "0.0.0.0") && !strcmp(c.key, "abc-123") && c.data_port == 30000 && c.pool3 && c.plan3, "host ini (CRLF, quoted key, section line ignored)");
+    CHECK(c.role_id == ROLE_HOST && !strcmp(c.bind, "0.0.0.0") && !strcmp(c.key, "abc-123") && c.legacy_ports && c.game_port == 27015 && c.pool3 && c.plan3, "host ini (CRLF, quoted key, section line ignored; a legacy data_port is only noted)");
     modcfg_load(&c, "ROLE=Guest\nhost=10.1.2.3\n", envstub, NULL, 0); CHECK(c.role_id == ROLE_GUEST && !strcmp(c.host, "10.1.2.3") && !strcmp(c.src[1], "ini"), "guest ini, case-insensitive");
     modcfg_load(&c, "role = banana\n", envstub, NULL, 0); CHECK(c.role_id == ROLE_OFF && !c.role_known, "unknown role = off, flagged");
-    modcfg_load(&c, "role = host\ndata_port = 99999\ncontrol_port = abc\n", envstub, NULL, 0); CHECK(c.data_port == 27016 && c.ctl_port == 27017, "bad ports fall back to defaults");
+    modcfg_load(&c, "role = host\ndata_port = 99999\ncontrol_port = abc\n", envstub, NULL, 0); CHECK(c.legacy_ports && c.game_port == 27015, "legacy ports are ignored (noted only)");
     modcfg_load(&c, "role = guest\npool3 = 0\nplan3 = 0\nbarfix = 0\ndebug = 1\nlink = 2\n", envstub, NULL, 0); CHECK(!c.pool3 && !c.plan3 && !c.barfix && c.debug && c.link == 2, "flags from ini");
     g_envtab[0][0] = "ZAR_ROLE"; g_envtab[0][1] = "guest"; g_envtab[1][0] = "ZAR_DEBUG"; g_envtab[1][1] = "1"; g_envtab[2][0] = "ZAR_LINK"; g_envtab[2][1] = "1"; g_nenv = 3;
     modcfg_load(&c, "role = off\ndebug = 0\n", envstub, NULL, 0); CHECK(c.role_id == ROLE_GUEST && c.debug && c.link == 1 && !strcmp(c.src[0], "env"), "environment overrides the file");

@@ -11,18 +11,19 @@
 #define RUNTIME_H
 #include "modelreset.h"
 
-#define RVA_HOST_START 0x28F690u     // coop host start: void (i64 port, Ctx*)       - calls coop_leave, binds 0.0.0.0:port, listens, phase 1 (Waiting) / side 0 (Host)
-#define RVA_JOIN_TCP 0x2916E0u       // coop join:       void (string* "host:port", Ctx*) - calls coop_leave, side 1 (Guest), BLOCKING dial, phase 2 (Connected), queues the Hello
-#define RVA_LEAVE 0x293400u          // coop leave:      void (Ctx*)                      - returns at once when phase == 0; else Bye, closes the link, zeroes the 0xA30-byte co-op block at 0x6C7BA8
-#define G_PHASE_RVA 0x6c7ba8u        // byte: 0 none, 1 waiting (host), 2 connected
-#define G_SIDE_RVA 0x6c7ba9u         // byte: 0 host, 1 guest
-#define G_LINKST_RVA 0x6c7bb1u       // byte: 1 waiting, 2 up, 3 down
+#include "gameaddr.h"
+#define RVA_HOST_START GA_FN_COOP_HOST_START     // coop host start: void (i64 port, Ctx*)       - calls coop_leave, binds 0.0.0.0:port, listens, phase 1 (Waiting) / side 0 (Host)
+#define RVA_JOIN_TCP GA_FN_COOP_JOIN       // coop join:       void (string* "host:port", Ctx*) - calls coop_leave, side 1 (Guest), BLOCKING dial, phase 2 (Connected), queues the Hello
+#define RVA_LEAVE GA_FN_COOP_LEAVE          // coop leave:      void (Ctx*)                      - returns at once when phase == 0; else Bye, closes the link, zeroes the 0xA30-byte co-op block at 0x6C7BA8
+#define G_PHASE_RVA GA_G_COOP_PHASE        // byte: 0 none, 1 waiting (host), 2 connected
+#define G_SIDE_RVA GA_G_COOP_SIDE         // byte: 0 host, 1 guest
+#define G_LINKST_RVA GA_G_LINK_STATE       // byte: 1 waiting, 2 up, 3 down
 // exact bytes of the three routines (FNV-64 of the file's windows of game-copy\zombies-arent-real.exe, computed offline; analysis\evidence\dis-*.txt): a different build => the API refuses (version differs)
 static const P3Win g_apiwins[] = {
-    { "coop host start 0x28F690 (whole success path)", RVA_HOST_START, 0x350, 0xABAA457B6F8E5B1FULL },
-    { "coop join 0x2916E0 (whole main path)", RVA_JOIN_TCP, 0x30C, 0xD02B114E2856C621ULL },
-    { "coop leave 0x293400 (entry: phase test, log, status line)", RVA_LEAVE, 0xA0, 0x85094020EE8AFD48ULL },
-    { "coop leave 0x293400 (state reset: memset of the co-op block)", 0x293C00, 0x80, 0xB5A8DE9E3DCF61B1ULL },
+    { "coop host start 0x28F690 (whole success path)", RVA_HOST_START, GA_WIN_API_HOST_START_LEN, GA_WIN_API_HOST_START_FNV },
+    { "coop join 0x2916E0 (whole main path)", RVA_JOIN_TCP, GA_WIN_API_JOIN_LEN, GA_WIN_API_JOIN_FNV },
+    { "coop leave 0x293400 (entry: phase test, log, status line)", RVA_LEAVE, GA_WIN_API_LEAVE_ENTRY_LEN, GA_WIN_API_LEAVE_ENTRY_FNV },
+    { "coop leave 0x293400 (state reset: memset of the co-op block)", GA_WIN_API_LEAVE_RESET, GA_WIN_API_LEAVE_RESET_LEN, GA_WIN_API_LEAVE_RESET_FNV },
 };
 static int api_verify(char *why, size_t wn) {
     for (unsigned i = 0; i < sizeof g_apiwins / sizeof *g_apiwins; i++) {
@@ -199,7 +200,7 @@ static void rt_reset_state(int role, const char *key) {
     ModelCfg mc; memset(&mc, 0, sizeof mc);
     mc.role = role; mc.key = key; mc.relay_logf = relay_log; mc.io_rr = s1_real_recv; mc.io_rs = s1_real_send; mc.io_egx = gx_emit;
     { SessEnv se = { NULL, sc_send, sc_drop, sc_data_drop, sc_log, sc_pool_hash, sc_neg, sc_mode_for, sc_cur_up }; mc.se = se; }
-    mc.game_port = g_cfg.game_port; mc.data_port = g_cfg.data_port; mc.notices_on = g_msg_tr_ok && g_cfg.messages && (role == ROLE_HOST || role == ROLE_GUEST); mc.cursor_selftest = g_cur_selftest;
+    mc.game_port = g_cfg.game_port; mc.notices_on = g_msg_tr_ok && g_cfg.messages && (role == ROLE_HOST || role == ROLE_GUEST); mc.cursor_selftest = g_cur_selftest;
     mc.grx_logf = logf_; mc.grx_dumpf = (g_plan3_flag ? grx_dump_cb : NULL); mc.gctl_cur_cb = (g_cur_cfg ? cur_display_cb : NULL);
     // models + OS-level host state, all under the relay lock (the worker threads are stopped when this runs, but the game's main thread may still call the S1 hooks)
     EnterCriticalSection(&g_rcs);
@@ -208,7 +209,8 @@ static void rt_reset_state(int role, const char *key) {
     LeaveCriticalSection(&g_cur_cs); LeaveCriticalSection(&g_ntc_cs);
     g_s1 = INVALID_SOCKET; g_hio_fault = 0;
     for (int g = 0; g <= NG_MAX; g++) { rb_free(&g_x[g].out); rb_free(&g_x[g].held); rb_free(&g_x[g].pre.b); memset(&g_x[g], 0, sizeof g_x[g]); g_x[g].s = INVALID_SOCKET; }
-    for (int i = 0; i < CTL_SLOTS; i++) { rb_free(&g_ctl[i].in.b); memset(&g_ctl[i], 0, sizeof g_ctl[i]); g_ctl[i].s = INVALID_SOCKET; rb_free(&g_cpend[i]); }
+    for (int i = 0; i < CTL_SLOTS; i++) { rb_free(&g_ctl[i].in.b); memset(&g_ctl[i], 0, sizeof g_ctl[i]); rb_free(&g_cpend[i]); }
+    ctl_slots_init(); g_g1_ready = INVALID_SOCKET; g_n_loc_refused = 0; InterlockedExchange(&g_game_lport, 0); InterlockedExchange(&g_front_up, 0);
     LeaveCriticalSection(&g_rcs);
     // guest side + negotiation / latch state
     g_rxsock = INVALID_SOCKET; g_pre_sent = 0; g_recv_pending_eof = g_recv_pending_err = 0; g_nprobed = 0; memset(g_probed, 0, sizeof g_probed);
@@ -272,10 +274,10 @@ static int rt_install_once(char *why, size_t wn) {
 static void rt_session_begin(int role, const char *key, const char *host_ip, int game_port, int lan) {
     EnterCriticalSection(&g_api_cs); snprintf(g_sess_key, sizeof g_sess_key, "%s", key ? key : ""); LeaveCriticalSection(&g_api_cs);
     strncpy(g_cfg.key, key ? key : "", KEY_MAX); g_cfg.key[KEY_MAX] = 0; strncpy(g_logkey, g_cfg.key, KEY_MAX); g_logkey[KEY_MAX] = 0;
-    g_cfg.game_port = game_port; g_cfg.data_port = game_port + 1; g_cfg.ctl_port = game_port + 2; g_cfg.join_port = 0; g_cfg.join_host[0] = 0; g_cfg.link = 0;
+    g_cfg.game_port = game_port; g_cfg.join_port = 0; g_cfg.join_host[0] = 0; g_cfg.link = 0;
     if (host_ip) snprintf(g_cfg.host, sizeof g_cfg.host, "%s", host_ip);
     if (role == ROLE_HOST) { g_cfg.bind_addr = lan ? 0ul : (127ul | 1ul << 24); strcpy(g_cfg.bind, lan ? "0.0.0.0" : "127.0.0.1"); g_cfg.bind_loopback = !lan; }
-    InterlockedExchange(&g_game_bind_lo, role == ROLE_HOST && !lan); InterlockedExchange(&g_bounded_dial, role == ROLE_GUEST);
+    InterlockedExchange(&g_game_bind_lo, role == ROLE_HOST); InterlockedExchange(&g_bounded_dial, role == ROLE_GUEST);       // stage 21: the game's own listener is ALWAYS moved to 127.0.0.1 (the mod's front door is the only public listener)
     g_nonce = rand64();
     rt_reset_state(role, g_cfg.key);
     if (role == ROLE_HOST) {
@@ -342,15 +344,13 @@ static void rt_run_host(int port, int lan, const char *key) {
     if (!rt_install_once(why, sizeof why)) { rt_set_fail(ZF_INTERNAL, why); return; }
     if (g_rt_leaked) { rt_set_fail(ZF_INTERNAL, "an earlier session thread is still stuck: restart the game"); return; }
     rt_session_begin(ROLE_HOST, key, NULL, port, lan);
-    logf_("API: host requested: game port %d, data port %d, control port %d, %s", port, g_cfg.data_port, g_cfg.ctl_port, lan ? "other PCs may connect (listeners on 0.0.0.0)" : "this PC only (listeners on 127.0.0.1)");
-    if (lan) logf_("*** WARNING *** the DLL listeners bind to 0.0.0.0: they are reachable from other machines and parse bytes from them. A session key is set (guests must present it; it is sent unencrypted, so it keeps strangers out but does not stop eavesdropping).");
-    SOCKET Ld = listen_on("DLL data listener (extra guests)", g_cfg.data_port), Lc = listen_on("DLL control listener", g_cfg.ctl_port);
-    if (Ld == INVALID_SOCKET || Lc == INVALID_SOCKET) {
-        if (Ld != INVALID_SOCKET) o_closesocket(Ld); if (Lc != INVALID_SOCKET) o_closesocket(Lc);
-        char d[100]; snprintf(d, sizeof d, "cannot listen on port %d (data) / %d (control)", g_cfg.data_port, g_cfg.ctl_port); rt_set_fail(ZF_LISTEN, d); return;
-    }
-    g_thr[0] = CreateThread(NULL, 0, x_worker, (LPVOID)(uintptr_t)Ld, 0, NULL); g_thr[1] = CreateThread(NULL, 0, ctl_host_thread, (LPVOID)(uintptr_t)Lc, 0, NULL); g_nthr = 2;
-    if (!g_thr[0] || !g_thr[1]) { rt_set_fail(ZF_INTERNAL, "could not start the relay threads"); return; }
+    logf_("API: host requested: ONE port %d (the only one to forward), %s", port, lan ? "other PCs may connect (public listener on 0.0.0.0; the game's own listener stays on 127.0.0.1)" : "this PC only (public listener on 127.0.0.1)");
+    if (lan) logf_("*** WARNING *** the public listener binds to 0.0.0.0:%d: it is reachable from other machines and parses bytes from them (only this one port; the game's own listener stays on 127.0.0.1). A session key is set (every guest, the first included, must present it; it is sent unencrypted, so it keeps strangers out but does not stop eavesdropping).", port);
+    SOCKET Lp = listen_on("DLL public listener (one port)", g_cfg.game_port);
+    if (Lp == INVALID_SOCKET) { char d[100]; snprintf(d, sizeof d, "cannot listen on port %d", g_cfg.game_port); rt_set_fail(ZF_LISTEN, d); return; }
+    ctl_slots_init();
+    g_thr[0] = CreateThread(NULL, 0, x_worker, NULL, 0, NULL); g_thr[1] = CreateThread(NULL, 0, ctl_host_thread, NULL, 0, NULL); g_thr[2] = CreateThread(NULL, 0, front_thread, (LPVOID)(uintptr_t)Lp, 0, NULL); g_nthr = 3;
+    if (!g_thr[0] || !g_thr[1] || !g_thr[2]) { rt_set_fail(ZF_INTERNAL, "could not start the relay threads"); return; }
     if (rt_leaving()) return;
     int r = rt_mt_call(MTA_HOST, port, NULL, 1);
     if (r != 1) { rt_set_fail(r < 0 ? ZF_CANCELLED : ZF_INTERNAL, r < 0 ? "cancelled" : "the game's main thread did not run the host start"); return; }
@@ -378,7 +378,7 @@ static void rt_run_join(const char *addr, const char *key) {
     if (!rt_install_once(why, sizeof why)) { rt_set_fail(ZF_INTERNAL, why); return; }
     if (g_rt_leaked) { rt_set_fail(ZF_INTERNAL, "an earlier session thread is still stuck: restart the game"); return; }
     rt_session_begin(ROLE_GUEST, key, ipstr, port, 0);
-    logf_("API: join requested: host %s (as %s), game port %d, control port %d", host, ipstr, port, g_cfg.ctl_port);
+    logf_("API: join requested: host %s (as %s), port %d (control and game connections both go there)", host, ipstr, port);
     EnterCriticalSection(&g_api_cs); snprintf(g_peer, sizeof g_peer, "%s", addr); LeaveCriticalSection(&g_api_cs);
     ULONGLONG t0 = GetTickCount64();
     g_thr[0] = CreateThread(NULL, 0, ctl_guest_thread, NULL, 0, NULL); g_nthr = 1; if (!g_thr[0]) { rt_set_fail(ZF_INTERNAL, "could not start the control thread"); return; }
@@ -386,10 +386,10 @@ static void rt_run_join(const char *addr, const char *key) {
     for (;;) {
         JDec d = join_hs_decide((int)(GetTickCount64() - t0), (int)InterlockedCompareExchange(&g_slot_state, 0, 0), (int)InterlockedCompareExchange(&g_slot_reason, 0, 0), (int)InterlockedCompareExchange(&g_slot_busy_seen, 0, 0), rt_leaving());
         if (d.d == JD_GO) break;
-        if (d.d == JD_FAIL) { char w[120]; snprintf(w, sizeof w, "control handshake with %s:%d: %s", ipstr, g_cfg.ctl_port, ap_fail_name(d.fail)); rt_set_fail(d.fail, w); return; }
+        if (d.d == JD_FAIL) { char w[120]; snprintf(w, sizeof w, "control handshake with %s:%d: %s", ipstr, port, ap_fail_name(d.fail)); rt_set_fail(d.fail, w); return; }
         Sleep(20);
     }
-    logf_("API: the host answered on its control port (%d ms): slot received, now the game's own join", (int)(GetTickCount64() - t0));
+    logf_("API: the host answered on its port (%d ms): slot received, now the game's own join", (int)(GetTickCount64() - t0));
     // 2. the game's own join, on the main thread (the dial is bounded by h_connect; the slot answer is already here, so steer_connect does not wait)
     char gaddr[40]; snprintf(gaddr, sizeof gaddr, "%s:%d", ipstr, port);
     int r = rt_mt_call(MTA_JOIN, port, gaddr, 1);
@@ -509,7 +509,7 @@ void zar_state(ZarSnapshot *o) {
     if (g_sm.st == AS_FAILED) { snprintf(o->err, sizeof o->err, "%s%s%s", ap_fail_text(g_sm.fail), g_fail_detail[0] ? " (" : "", g_fail_detail[0] ? g_fail_detail : ""); if (g_fail_detail[0]) strncat(o->err, ")", sizeof o->err - strlen(o->err) - 1); }
     else if (!o->ready) snprintf(o->err, sizeof o->err, "%s", ap_fail_text(InterlockedCompareExchange(&g_dormant, 1, 1) ? ZF_VERSION : ZF_NOT_MENU));
     else snprintf(o->err, sizeof o->err, "%s", g_last_refusal);
-    o->my_index = g_sm.my_index; o->game_port = g_sess_port; o->data_port = g_cfg.data_port; o->ctl_port = g_cfg.ctl_port; o->lan = g_sess_lan; snprintf(o->peer, sizeof o->peer, "%s", g_peer); o->has_key = g_sess_key[0] != 0;
+    o->my_index = g_sm.my_index; o->game_port = g_sess_port; o->lan = g_sess_lan; snprintf(o->peer, sizeof o->peer, "%s", g_peer); o->has_key = g_sess_key[0] != 0;
     o->n_cand = g_sm.st == AS_HOSTING ? g_n_cand : 0; for (int i = 0; i < o->n_cand; i++) snprintf(o->cand[i], sizeof o->cand[i], "%s", g_cand[i]);
     o->saved_has_key = g_saved_key[0] != 0; snprintf(o->saved_last_host, sizeof o->saved_last_host, "%s", g_saved_last_host);
     int idle = ap_idle(&g_sm); LeaveCriticalSection(&g_api_cs);

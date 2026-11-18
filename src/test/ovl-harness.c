@@ -84,7 +84,7 @@ static const View VIEWS[] = {
     { "16-joined", ZS_JOINED, PG_JOIN, 1, 4, 0, 0, 0, NULL }, { "17-joined-in-battle", ZS_JOINED, PG_JOIN, 1, 2, 0, 0, 0, NULL }, { "18-host-gone", ZS_FAILED, PG_HOME, 1, 4, ZF_HOST_GONE, 0, 0, NULL }, { "19-leaving", ZS_LEAVING, PG_HOME, 1, 4, 0, 0, 0, NULL },
 };
 static void setup_ui(Ui *u, const View *v) {
-    ui_init(u, "18.0"); u->hotkey = 'O'; u->hotmods = UM_CTRL | UM_SHIFT; u->open = v->open; u->page = v->page; u->host_lan = v->lan; u->show_j = u->show_h = u->show_k = v->show;
+    ui_init(u, "19.0"); u->hotkey = 'O'; u->hotmods = UM_CTRL | UM_SHIFT; u->open = v->open; u->page = v->page; u->host_lan = v->lan; u->show_j = u->show_h = u->show_k = v->show;
     uf_set(&u->addr, "192.168.1.20:27015"); uf_set(&u->pass, "ABCD2345EFGH"); uf_set(&u->hpass, "ABCD2345EFGH"); strcpy(u->host_key, "ABCD2345EFGH"); if (v->msg) ui_msg(u, UC_OK, 1000, "%s", v->msg);
     if (v->state == ZS_JOINED && v->mode == 2) {} if (v->open && u->page == PG_JOIN) u->focus = W_PASS;
 }

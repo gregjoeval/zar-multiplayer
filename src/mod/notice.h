@@ -35,7 +35,7 @@
 #define NTC_LAT_FRESH_MS 6000    // a latency table older than this is treated as unknown
 
 enum { NK_JOIN = 1, NK_LEAVE, NK_SELF, NK_FAIL };
-enum { NF_SOLO = 1, NF_BADKEY, NF_FULL, NF_GONE };
+enum { NF_SOLO = 1, NF_BADKEY, NF_FULL, NF_GONE, NF_INCOMPAT, NF_HOSTVER };
 #define NI_MAX 8
 typedef struct {
     int kind, fail, n, self_idx; int idx[NI_MAX]; char nm[NI_MAX][NTC_NAME + 1]; int64_t t_enq, ready;
@@ -207,7 +207,7 @@ static void ntc_state(Ntc *E, int st, int64_t now) {
     if (!E->enabled || st == E->last_state) return;          // (while disabled nothing is remembered: the state is "entered" for the first time once the messages are installed)
     E->last_state = st;
     int f = 0;
-    if (st == ST_G_SOLO) f = NF_SOLO; else if (st == ST_G_BADKEY) f = NF_BADKEY; else if (st == ST_G_FULL) f = NF_FULL;
+    if (st == ST_G_SOLO) f = NF_SOLO; else if (st == ST_G_BADKEY) f = NF_BADKEY; else if (st == ST_G_FULL) f = NF_FULL; else if (st == ST_G_INCOMPAT) f = NF_INCOMPAT; else if (st == ST_G_HOSTVER) f = NF_HOSTVER;
     else if (st == ST_G_LEFT) { if (E->big_seen) f = NF_GONE; E->have_prev = 0; E->big_seen = 0; E->p_count = 0; memset(E->p_present, 0, sizeof E->p_present); ntc_sum_build(E, now); }
     if (!f) return;
     for (int i = 0; i < E->qn; i++) if (E->q[i].kind == NK_FAIL && E->q[i].fail == f) return;      // the same notice is already waiting
@@ -231,6 +231,8 @@ static void ntc_compose(const Ntc *E, const NqItem *it, char *o, size_t cap) {
         case NF_SOLO:   snprintf(o, cap, "CO-OP: host not reachable - playing solo"); break;
         case NF_BADKEY: snprintf(o, cap, "CO-OP: host refused - wrong password"); break;
         case NF_FULL:   snprintf(o, cap, "CO-OP: host is full - will keep trying"); break;
+        case NF_INCOMPAT: snprintf(o, cap, "CO-OP: not a compatible host (older mod version?)"); break;
+        case NF_HOSTVER:  snprintf(o, cap, "CO-OP: host uses a different mod version"); break;
         default:        snprintf(o, cap, "CO-OP: lost the host - the session has ended"); break;
         }
     }

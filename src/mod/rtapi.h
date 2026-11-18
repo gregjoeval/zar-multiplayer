@@ -43,7 +43,7 @@ static const char *ap_state_name(int zs) {
 }
 static const char *ap_fail_name(int f) {
     static const char *n[] = { "none", "unreachable", "wrong-key", "full", "version-differs", "host-gone", "cancelled", "busy", "bad-address", "bad-key", "bad-port", "wrong-screen",
-                               "game-busy", "listen-failed", "rejected", "timeout", "wrong-state", "not-menu", "internal", "ended-in-game" };
+                               "game-busy", "listen-failed", "rejected", "timeout", "wrong-state", "not-menu", "internal", "ended-in-game", "not-compatible", "host-version" };
     return f >= 0 && f < (int)(sizeof n / sizeof *n) ? n[f] : "?";
 }
 static const char *ap_fail_text(int f) {
@@ -58,7 +58,7 @@ static const char *ap_fail_text(int f) {
     case ZF_BUSY: return "The host is busy admitting another player. Try again in a few seconds.";
     case ZF_BAD_ADDRESS: return "The address is not usable.";
     case ZF_BAD_KEY: return "The key is not usable (1 to 64 visible characters, no space, no quotation mark).";
-    case ZF_BAD_PORT: return "The port must be between 1 and 65533.";
+    case ZF_BAD_PORT: return "The port must be between 1 and 65535.";
     case ZF_SCREEN: return "Hosting or joining is only possible from the start menu / globe screen, not during a battle or planning.";
     case ZF_GAME_BUSY: return "The game is already in a co-op session of its own. Leave it in the game first.";
     case ZF_LISTEN: return "Could not listen on that port (is it in use by another program or another game window?).";
@@ -67,6 +67,8 @@ static const char *ap_fail_text(int f) {
     case ZF_WRONG_STATE: return "Not possible in the current state.";
     case ZF_NOT_MENU: return "The co-op menu is not active (role = menu is not set in zar.ini).";
     case ZF_INTERNAL: return "The mod could not set itself up (see its log).";
+    case ZF_INCOMPATIBLE: return "Not a compatible host (older mod version?): whatever answers on that port does not speak this mod's protocol. The host and every guest need the same mod version (19).";
+    case ZF_HOST_VERSION: return "The host uses a different mod version. The host and every guest need the same mod version (19).";
     case ZF_ENDED_IN_GAME: return "The co-op session ended: the game itself ends it when its own partner (the first guest) leaves, or when it is ended from the game's own menu. Host again to continue.";
     default: return "";
     }
@@ -107,12 +109,14 @@ static void ap_ev_left(ApiSm *s) {       // teardown finished
 #define HOST_GONE_CTL_MS 3500     // a joined guest's control link down this long = host gone
 enum { JD_WAIT = 0, JD_GO, JD_FAIL };
 typedef struct { int d; int fail; } JDec;
-// slot_state: 0 asking, 1 slot received, 2 refused for good, 3 control port not reachable (so far). slot_reason: 1 full, 2 wrong key. busy_seen: the host said "still admitting another guest".
+// slot_state: 0 asking, 1 slot received, 2 refused for good, 3 control port not reachable (so far), 4 whatever answers is not a compatible host (stage 21), 5 the host uses another mod version (stage 21). slot_reason: 1 full, 2 wrong key. busy_seen: the host said "still admitting another guest".
 static JDec join_hs_decide(int elapsed_ms, int slot_state, int slot_reason, int busy_seen, int cancelled) {
     JDec r = { JD_WAIT, ZF_NONE };
     if (cancelled) { r.d = JD_FAIL; r.fail = ZF_CANCELLED; return r; }
     if (slot_state == 1) { r.d = JD_GO; return r; }
     if (slot_state == 2) { r.d = JD_FAIL; r.fail = slot_reason == 2 ? ZF_WRONG_KEY : ZF_FULL; return r; }
+    if (slot_state == 4) { r.d = JD_FAIL; r.fail = ZF_INCOMPATIBLE; return r; }
+    if (slot_state == 5) { r.d = JD_FAIL; r.fail = ZF_HOST_VERSION; return r; }
     if (elapsed_ms >= JOIN_HS_MS) { r.d = JD_FAIL; r.fail = busy_seen ? ZF_BUSY : ZF_UNREACHABLE; return r; }
     if (slot_state == 3 && elapsed_ms >= JOIN_UNREACH_MS) { r.d = JD_FAIL; r.fail = ZF_UNREACHABLE; return r; }
     return r;
@@ -136,7 +140,7 @@ static int monitor_decide(int role_host, int game_phase, int since_ms, int ever_
 }
 // ------------------------------------------------------------------ checks
 #define API_DEFAULT_PORT 27015
-#define API_MAX_PORT 65533        // data = port + 1, control = port + 2
+#define API_MAX_PORT 65535        // one port per session (mod 19.0)
 static int api_port_ok(int p) { return p >= 1 && p <= API_MAX_PORT; }
 static int api_key_ok(const char *k) {
     if (!k) return 0; size_t n = strlen(k); if (n < 1 || n > KEY_MAX) return 0;
