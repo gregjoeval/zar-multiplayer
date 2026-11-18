@@ -25,10 +25,13 @@
 #include "steamobs_win.h"           // stage 13: role = steam-observe (pass-through logging of the game's Steam import slots); nothing in it runs for any other role
 #include "status.h"                 // stage 14: title status state machine, guest reachability policy, version-notice marker (pure, unit-tested)
 #include "notice.h"                 // stage 16: in-game notice queue, roster text for the status lines, name sanitising, log scrubber (pure, unit-tested)
+#include "rtapi.h"                  // stage 18: run-time API (zarapi.h): state machine, address / key checks, zar.ini merge, test-control parser (pure, unit-tested)
+#include <iphlpapi.h>
+#include <sddl.h>
 
 #define DUMP_CAP 256
 #define LINK_SEND_RVA 0x44BF0
-#define MOD_VERSION "15.0"
+#define MOD_VERSION "16.0"
 #define NOINLINE __attribute__((noinline))   // SEH note (stage 14): with this toolchain a __try only catches faults raised inside CALLED functions, so a guard around direct memory access calls a NOINLINE body (analysis\seh-guards.md)
 // from stage1\functions.csv (link_send). "??" = wildcard.
 static const char *LINK_SEND_SIG =
@@ -220,7 +223,7 @@ static const char *CMD_SIG = "41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 58 48
 static const char *STAMP_SIG = "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC C8 00 00 00 0F 29 B4 24 B0 00 00 00 4C 89 CF 4C 89";
 static const char *LINK_SEND_SIG_NAME = "link_send";
 
-static int g_role = ROLE_PASSIVE;
+static volatile int g_role = ROLE_PASSIVE;      // stage 18: changes at run time in role menu (ROLE_MENU while idle, ROLE_HOST / ROLE_GUEST while a session runs); every hook tests it at call time
 static unsigned char *g_base;
 
 // host role
@@ -242,6 +245,7 @@ static volatile LONG g_gidx_known;              // set once the game's connectio
 static uint64_t g_nonce; static int g_pre_sent;       // g_nonce: one per process (stage 9: chosen at start, it ties the control link to the data link)
 static volatile LONG g_slot_state;               // guest, stage 9: 0 = asking the host for a slot, 1 = slot received, 2 = refused for good (wrong key / full), 3 = host control port not reachable (so far)
 static volatile LONG g_slot_link, g_slot_port;   // the host's answer: link 1 (game port) / 2 (DLL data port) and the port to connect the game to
+static volatile LONG g_slot_busy_seen;           // stage 18: the host answered "still admitting another guest" at least once (join decision: busy instead of unreachable)
 static volatile LONG g_modified;                 // sticky: this session was modified (more than one guest ever connected, or extra pools / planning engaged) -> leaderboard uploads are blocked
 static void note_modified(const char *why) { if (!InterlockedExchange(&g_modified, 1)) logf_("LEADERBOARD: this session is now modified (%s): Steam leaderboard score uploads are blocked from now on", why); }
 static int g_p3_flag, g_p3_verified;
@@ -253,6 +257,8 @@ static uint64_t (*o_stamp)(uint8_t, void *, int64_t, void *);
 static uint64_t g_fixups, g_foreign_rejected, g_keyfix;
 
 static void title_update(void);                  // window title suffix (state); defined with the label code
+static void rt_note_players(int n);              // stage 18: tell the API state machine the player count (runtime.h)
+static DWORD WINAPI notice_thread(LPVOID unused);
 static GCtl g_gctl;                               // guest: what the host told this guest over the control channel
 // stage 14: state shown in the window title (see status.h). All plain volatile ints / a snapshot of the last roster under g_title_cs; title_update() derives the tag from them.
 static volatile LONG g_dormant;                   // host / guest: the game's code did not verify (different game version): the mod is inactive (no hooks, no sockets, no arguments)
@@ -309,19 +315,21 @@ static void x_close_locked(int g, const char *why) {
     logf_("G%d relay: connection closed (%s) (hashcheck so far: extras match=%ld mismatch=%ld, G1 match=%ld mismatch=%ld)", g, why, g_R.match, g_R.mismatch, g_R.match_g1, g_R.mismatch_g1);
 }
 // data worker: owns the DLL data listener and every extra guest's data connection
-static DWORD WINAPI x_worker(LPVOID unused) {
-    (void)unused;
+static volatile LONG g_stop;                   // stage 18: 1 = the session's threads (data worker, control threads) must end now (set by the teardown, which then waits for them)
+// lp: NULL = old roles (opens its own listener); else the data listener the controller already bound (stage 18: a failed bind is then reported to the caller instead of being found in a log)
+static DWORD WINAPI x_worker(LPVOID lp) {
     WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd);
-    SOCKET L = listen_on("DLL data listener (extra guests)", g_cfg.data_port);
+    SOCKET L = lp ? (SOCKET)(uintptr_t)lp : listen_on("DLL data listener (extra guests)", g_cfg.data_port);
     if (L == INVALID_SOCKET) { logf_("DLL data listener: relay disabled (no extra guests possible)"); return 1; }
     u_long nb = 1;
-    for (;;) {
+    ULONGLONG lastsum = 0; long l1 = 0, l2 = 0, l3 = 0, l4 = 0, l5 = 0, l6 = 0;      // (stage 18: per thread run, not per process: a second session starts its summaries afresh)
+    while (!InterlockedCompareExchange(&g_stop, 0, 0)) {
         EnterCriticalSection(&g_rcs);
         g_R.now_ms = (int64_t)GetTickCount64();
         if (!g_hio_fault) { __try { relay_tick(&g_R, g_R.now_ms); if (g_s1 != INVALID_SOCKET) hio_flush_tx(&g_hio); sess_tick(&g_S, g_R.now_ms); } __except (1) { logf_("EXCEPTION in worker tick"); g_hio_fault = 1; } }
         if (g_R.tx_eng || g_R.rx_eng) note_modified("battle engaged with extra guests");
         {   // periodic summary of the state checks (one line per minute while anything changed)
-            static ULONGLONG lastsum; static long l1, l2, l3, l4, l5, l6; ULONGLONG nw = GetTickCount64();
+            ULONGLONG nw = GetTickCount64();
             if (nw - lastsum >= 60000) { lastsum = nw;
                 if (g_R.match != l1 || g_R.mismatch != l2 || g_R.match_g1 != l3 || g_R.mismatch_g1 != l4 || g_R.p3_match != l5 || g_R.p3_mismatch != l6) {
                     l1 = g_R.match; l2 = g_R.mismatch; l3 = g_R.match_g1; l4 = g_R.mismatch_g1; l5 = g_R.p3_match; l6 = g_R.p3_mismatch;
@@ -381,6 +389,11 @@ static DWORD WINAPI x_worker(LPVOID unused) {
         }
         LeaveCriticalSection(&g_rcs);
     }
+    // stage 18: the session ended: close the listener and every extra guest's data link (their games see the host go away)
+    o_closesocket(L);
+    EnterCriticalSection(&g_rcs); for (int g = 2; g <= NG_MAX; g++) if (g_x[g].s != INVALID_SOCKET) x_close_locked(g, "session ended"); LeaveCriticalSection(&g_rcs);
+    logf_("DLL data listener: closed (session ended)");
+    return 0;
 }
 
 static void host_s1_up(SOCKET s) {
@@ -508,6 +521,7 @@ static NOINLINE int64_t rd_i64(const void *p) { return *(volatile const int64_t 
 static NOINLINE uint32_t rd_u32(const void *p) { return *(volatile const uint32_t *)p; }
 static NOINLINE void hk_cmd_post(int64_t tick, int32_t seq, int64_t before, int foreign, unsigned fidx, uint32_t forig);
 static void hk_cmd(int64_t tick, int32_t seq, void *payload, void *ctx) {
+    if (g_role != ROLE_HOST && g_role != ROLE_GUEST) { o_cmd(tick, seq, payload, ctx); return; }     // stage 18: installed but inert between sessions (role menu idle)
     int64_t before = -1;
     __try { before = rd_i64(g_base + G_QCOUNT_RVA); } __except (1) {}
     unsigned fidx = 0; uint32_t forig = 0; int foreign = 0;
@@ -549,6 +563,7 @@ static NOINLINE void hk_cmd_post(int64_t tick, int32_t seq, int64_t before, int 
 // hook on lockstep_stamp (guest: own commands get the canonical key). The queue append happens inside stamp, before the Cmd frame is built/sent.
 static NOINLINE void hk_stamp_post(int64_t before, uint32_t seq0, uint64_t r);
 static uint64_t hk_stamp(uint8_t single, void *payload, int64_t min_delay, void *ctx) {
+    if (g_role != ROLE_GUEST) return o_stamp(single, payload, min_delay, ctx);     // stage 18: this hook exists in role menu for both roles; only a guest session uses it
     int64_t before = -1; uint32_t seq0 = 0;
     __try { before = rd_i64(g_base + G_QCOUNT_RVA); seq0 = rd_u32(g_base + G_NEXTSEQ_RVA); } __except (1) {}
     uint64_t r = o_stamp(single, payload, min_delay, ctx);
@@ -687,11 +702,26 @@ static int WSAAPI h_WSARecv(SOCKET s, LPWSABUF bufs, DWORD n, LPDWORD got, LPDWO
     REST_ERR; return r;
 }
 
+// stage 18 (role menu): the game dials on its MAIN thread with a blocking connect (OS timeout ~21 s). The control handshake has just succeeded, so the host is there; this only bounds the rare case that it
+// vanished in between: the connect runs non-blocking and is waited for at most 3 s, then the socket is put back to blocking mode (the game sets non-blocking itself after a successful dial).
+static volatile LONG g_bounded_dial;
+static int bounded_connect(SOCKET s, const struct sockaddr *a, int l, int ms) {
+    u_long nb = 1; ioctlsocket(s, FIONBIO, &nb);
+    int cr = o_connect(s, a, l);
+    if (cr != 0 && WSAGetLastError() == WSAEWOULDBLOCK) {
+        fd_set wr, ex; FD_ZERO(&wr); FD_ZERO(&ex); FD_SET(s, &wr); FD_SET(s, &ex); struct timeval tv; tv.tv_sec = ms / 1000; tv.tv_usec = (ms % 1000) * 1000;
+        int n = select(0, NULL, &wr, &ex, &tv);
+        if (n > 0 && FD_ISSET(s, &wr) && !FD_ISSET(s, &ex)) cr = 0;
+        else { int se = WSAETIMEDOUT, sl = sizeof se; if (n > 0) getsockopt(s, SOL_SOCKET, SO_ERROR, (char *)&se, &sl); if (!se) se = WSAECONNREFUSED; WSASetLastError(se); cr = SOCKET_ERROR; logf_("API: the game's dial did not complete within %d ms (error %d)", ms, se); }
+    }
+    int e = WSAGetLastError(); nb = 0; ioctlsocket(s, FIONBIO, &nb); WSASetLastError(e);
+    return cr;
+}
 static int WSAAPI h_connect(SOCKET s, const struct sockaddr *a, int l) {
     struct sockaddr_in to; int link = steer_connect(a, l, &to);
     if (link < 0) { WSASetLastError(WSAECONNREFUSED); return SOCKET_ERROR; }
     const struct sockaddr *use = link ? (const struct sockaddr *)&to : a; int ul = link ? (int)sizeof to : l;
-    int r = o_connect(s, use, ul); SAVE_ERR;
+    int r = (link && g_role == ROLE_GUEST && InterlockedCompareExchange(&g_bounded_dial, 1, 1)) ? bounded_connect(s, use, ul, 3000) : o_connect(s, use, ul); SAVE_ERR;
     char ab[80], x[100]; snprintf(x, sizeof x, "addr=%s", addr_str(use, ul, ab, sizeof ab));
     log_data("connect", s, l, r, r < 0 ? e_ : 0, NULL, 0, x);
     note_connect(s, use, ul, r, e_, link);
@@ -715,7 +745,13 @@ static SOCKET WSAAPI h_accept(SOCKET s, struct sockaddr *a, int *l) {
     if (g_role == ROLE_HOST && r != INVALID_SOCKET && g_s1 == INVALID_SOCKET) host_s1_up(r);
     REST_ERR; return r;
 }
+static volatile LONG g_game_bind_lo;            // stage 18: a menu-started host WITHOUT "other PCs": the game's own listener (it binds 0.0.0.0:<game port> itself) is bound to 127.0.0.1 instead
 static int WSAAPI h_bind(SOCKET s, const struct sockaddr *a, int l) {
+    struct sockaddr_in lo;
+    if (g_role == ROLE_HOST && InterlockedCompareExchange(&g_game_bind_lo, 1, 1) && a && l == (int)sizeof lo && a->sa_family == AF_INET && ((const struct sockaddr_in *)a)->sin_addr.s_addr == 0 && ntohs(((const struct sockaddr_in *)a)->sin_port) == (u_short)g_cfg.game_port) {
+        lo = *(const struct sockaddr_in *)a; lo.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a = (const struct sockaddr *)&lo;
+        logf_("API: the game's own listener is bound to 127.0.0.1:%d (this PC only; \"other PCs\" is off)", g_cfg.game_port);
+    }
     int r = o_bind(s, a, l); SAVE_ERR;
     char ab[80], x[100]; snprintf(x, sizeof x, "addr=%s", addr_str(a, l, ab, sizeof ab));
     log_data("bind", s, l, r, r < 0 ? e_ : 0, NULL, 0, x);
@@ -735,11 +771,12 @@ static int WSAAPI h_closesocket(SOCKET s) {
     REST_ERR; return r;
 }
 
-static void hook_one(HMODULE ws, const char *name, void *det, void **orig) {
+static MH_STATUS hook_one(HMODULE ws, const char *name, void *det, void **orig) {
     FARPROC t = GetProcAddress(ws, name);
-    if (!t) { logf_("hook %s: not exported", name); return; }
+    if (!t) { logf_("hook %s: not exported", name); return MH_ERROR_FUNCTION_NOT_FOUND; }
     MH_STATUS st = MH_CreateHook((LPVOID)t, det, orig);
     logf_("hook %s: target=%p create=%s", name, (void *)t, MH_StatusToString(st));
+    return st;
 }
 
 // ---- signature scan ----
@@ -1081,7 +1118,7 @@ static void cur_selftest_stats(void) {
     p_mark = nm; p_ping = g_cur_pings_added; p_pc = g_cur_ping_calls; p_pr = g_cur_ping_recol; for (int s = 0; s < 2; s++) { p_ent[s] = g_cst[s].entry; p_ok[s] = g_cst[s].ok_entry; p_pass[s] = g_cst[s].passes; p_nat[s] = g_cst[s].nat_iter; }
 }
 static int cursors_install(void) {      // called once from the init thread, after MH_Initialize and before MH_EnableHook(all)
-    g_cur_cfg = g_cfg.cursors && (g_role == ROLE_HOST || g_role == ROLE_GUEST); g_cur_selftest = g_cur_cfg && g_cfg.cursor_selftest;
+    g_cur_cfg = g_cfg.cursors && (g_role == ROLE_HOST || g_role == ROLE_GUEST || g_role == ROLE_MENU); g_cur_selftest = g_cur_cfg && g_cfg.cursor_selftest && g_role != ROLE_MENU;
     disp_init(&g_disp, CUR_LIM_DEFAULT); g_disp.selftest = g_cur_selftest; 
     if (!g_cur_cfg) { logf_("CURSORS disabled (%s): the game's own two-player cursor and pings only", !g_cfg.cursors ? "cursors = 0 / ZAR_CURSORS=0" : "role is not host or guest"); return 0; }
     char why[400];
@@ -1126,14 +1163,19 @@ static int msg_verify(char *why, size_t wn) {
     if (!ko) { snprintf(why, wn, "the status-line key headers do not hold the expected key texts"); return 0; }
     return 1;
 }
+// stage 18: msg_install is split so that role menu can install ONLY the main-thread hook while idle (msg_layer_only) and add the status-line hook with the first session (msg_tr_only).
+static int msg_setup(char *why, size_t wn) {        // verify the code windows and set the image bounds / addresses the hooks use (no hook yet)
+    if (!msg_verify(why, wn)) return 0;
+    IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(g_base + ((IMAGE_DOS_HEADER *)g_base)->e_lfanew);
+    g_msg_lo = (uint64_t)(uintptr_t)g_base; g_msg_hi = g_msg_lo + nt->OptionalHeader.SizeOfImage;
+    g_msg_site_lo = (uintptr_t)(g_base + MSG_RVA_SITE); g_msg_site_hi = g_msg_site_lo + 1; g_msg_say = (void (*)(const void *, void *))(void *)(g_base + MSG_RVA_SAY); g_msg_key[0] = g_base + MSG_RVA_KEY_CONN; g_msg_key[1] = g_base + MSG_RVA_KEY_GLOBE;
+    return 1;
+}
 static int msg_install(const char *where) {      // after MH_Initialize; creates (does not enable) the two hooks; 1 = ready
     char b[8]; g_msg_selftest = env_get("ZAR_MSG_SELFTEST", b, sizeof b) && b[0] == '1';
     if (!g_cfg.messages) { logf_("MSG disabled (messages = 0 / ZAR_MESSAGES=0): no in-game notices, no roster in the status lines; the window title is the only status"); return 0; }
     char why[400];
-    if (!msg_verify(why, sizeof why)) { logf_("MSG disabled (%s)", why); return 0; }
-    IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(g_base + ((IMAGE_DOS_HEADER *)g_base)->e_lfanew);
-    g_msg_lo = (uint64_t)(uintptr_t)g_base; g_msg_hi = g_msg_lo + nt->OptionalHeader.SizeOfImage;
-    g_msg_site_lo = (uintptr_t)(g_base + MSG_RVA_SITE); g_msg_site_hi = g_msg_site_lo + 1; g_msg_say = (void (*)(const void *, void *))(void *)(g_base + MSG_RVA_SAY); g_msg_key[0] = g_base + MSG_RVA_KEY_CONN; g_msg_key[1] = g_base + MSG_RVA_KEY_GLOBE;
+    if (!msg_setup(why, sizeof why)) { logf_("MSG disabled (%s)", why); return 0; }
     MH_STATUS s1 = MH_CreateHook((LPVOID)(g_base + MSG_RVA_LAYER), (LPVOID)msg_layer_hook, (LPVOID *)&o_msg_layer);
     MH_STATUS s2 = s1 == MH_OK ? MH_CreateHook((LPVOID)(g_base + MSG_RVA_TR), (LPVOID)msg_tr_hook, (LPVOID *)&o_msg_tr) : s1;
     if (s1 != MH_OK || s2 != MH_OK) { if (s1 == MH_OK) MH_RemoveHook((LPVOID)(g_base + MSG_RVA_LAYER)); logf_("MSG disabled (could not create the hooks: %s %s)", MH_StatusToString(s1), MH_StatusToString(s2)); return 0; }
@@ -1143,7 +1185,21 @@ static int msg_install(const char *where) {      // after MH_Initialize; creates
           where, MSG_RVA_LAYER, MSG_RVA_SITE, MSG_RVA_TR, MSG_RVA_SAY, g_msg_selftest ? "; SELF-TEST ON (ZAR_MSG_SELFTEST)" : "");
     return 1;
 }
-static void msg_enable_only(void) { MH_EnableHook((LPVOID)(g_base + MSG_RVA_LAYER)); MH_EnableHook((LPVOID)(g_base + MSG_RVA_TR)); }
+static int msg_layer_only(void) {                // role menu, idle: the main-thread hook alone (created AND enabled; MH_Initialize was called). msg_setup must have passed.
+    MH_STATUS s = MH_CreateHook((LPVOID)(g_base + MSG_RVA_LAYER), (LPVOID)msg_layer_hook, (LPVOID *)&o_msg_layer);
+    if (s != MH_OK) { logf_("MENU: the main-thread hook could not be created: %s", MH_StatusToString(s)); return 0; }
+    s = MH_EnableHook((LPVOID)(g_base + MSG_RVA_LAYER));
+    if (s != MH_OK) { logf_("MENU: the main-thread hook could not be enabled: %s", MH_StatusToString(s)); MH_RemoveHook((LPVOID)(g_base + MSG_RVA_LAYER)); return 0; }
+    return 1;
+}
+static int msg_tr_only(void) {                   // first session: the status-line hook (created and enabled); the notices themselves are switched on per session (g_msg_state)
+    char b[8]; g_msg_selftest = env_get("ZAR_MSG_SELFTEST", b, sizeof b) && b[0] == '1';
+    if (!g_cfg.messages) { logf_("MSG disabled (messages = 0 / ZAR_MESSAGES=0): no in-game notices, no roster in the status lines; the window title is the only status"); return 0; }
+    MH_STATUS s = MH_CreateHook((LPVOID)(g_base + MSG_RVA_TR), (LPVOID)msg_tr_hook, (LPVOID *)&o_msg_tr);      // enabled together with the other new hooks (MH_EnableHook(all))
+    if (s != MH_OK) { logf_("MSG disabled (could not create the status-line hook: %s)", MH_StatusToString(s)); return 0; }
+    logf_("MSG enabled (menu session): status-line hook at rva 0x%x installed; notices are switched on per session", MSG_RVA_TR);
+    return 1;
+}static void msg_enable_only(void) { MH_EnableHook((LPVOID)(g_base + MSG_RVA_LAYER)); MH_EnableHook((LPVOID)(g_base + MSG_RVA_TR)); }
 // ---- control channel (default port 27017, separate from every game stream): handshake (index assignment, key), mode negotiation, roster, pool hashes ----
 // Host: one connection per guest (limit = NG_MAX), every frame length-capped (CTL_MAX_FRAME), first frame must be a valid hello within a few seconds; all parsing is in session.h.
 typedef struct { SOCKET s; FrameAsm in; int sent_final; } CtlConn;
@@ -1202,6 +1258,7 @@ static void roster_apply(const Roster *r0, int mine) {     // text for the log a
     snprintf(g_snap_host, sizeof g_snap_host, "%s", r->present[0] ? r->name[0] : "");
     for (int i = 0; i <= NG_MAX; i++) { g_snap_pr[i] = r->present[i]; snprintf(g_snap_nm[i], sizeof g_snap_nm[i], "%s", r->name[i]); }
     (void)mine; LeaveCriticalSection(&g_title_cs);
+    rt_note_players(np);
     title_update();
 }
 // stage 10: relay the guests' cursors / pings to the guests that cannot see them natively (cursors.h). Called with g_rcs held on every loop of the control thread. It never blocks: a frame goes out only
@@ -1233,13 +1290,14 @@ static void cur_host_pump(void) {
         }
     } __except (1) { cur_fail("exception in the host cursor relay"); }
 }
-static DWORD WINAPI ctl_host_thread(LPVOID unused) {    (void)unused;
+static DWORD WINAPI ctl_host_thread(LPVOID lp) {      // lp: NULL = old roles (opens its own listener); else the control listener bound by the controller (stage 18)
     WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd);
     for (int i = 0; i < CTL_SLOTS; i++) { g_ctl[i].s = INVALID_SOCKET; g_ctl[i].in.maxf = CTL_MAX_FRAME; g_ctl[i].in.strict = 1; }
-    SOCKET L = listen_on("DLL control listener", g_cfg.ctl_port);
+    SOCKET L = lp ? (SOCKET)(uintptr_t)lp : listen_on("DLL control listener", g_cfg.ctl_port);
     if (L == INVALID_SOCKET) { logf_("POOL3 CTL: guests cannot announce pool3 / get an index -> mode will be OFF"); return 1; }
     u_long nb = 1;
-    for (;;) {
+    ULONGLONG lat_t0 = 0, lat_log = 0;                  // (stage 18: per thread run)
+    while (!InterlockedCompareExchange(&g_stop, 0, 0)) {
         struct sockaddr_in pa; int pl = sizeof pa; SOCKET n = o_accept(L, (struct sockaddr *)&pa, &pl);
         if (n != INVALID_SOCKET) {
             char ab[48]; addr_str((struct sockaddr *)&pa, pl, ab, sizeof ab);
@@ -1282,7 +1340,7 @@ static DWORD WINAPI ctl_host_thread(LPVOID unused) {    (void)unused;
             LeaveCriticalSection(&g_rcs);
         }
         {   // stage 17: the latency table of the guests is refreshed and sent to every guest about once a second (only with 2+ guests and messages on); an older guest build ignores the frame
-            static ULONGLONG lat_t0, lat_log; ULONGLONG now = GetTickCount64();
+            ULONGLONG now = GetTickCount64();
             if (now - lat_t0 >= 1000 && InterlockedCompareExchange(&g_msg_state, 1, 1) == 1) {
                 lat_t0 = now;
                 EnterCriticalSection(&g_rcs);
@@ -1303,6 +1361,11 @@ static DWORD WINAPI ctl_host_thread(LPVOID unused) {    (void)unused;
         }
         Sleep(4);
     }
+    // stage 18: the session ended: close the listener and every guest's control link
+    o_closesocket(L);
+    EnterCriticalSection(&g_rcs); for (int i = 0; i < CTL_SLOTS; i++) if (g_ctl[i].s != INVALID_SOCKET) sc_drop(NULL, i, "session ended"); LeaveCriticalSection(&g_rcs);
+    logf_("POOL3 CTL: control listener closed (session ended)");
+    return 0;
 }
 // guest side: pool hashes queued by the game thread, sent by the control thread
 static CRITICAL_SECTION g_hq_cs; static struct { int64_t t; uint64_t h; int pool; } g_hq[1024]; static unsigned g_hq_w, g_hq_r;
@@ -1325,9 +1388,11 @@ static DWORD WINAPI cur_selftest_thread(LPVOID unused) {
         else { EnterCriticalSection(&g_hq_cs); g_up_vis = 1; g_up_x = x; g_up_y = y; g_up_dirty = 1; if (mark && g_up_mn < 8) { g_up_mx[g_up_mn] = x; g_up_my[g_up_mn] = y; g_up_mn++; } LeaveCriticalSection(&g_hq_cs); }
     }
 }
+static void stop_sleep(DWORD ms) { while (ms && !InterlockedCompareExchange(&g_stop, 0, 0)) { DWORD s = ms > 20 ? 20 : ms; Sleep(s); ms -= s; } }     // stage 18: a sleep that ends early when the session is being torn down
 static DWORD WINAPI ctl_guest_thread(LPVOID unused) {    (void)unused;
     WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd);
-    for (;;) {
+    int warned = 0;
+    while (!InterlockedCompareExchange(&g_stop, 0, 0)) {
         // stage 9: no waiting for the game any more: the control link is opened at start, asks the host for a slot (hello link 0 = auto) and the game's own
         // connection is steered to the answer (steer_connect). After a drop it reconnects with the link it was given.
         struct addrinfo hints, *res = NULL; memset(&hints, 0, sizeof hints); hints.ai_family = AF_INET; hints.ai_socktype = SOCK_STREAM; char ps[8]; snprintf(ps, sizeof ps, "%d", g_cfg.ctl_port);
@@ -1344,8 +1409,8 @@ static DWORD WINAPI ctl_guest_thread(LPVOID unused) {    (void)unused;
         }
         if (s == INVALID_SOCKET) {
             if (InterlockedCompareExchange(&g_slot_state, 0, 0) == 0) InterlockedExchange(&g_slot_state, 3);
-            static int warned; if (!warned++ || warned % 20 == 0) logf_("POOL3 CTL: cannot reach the host DLL at %s:%d (will keep trying)", g_cfg.host, g_cfg.ctl_port);
-            Sleep(1000); continue;
+            if (!warned++ || warned % 20 == 0) logf_("POOL3 CTL: cannot reach the host DLL at %s:%d (will keep trying)", g_cfg.host, g_cfg.ctl_port);
+            stop_sleep(1000); continue;
         }
         u_long nb = 1; ioctlsocket(s, FIONBIO, &nb); int one = 1; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
         if (InterlockedCompareExchange(&g_slot_state, 3, 3) == 3) InterlockedExchange(&g_slot_state, 0);
@@ -1355,7 +1420,7 @@ static DWORD WINAPI ctl_guest_thread(LPVOID unused) {    (void)unused;
         InterlockedExchange(&g_ctl_connected, 1);
         logf_("POOL3 CTL: connected to the host control channel %s:%d (link=%s want=%d verified=%d plan3=%d key=%s)", g_cfg.host, g_cfg.ctl_port, link == 0 ? "auto" : link == 1 ? "1" : "2", g_p3_flag, g_p3_verified, g_plan3_flag, g_cfg.key[0] ? "presented" : "none");
         FrameAsm in; memset(&in, 0, sizeof in); in.maxf = CTL_MAX_FRAME; in.strict = 1; int dead = 0, retry_ms = 500; memset(&g_gctl, 0, sizeof g_gctl); if (g_cur_cfg) g_gctl.cur_cb = cur_display_cb;
-        while (!dead) {
+        while (!dead && !InterlockedCompareExchange(&g_stop, 0, 0)) {
             char buf[1024]; int r = o_recv(s, buf, sizeof buf, 0);
             if (r > 0) {
                 fa_feed(&in, buf, (size_t)r); const uint8_t *f; uint32_t fl; int rr;
@@ -1366,7 +1431,7 @@ static DWORD WINAPI ctl_guest_thread(LPVOID unused) {    (void)unused;
                         if (g_gctl.slot_link) {
                             InterlockedExchange(&g_slot_link, g_gctl.slot_link); InterlockedExchange(&g_slot_port, g_gctl.slot_port); InterlockedExchange(&g_slot_state, 1);
                             logf_("SLOT: the host gave this guest link %d: the game connects to port %d (%d guest(s) connected)", g_gctl.slot_link, g_gctl.slot_port, g_gctl.slot_count);
-                        } else if (g_gctl.slot_reason == SLOT_BUSY) { logf_("SLOT: the host says guest 1 is still joining: asking again shortly"); dead = 1; retry_ms = 700; }
+                        } else if (g_gctl.slot_reason == SLOT_BUSY) { InterlockedExchange(&g_slot_busy_seen, 1); logf_("SLOT: the host says guest 1 is still joining: asking again shortly"); dead = 1; retry_ms = 700; }
                         else { InterlockedExchange(&g_slot_reason, g_gctl.slot_reason); LONG prev = InterlockedExchange(&g_slot_state, 2); if (prev != 2) logf_("SLOT: the host REFUSED this guest: %s", g_gctl.slot_reason == SLOT_BADKEY ? "wrong or missing key (check key = in zar.ini; fix it and restart the game)" : "all guest slots are in use (asking again every 10 s)"); dead = 1; retry_ms = g_gctl.slot_reason == SLOT_BADKEY ? 60000 : 10000; }
                     }
                     if (f[0] == K_P3_LAT && InterlockedCompareExchange(&g_msg_state, 1, 1) == 1) {      // stage 17: the host's latency table (round trip host <-> each player)
@@ -1399,9 +1464,11 @@ static DWORD WINAPI ctl_guest_thread(LPVOID unused) {    (void)unused;
             Sleep(4);
         }
         InterlockedExchange(&g_ctl_connected, 0); rb_free(&in.b);
-        o_closesocket(s); if (InterlockedCompareExchange(&g_slot_state, 1, 1) == 1 || retry_ms == 500) logf_("POOL3 CTL: host control channel lost; reconnecting");
-        Sleep(retry_ms);
+        o_closesocket(s); if (!InterlockedCompareExchange(&g_stop, 0, 0) && (InterlockedCompareExchange(&g_slot_state, 1, 1) == 1 || retry_ms == 500)) logf_("POOL3 CTL: host control channel lost; reconnecting");
+        stop_sleep((DWORD)retry_ms);
     }
+    logf_("POOL3 CTL: guest control thread ended (session ended)");
+    return 0;
 }
 
 // ---- session mode: latched at the first battle Start ----
@@ -1511,6 +1578,7 @@ static NOINLINE void bar_after_start(const int64_t pre[BAR7_LV]) {
     bar_log(role, "");
 }
 static void hk_start(uint64_t id, void *payload, void *ctx) {
+    if (g_role != ROLE_HOST && g_role != ROLE_GUEST) { o_start(id, payload, ctx); return; }     // stage 18: inert between sessions
     p3_reset(&g_p3);
     if (g_role == ROLE_HOST && g_plan3_flag) {      // freeze G2's loadout decision now: the Start frame to the guests may be written before or after this function returns
         EnterCriticalSection(&g_rcs);
@@ -1641,6 +1709,7 @@ static void leaderboard_hook_install(void) {
     logf_("LEADERBOARD: upload guard installed (passes through to Steam unless the session is modified)");
 }
 
+#include "runtime.h"               // stage 18: role menu - run-time host / join / leave engine, the API (zarapi.h), settings persistence, the debug test-control pipe
 // ---- start-up: part 1 runs inside DllMain (loader lock: kernel32 only, nothing that waits), part 2 on a thread ----
 static void write_off_line(const char *extra) {       // role off: at most one short line, overwritten at every start (the file never grows)
     mkdirs(g_cfg.logdir);
@@ -1702,8 +1771,9 @@ static void early_init(void) {
     logf_("zarhook zar-coop %s (host + up to %d guests; pool3 + plan3 capable) loaded pid=%lu exe=%s", MOD_VERSION, NG_MAX, GetCurrentProcessId(), exe8);
     logf_("cmdline=%s", cmd8);
     cfg_log();
-    logf_("role=%s -> %s", g_cfg.role, g_role == ROLE_HOST ? "host (relay: DLL listeners for extra guests + control channel)" : g_role == ROLE_GUEST ? "guest (asks the host for a slot; the host decides guest 1 / extra guest)" : "passive (hook and log only)");
+    logf_("role=%s -> %s", g_cfg.role, g_role == ROLE_HOST ? "host (relay: DLL listeners for extra guests + control channel)" : g_role == ROLE_GUEST ? "guest (asks the host for a slot; the host decides guest 1 / extra guest)" : g_role == ROLE_MENU ? "menu (idle: no co-op argument, no session; hosting / joining / leaving is started at run time through the API of zarapi.h)" : "passive (hook and log only)");
     g_nonce = rand64();
+    if (g_role == ROLE_MENU) return;                    // stage 18: no start-time work at all (no event, no argument patching); rt_menu_init (init thread) does the rest
     g_hooks_ev = CreateEventW(NULL, TRUE, FALSE, NULL);
     args_install();
 }
@@ -1766,6 +1836,7 @@ static DWORD WINAPI init_thread2(LPVOID unused);
 static DWORD WINAPI init_thread(LPVOID unused) { DWORD r = init_thread2(unused); if (g_hooks_ev) SetEvent(g_hooks_ev); return r; }
 static DWORD WINAPI init_thread2(LPVOID unused) {
     (void)unused;
+    if (g_role == ROLE_MENU) { rt_menu_init(); return 0; }       // stage 18: role menu: verify, install the main-thread hook only, wait for the API
     if (g_role == ROLE_HOST && !g_cfg.bind_loopback) {
         logf_("*** WARNING *** the DLL listeners bind to %s: they are reachable from other machines and parse bytes from them. %s", g_cfg.bind,
               g_cfg.key[0] ? "A session key is set (guests must present it; it is sent unencrypted, so it keeps strangers out but does not stop eavesdropping)." : "NO SESSION KEY IS SET (key= in zar.ini / ZAR_KEY): ANYONE who can reach these ports can join the session. Set a key.");

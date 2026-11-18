@@ -57,3 +57,6 @@ role = off
 
 ; developer override: link = 1 or 2 forces "guest 1 (game port)" / "extra guest (data port)" instead of letting the host decide (default: auto).
 ;link = auto
+
+; role = menu (version 16, for the in-game menu): the mod starts idle, with no session and no network use; hosting / joining / leaving is started at run time (internal API zarapi.h). Remembers last_host and key here.
+;last_host =

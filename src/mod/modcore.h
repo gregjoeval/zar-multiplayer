@@ -12,13 +12,13 @@
 #include <ctype.h>
 #include <wchar.h>
 
-enum { ROLE_PASSIVE = 0, ROLE_HOST = 1, ROLE_GUEST = 2, ROLE_OFF = 3, ROLE_STEAM_OBSERVE = 4 };   // 4 (stage 13): pass-through logging of the game's own Steam path, see steamobs.h
+enum { ROLE_PASSIVE = 0, ROLE_HOST = 1, ROLE_GUEST = 2, ROLE_OFF = 3, ROLE_STEAM_OBSERVE = 4, ROLE_MENU = 5 };   // 5 (stage 18): idle until the run-time API (rtapi.h / zarapi.h) starts a session; the session then runs as host or guest   // 4 (stage 13): pass-through logging of the game's own Steam path, see steamobs.h
 #ifndef KEY_MAX
 #define KEY_MAX 64
 #endif
 
 typedef struct {
-    char role[16], host[128], bind[64], label[64], key[KEY_MAX + 1], logdir_s[520];
+    char role[16], host[128], bind[64], label[64], key[KEY_MAX + 1], logdir_s[520], last_host[128];
     int solo_fallback, role_id, role_known, data_port, ctl_port, game_port, pool3, strict, plan3, barfix, no_merge, debug, link, cursors, cursor_selftest, messages;   // link: 0 = auto (host assigns), 1 / 2 = forced (development)
     int bind_loopback; unsigned long bind_addr;       // network order (set by the Windows glue)
     wchar_t logdir[260]; char logdir8[780];
@@ -62,6 +62,7 @@ static int role_parse(const char *s, int *known) {      // unknown text = off (n
     if (!_stricmp(s, "host")) return ROLE_HOST;
     if (!_stricmp(s, "guest") || !_stricmp(s, "guest1") || !_stricmp(s, "guest2")) return ROLE_GUEST;
     if (!_stricmp(s, "passive")) return ROLE_PASSIVE;
+    if (!_stricmp(s, "menu")) return ROLE_MENU;
     if (!_stricmp(s, "steam-observe") || !_stricmp(s, "steam_observe")) return ROLE_STEAM_OBSERVE;
     *known = 0; return ROLE_OFF;
 }
@@ -93,6 +94,7 @@ static void modcfg_load(Cfg *c, const char *ini, EnvFn envf, const char *cmdline
     mc_str(c, envf, ini, 16, "ZAR_CURSORS", "cursors", "1", b, sizeof b); c->cursors = flag_on(b, 1);     // stage 10: every player sees every other player's cursor, name plate and pings (needs role host/guest)
     mc_str(c, envf, ini, 17, "ZAR_SOLO_FALLBACK", "solo_fallback", "1", b, sizeof b); c->solo_fallback = flag_on(b, 1);     // stage 14: guest only - if the host's control port does not answer at start, the game starts solo (no --coop-join)
     mc_str(c, envf, ini, 18, "ZAR_MESSAGES", "messages", "1", b, sizeof b); c->messages = flag_on(b, 1);     // stage 16: join / leave / failure notices and the roster in the status lines, through the game's own message system (needs role host/guest)
+    mc_str(c, envf, ini, 19, "ZAR_LAST_HOST", "last_host", "", c->last_host, sizeof c->last_host);     // stage 18 (role menu): the join address used last (remembered by the menu to prefill the panel)
     c->cursor_selftest = envf && envf("ZAR_CURSOR_SELFTEST", b, sizeof b) && b[0] == '1';                  // development only (environment only, never read from the ini): synthetic cursors through the private path
 }
 
@@ -140,7 +142,7 @@ static int log_class(const char *m) {
     static const char *const pre[] = { "SESSION", "ROSTER", "SUMMARY", "CONFIG", "role=", "zarhook", "ARGS", "SLOT", "LOG ", "POOL3 enabled", "POOL3 INIT", "POOL3 runtime", "POOL3 strict", "POOL3 CTL", "POOL3 swap self-test",
         "POOL3 hooks", "CURSORS", "POOL3 HASH", "PLAN3 flag", "PLAN3 loadouts", "PLAN3 G2 loadout at Start", "PLAN3 P_g2", "PLAN3: planning paths", "PLAN3 LOADOUT frame NOT", "RX path", "TX path", "RELAY: S1",
         "DLL data listener", "DLL control listener", "hook ", "MH_", "host:", "control channel", "GRX: game socket", "GRX: join preamble", "GRX: connection closed", "window label", "NAME ", "cmdline", "image base",
-        "BAR ", "G1 relay", "G2 relay", "G3 relay", "G4 relay", "G5 relay", "G6 relay", "G7 relay", "guest:", "lockstep_", "link_send", "scan:", "multi", "MENU_OFF_FIXUP", "REACH", "SOLO", "VERSION", "DEBUG:", "MSG", "LAT ", NULL };
+        "BAR ", "G1 relay", "G2 relay", "G3 relay", "G4 relay", "G5 relay", "G6 relay", "G7 relay", "guest:", "lockstep_", "link_send", "scan:", "multi", "MENU_OFF_FIXUP", "REACH", "SOLO", "VERSION", "DEBUG:", "MSG", "LAT ", "API", "MENU", "MT ", "MT:", "SETTINGS", "TESTCTL", "RT ", NULL };
     if (has_any(m, kw) || has_prefix_any(m, pre)) return LC_KEEP;
     if ((!strncmp(m, "HASHCHECK", 9) || !strncmp(m, "POOLCHECK", 9)) && strstr(m, "MATCH")) return LC_SAMPLE;
     return LC_DROP;

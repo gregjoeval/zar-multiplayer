@@ -112,9 +112,16 @@ static NOINLINE void msg_layer_body(void *ctx) {      // ctx = the frame's Odin 
     }
     if (g_msg_selftest) msg_selftest(ctx);
 }
+// stage 18: a second client of the same verified main-thread call site: g_mt_hook (set by zarhook.c, NULL in the harness) runs the mod's queued calls of the game's own host / join / leave routines
+// (runtime.h). It runs first, on every frame, whatever g_msg_state says (in role menu with no session the notices are off but this must still run).
+static void (*g_mt_hook)(void *ctx);
+static volatile LONG g_mt_faults;
 void msg_layer_hook(void *a, void *b, void *ctx) {
     uintptr_t ra = (uintptr_t)__builtin_return_address(0);
-    if (ra >= g_msg_site_lo && ra < g_msg_site_hi) { if (InterlockedCompareExchange(&g_msg_state, 1, 1) == 1) { __try { msg_layer_body(ctx); } __except (1) { msg_fail("exception in the main-thread hook"); } } }
+    if (ra >= g_msg_site_lo && ra < g_msg_site_hi) {
+        if (g_mt_hook) { __try { g_mt_hook(ctx); } __except (1) { if (InterlockedIncrement(&g_mt_faults) == 1) logf_("MT: exception in the main-thread action hook (the queued action is abandoned)"); } }
+        if (InterlockedCompareExchange(&g_msg_state, 1, 1) == 1) { __try { msg_layer_body(ctx); } __except (1) { msg_fail("exception in the main-thread hook"); } }
+    }
     else g_mst.other_site++;
     o_msg_layer(a, b, ctx);
 }

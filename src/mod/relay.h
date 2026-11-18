@@ -325,6 +325,11 @@ static void relay_init(Relay *R, void *ud, void (*emit)(void *, int, const uint8
     for (int g = 2; g <= NG_MAX; g++) { R->gin[g].maxf = XG_MAX_FRAME; R->gin[g].strict = 1; }
     relay_battle_reset(R);
 }
+// stage 18: release every heap buffer the relay owns (before relay_init is run again for the next session of the same process; relay_init itself memsets and would leak them)
+static void relay_free(Relay *R) {
+    rb_free(&R->host_out.b); for (int g = 0; g <= NG_MAX; g++) { rb_free(&R->gin[g].b); rb_free(&R->ghold[g]); pb_free(&R->rd_frame[g]); }
+    rb_free(&R->c_hello); rb_free(&R->c_where); rb_free(&R->c_rules); rb_free(&R->c_plan);
+}
 // development switch only: send the held-back Pong replies that are due (called by the glue's loop; cheap)
 static void r_emit(Relay *R, int sink, const uint8_t *f, uint32_t n);
 static void relay_dbg_flush(Relay *R) {
@@ -1001,6 +1006,7 @@ static void hio_init(HostIO *H, Relay *R, void *ud, int (*rr)(void *, char *, in
     memset(H, 0, sizeof *H); H->R = R; H->ud = ud; H->real_recv = rr; H->real_send = rs; H->emit_gx = egx;
     R->emit = hio_emit; R->ud = H;
 }
+static void hio_free(HostIO *H) { rb_free(&H->rxq); rb_free(&H->txq); }      // stage 18: before hio_init is run again for the next session
 static void hio_reset(HostIO *H) { H->rxq.len = H->rxpos = 0; H->txq.len = H->txpos = 0; H->rx_eof = H->rx_err = H->tx_err = 0; }
 
 // engage / disengage the two paths. Only at frame boundaries; the returning transitions need empty queues.
