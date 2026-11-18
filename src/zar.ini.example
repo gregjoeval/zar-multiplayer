@@ -1,7 +1,7 @@
 ; zar.ini - settings of the co-op mod. This file lives in <game folder>\mods\zar-coop\ (it comes ready-made in the zip; Setup.cmd / Host a session.cmd can also write it). Lines starting with ';' or '#' are comments.
 ; Everything not listed in your zar.ini has the default shown here. Change a setting, save, start the game again.
 
-; role: off | host | guest | steam-observe.   off = the mod does NOTHING (the game runs exactly as if it were not installed).  (default: off)
+; role: off | menu | host | guest | steam-observe.   menu = the in-game CO-OP MOD panel (version 17): choose HOST or JOIN inside the game. off = the mod does NOTHING (the game runs exactly as if it were not installed).  (default: off)
 ;   host  = you host the co-op game; guests connect to your PC.
 ;   guest = you join a host: set host = (and key =) below.
 ;   steam-observe = test mode (version 12): the game runs exactly as normal (use its own Invite Friend / Steam co-op); the mod only writes a log of what the game and Steam do
@@ -60,3 +60,10 @@ role = off
 
 ; role = menu (version 16, for the in-game menu): the mod starts idle, with no session and no network use; hosting / joining / leaving is started at run time (internal API zarapi.h). Remembers last_host and key here.
 ;last_host =
+
+; overlay (version 17, role = menu only): 1 = the in-game panel (a CO-OP MOD button on the start menu / globe, hotkey below); 0 = no hook, nothing drawn. Default 1. Environment: ZAR_OVERLAY.
+;overlay = 1
+
+; menu_key (version 17): the hotkey that opens / closes the panel, also during a battle (to leave). Examples: Ctrl+Shift+O (default), Ctrl+Shift+K, F9, Insert, off. A bare letter is refused;
+; Alt combinations are refused. Environment: ZAR_MENU_KEY.
+;menu_key = ctrl+shift+o

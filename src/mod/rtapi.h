@@ -219,18 +219,19 @@ static size_t ini_merge(const char *old, size_t oldn, const char *const *keys, c
     out[o] = 0; return o;
 }
 // ------------------------------------------------------------------ debug-only test-control commands (ZAR_TEST_CONTROL=1): one text line per command
-enum { TC_ERR = 0, TC_HOST, TC_JOIN, TC_LEAVE, TC_CANCEL, TC_STATE, TC_STALL, TC_PING };
+enum { TC_ERR = 0, TC_HOST, TC_JOIN, TC_LEAVE, TC_CANCEL, TC_STATE, TC_STALL, TC_PING, TC_OVL };      // TC_OVL (stage 19): "ovl ..." lines go to the overlay's own debug commands (ovlhook.h), the text is kept in addr
 typedef struct { int cmd; int port; int lan; char addr[128]; char key[KEY_MAX + 1]; int reset; } TcCmd;
 // "host [port] [lan] [key=K]" | "join <addr> [key]" | "leave" | "cancel" | "state" | "stall [reset]" | "ping". Returns 1 and fills c, or 0 with why.
 static int tc_parse(const char *line, TcCmd *c, char *why, size_t wn) {
     memset(c, 0, sizeof *c); c->port = 0; if (why && wn) why[0] = 0;
     if (!line) { snprintf(why, wn, "empty"); return 0; }
     size_t n = strlen(line); if (n > 300) { snprintf(why, wn, "line too long"); return 0; }
-    char t[320]; size_t k = 0;
+    char t[320], t0[130]; size_t k = 0;
     for (size_t i = 0; i < n; i++) { unsigned char ch = (unsigned char)line[i]; if (ch == '\r' || ch == '\n') continue; if (ch < 0x20 || ch > 0x7e) { snprintf(why, wn, "control or non-ASCII character"); return 0; } t[k++] = (char)ch; }
-    t[k] = 0;
+    t[k] = 0; snprintf(t0, sizeof t0, "%s", t);
     char *tok[8]; int nt = 0; for (char *p = t; *p;) { while (*p == ' ' || *p == '\t') p++; if (!*p) break; if (nt == 8) { snprintf(why, wn, "too many words"); return 0; } tok[nt++] = p; while (*p && *p != ' ' && *p != '\t') p++; if (*p) *p++ = 0; }
     if (nt == 0) { snprintf(why, wn, "empty"); return 0; }
+    if (!_stricmp(tok[0], "ovl")) { c->cmd = TC_OVL; snprintf(c->addr, sizeof c->addr, "%s", t0); return 1; }
     if (!_stricmp(tok[0], "host")) {
         c->cmd = TC_HOST;
         for (int i = 1; i < nt; i++) {

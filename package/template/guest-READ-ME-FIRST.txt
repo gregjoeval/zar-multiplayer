@@ -1,0 +1,12 @@
+ZOMBIES AREN'T REAL - CO-OP MOD (version @@MODVER@@) - READ ME FIRST (guest)
+=======================================================================
+This zip came from your host. It already contains the host's address and the
+session key: you type nothing.
+1. In Steam: right-click the game > Manage > Browse local files. Keep that folder open.
+2. Drag EVERYTHING from the zip into that folder (this note, dbghelp.dll and the
+   folder "mods"). If Windows asks to REPLACE dbghelp.dll, stop and tell your host.
+3. Start the game from Steam AFTER your host has started hosting.
+The title bar will say "[GUEST] looking for host..." and then "[GUEST] joined as Guest 2 - host <name>".
+"host not reachable - playing solo" means the host was not ready: quit the game and start it again.
+Turn it off: mods\zar-coop\Turn mod OFF.cmd     Remove it: mods\zar-coop\Remove.cmd
+Details: mods\zar-coop\README.txt

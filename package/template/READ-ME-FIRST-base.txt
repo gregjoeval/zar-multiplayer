@@ -1,0 +1,18 @@
+ZOMBIES AREN'T REAL - CO-OP MOD (version @@MODVER@@) - READ ME FIRST
+=================================================================
+This is an unofficial fan mod. The files you dragged into the game folder are:
+  dbghelp.dll        a tiny loader (the game loads a file with this name at start-up)
+  mods\zar-coop\     the mod, its settings (zar.ini), its documents and its source
+
+NOTHING ELSE TO RUN: just start the game from Steam. On the start menu / globe
+screen a small button  CO-OP MOD  appears in the top-left corner of the window
+(or press Ctrl+Shift+O). In it you choose HOST A GAME or JOIN A GAME, type or paste
+the host's address and password, and see who is in. No files to edit.
+
+Not seeing the button? Open mods\zar-coop\zar.ini: the first line must say
+"role = menu". More in mods\zar-coop\README.txt (plain language).
+
+Turn it off:  mods\zar-coop\Turn mod OFF.cmd     Remove it:  mods\zar-coop\Remove.cmd
+The old way (settings file + guest zip, "Host a session.cmd") still works.
+If Windows asked to replace dbghelp.dll and you said yes by accident: tell the person
+who gave you this.

@@ -31,7 +31,7 @@
 
 #define DUMP_CAP 256
 #define LINK_SEND_RVA 0x44BF0
-#define MOD_VERSION "16.0"
+#define MOD_VERSION "17.0"
 #define NOINLINE __attribute__((noinline))   // SEH note (stage 14): with this toolchain a __try only catches faults raised inside CALLED functions, so a guard around direct memory access calls a NOINLINE body (analysis\seh-guards.md)
 // from stage1\functions.csv (link_send). "??" = wildcard.
 static const char *LINK_SEND_SIG =
@@ -206,6 +206,7 @@ static void cfg_log(void) {
           g_cfg.key[0] ? "set" : "not set", g_cfg.pool3, g_cfg.src[8], g_cfg.strict, g_cfg.plan3, g_cfg.src[10], g_cfg.barfix, g_cfg.no_merge, g_debug, g_cfg.logdir8);
     if (g_cfg.join_port) logf_("CONFIG --coop-join on the command line: %s:%d", g_cfg.join_host, g_cfg.join_port);
     logf_("CONFIG cursors=%d(%s) (stage 10: every player sees every other player's cursor, name plate and pings)", g_cfg.cursors, g_cfg.src[16]);
+    logf_("CONFIG overlay=%d(%s) menu_key=%s(%s) (stage 19: the in-game co-op panel; only used with role = menu)", g_cfg.overlay, g_cfg.src[20], g_cfg.menu_key, g_cfg.src[21]);
     logf_("CONFIG messages=%d(%s) (join / leave / failure notices, roster summary on the menu line and each player's ping in the in-game status text, through the game's own message system; the green box is not touched; needs role host or guest)", g_cfg.messages, g_cfg.src[18]);
 }
 
@@ -826,6 +827,7 @@ static int scan_signature(const char *name, const char *sig, unsigned long expec
 static wchar_t g_suffix[320];          // title suffix currently wanted: " [LABEL] with Alice, Bob" (host) / " [GUEST 2: Bob] host Carol" (guest)
 static wchar_t g_applied[320];         // the suffix this thread appended last (so a changed roster replaces it instead of piling up)
 static CRITICAL_SECTION g_title_cs; static int g_title_on;
+static char g_ovl_note[48];            // stage 19: non-empty = the in-game panel is off although it was wanted: the title says so (ovlhook.h)
 static void title_update(void) {
     if (!g_title_on) return;
     const char *lab = g_cfg.label[0] ? g_cfg.label : (g_role == ROLE_HOST ? "HOST" : g_role == ROLE_GUEST ? "GUEST" : "");
@@ -839,6 +841,7 @@ static void title_update(void) {
     tx.state = st_state(&in); tx.label = lab; tx.idx = in.idx; tx.own = (in.idx > 0 && in.idx <= NG_MAX && g_snap_pr[in.idx]) ? g_snap_nm[in.idx] : ""; tx.host = g_snap_host; tx.players = g_snap_players; tx.names = g_snap_names;
     int stv = tx.state; int k = st_title(u8, sizeof u8, &tx);
     if (!k && lab[0]) snprintf(u8, sizeof u8, " [%s]", lab);       // passive role with a label: the label only
+    if (g_ovl_note[0]) { size_t l = strlen(u8); snprintf(u8 + l, sizeof u8 - l, " [co-op panel: %s - press the hotkey for help]", g_ovl_note); }
     wchar_t w[320]; if (MultiByteToWideChar(CP_UTF8, 0, u8, -1, w, 320) <= 0) { w[0] = 0; }
     wcsncpy(g_suffix, w, 319); g_suffix[319] = 0; LeaveCriticalSection(&g_title_cs);
     if (g_role == ROLE_HOST || g_role == ROLE_GUEST) { EnterCriticalSection(&g_ntc_cs); ntc_state(&g_ntc, stv, (int64_t)GetTickCount64()); LeaveCriticalSection(&g_ntc_cs); }       // stage 16: one in-game notice per failure state entered
@@ -1710,6 +1713,7 @@ static void leaderboard_hook_install(void) {
 }
 
 #include "runtime.h"               // stage 18: role menu - run-time host / join / leave engine, the API (zarapi.h), settings persistence, the debug test-control pipe
+#include "ovlhook.h"               // stage 19: role menu - the in-game panel (event hook, swap chain Present patch, D3D11 drawing, clipboard)
 // ---- start-up: part 1 runs inside DllMain (loader lock: kernel32 only, nothing that waits), part 2 on a thread ----
 static void write_off_line(const char *extra) {       // role off: at most one short line, overwritten at every start (the file never grows)
     mkdirs(g_cfg.logdir);

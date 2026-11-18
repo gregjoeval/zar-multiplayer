@@ -96,7 +96,10 @@ static NOINLINE void mt_pump_body(void *ctx) {      // runs on the game's main t
     g_mt_prev_us = t; InterlockedIncrement(&g_mt_frames);
     if (InterlockedCompareExchange(&g_mta.state, 1, 1) == 1 && g_mta.kind != MTA_NONE) { mt_exec(ctx); MemoryBarrier(); InterlockedExchange(&g_mta.state, 2); }
 }
-static void mt_pump(void *ctx) { mt_pump_body(ctx); }
+static void ovl_pump(void);                           // stage 19: ovlhook.h (the in-game panel; included after this file)
+static void ovl_setup(void);
+static int ovl_tc(const char *line, char *out, size_t n);
+static void mt_pump(void *ctx) { mt_pump_body(ctx); ovl_pump(); }
 // controller side: post one action and wait for the main thread (<= MT_WAIT_MS). cancel_ok: a pending (not yet started) action may be retracted when the session is being cancelled.
 // Returns 1 = ran (g_mta.ok tells the result), 0 = the main thread did not get to it (retracted), -1 = cancelled before it ran.
 static int rt_leaving(void);
@@ -548,6 +551,7 @@ static void tc_handle(const char *line, char *out, size_t n) {
     case TC_CANCEL: { int rc = zar_cancel(); k += snprintf(out + k, n - k, "rc=%s\n", ap_fail_name(rc)); break; }
     case TC_STALL: { if (c.reset) { zar_stall_reset(); k += snprintf(out + k, n - k, "stall reset\n"); } else { int f, g, a; zar_stall_stats(&f, &g, &a); k += snprintf(out + k, n - k, "stall frames=%d gap_max_ms=%d action_max_ms=%d\n", f, g, a); } break; }
     case TC_PING: k += snprintf(out + k, n - k, "pong pid=%lu\n", GetCurrentProcessId()); break;
+    case TC_OVL: k += ovl_tc(c.addr, out + k, n - k); break;
     default: break;
     }
     tc_state_text(out + k, n - k);
@@ -592,6 +596,7 @@ static void rt_menu_init(void) {
         MH_STATUS ms = MH_Initialize(); logf_("MH_Initialize=%s", MH_StatusToString(ms));
         if (ms == MH_OK && msg_layer_only()) {
             g_mt_hook = mt_pump; g_msg_tid = 0; InterlockedExchange(&g_api_ready, 1);
+            ovl_setup();      // stage 19: the in-game panel (event hook now, Present patch once the swap chain exists); logs its own line, switched off by overlay = 0
             logf_("MENU idle: role = menu, game code verified (4 routine windows of the host / join / leave code + lockstep signatures + free_all / coop_say / tr_format windows). INSTALLED: exactly one hook, the game's per-frame free_all at rva 0x%x (acts only for the frame function's call at rva 0x%x, once per frame, on the main thread). "
                   "NOT installed: no Winsock hook, no lockstep / pool / bar / cursor / status-line hook, no leaderboard guard, no command-line argument. No listener, no socket, no network thread, no control channel exists. The game behaves as unmodified until the in-game menu calls zar_host / zar_join.", MSG_RVA_LAYER, MSG_RVA_SITE);
         } else { InterlockedExchange(&g_dormant, 1); logf_("MENU: could not install the main-thread hook: the API is refused"); }

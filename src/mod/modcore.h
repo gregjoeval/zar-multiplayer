@@ -20,10 +20,11 @@ enum { ROLE_PASSIVE = 0, ROLE_HOST = 1, ROLE_GUEST = 2, ROLE_OFF = 3, ROLE_STEAM
 typedef struct {
     char role[16], host[128], bind[64], label[64], key[KEY_MAX + 1], logdir_s[520], last_host[128];
     int solo_fallback, role_id, role_known, data_port, ctl_port, game_port, pool3, strict, plan3, barfix, no_merge, debug, link, cursors, cursor_selftest, messages;   // link: 0 = auto (host assigns), 1 / 2 = forced (development)
+    int overlay; char menu_key[32];                   // stage 19: the in-game panel (role menu): overlay on/off, hotkey text
     int bind_loopback; unsigned long bind_addr;       // network order (set by the Windows glue)
     wchar_t logdir[260]; char logdir8[780];
     char join_host[128]; int join_port;              // --coop-join <addr>:<port> given by the player on the command line, if any
-    char src[20][24];                                // where each value came from (for the log): env / ini / default
+    char src[24][24];                                // where each value came from (for the log): env / ini / default
 } Cfg;
 
 // environment lookup supplied by the caller: returns 1 and fills out if the variable is set and not empty
@@ -95,6 +96,8 @@ static void modcfg_load(Cfg *c, const char *ini, EnvFn envf, const char *cmdline
     mc_str(c, envf, ini, 17, "ZAR_SOLO_FALLBACK", "solo_fallback", "1", b, sizeof b); c->solo_fallback = flag_on(b, 1);     // stage 14: guest only - if the host's control port does not answer at start, the game starts solo (no --coop-join)
     mc_str(c, envf, ini, 18, "ZAR_MESSAGES", "messages", "1", b, sizeof b); c->messages = flag_on(b, 1);     // stage 16: join / leave / failure notices and the roster in the status lines, through the game's own message system (needs role host/guest)
     mc_str(c, envf, ini, 19, "ZAR_LAST_HOST", "last_host", "", c->last_host, sizeof c->last_host);     // stage 18 (role menu): the join address used last (remembered by the menu to prefill the panel)
+    mc_str(c, envf, ini, 20, "ZAR_OVERLAY", "overlay", "1", b, sizeof b); c->overlay = flag_on(b, 1);          // stage 19: the in-game co-op panel (role menu only); 0 = no hook, nothing drawn
+    mc_str(c, envf, ini, 21, "ZAR_MENU_KEY", "menu_key", "ctrl+shift+o", c->menu_key, sizeof c->menu_key);      // stage 19: hotkey that opens / closes the panel (examples: Ctrl+Shift+O, F9, Insert, off)
     c->cursor_selftest = envf && envf("ZAR_CURSOR_SELFTEST", b, sizeof b) && b[0] == '1';                  // development only (environment only, never read from the ini): synthetic cursors through the private path
 }
 
@@ -142,7 +145,7 @@ static int log_class(const char *m) {
     static const char *const pre[] = { "SESSION", "ROSTER", "SUMMARY", "CONFIG", "role=", "zarhook", "ARGS", "SLOT", "LOG ", "POOL3 enabled", "POOL3 INIT", "POOL3 runtime", "POOL3 strict", "POOL3 CTL", "POOL3 swap self-test",
         "POOL3 hooks", "CURSORS", "POOL3 HASH", "PLAN3 flag", "PLAN3 loadouts", "PLAN3 G2 loadout at Start", "PLAN3 P_g2", "PLAN3: planning paths", "PLAN3 LOADOUT frame NOT", "RX path", "TX path", "RELAY: S1",
         "DLL data listener", "DLL control listener", "hook ", "MH_", "host:", "control channel", "GRX: game socket", "GRX: join preamble", "GRX: connection closed", "window label", "NAME ", "cmdline", "image base",
-        "BAR ", "G1 relay", "G2 relay", "G3 relay", "G4 relay", "G5 relay", "G6 relay", "G7 relay", "guest:", "lockstep_", "link_send", "scan:", "multi", "MENU_OFF_FIXUP", "REACH", "SOLO", "VERSION", "DEBUG:", "MSG", "LAT ", "API", "MENU", "MT ", "MT:", "SETTINGS", "TESTCTL", "RT ", NULL };
+        "BAR ", "G1 relay", "G2 relay", "G3 relay", "G4 relay", "G5 relay", "G6 relay", "G7 relay", "guest:", "lockstep_", "link_send", "scan:", "multi", "MENU_OFF_FIXUP", "REACH", "SOLO", "VERSION", "DEBUG:", "MSG", "LAT ", "API", "MENU", "OVL", "MT ", "MT:", "SETTINGS", "TESTCTL", "RT ", NULL };
     if (has_any(m, kw) || has_prefix_any(m, pre)) return LC_KEEP;
     if ((!strncmp(m, "HASHCHECK", 9) || !strncmp(m, "POOLCHECK", 9)) && strstr(m, "MATCH")) return LC_SAMPLE;
     return LC_DROP;
