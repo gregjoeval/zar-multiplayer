@@ -44,8 +44,8 @@ role = off
 ; cursors: every player sees every other player's mouse cursor, name plate and right-click pings (drawing only; default on with role host / guest). cursors = 0 = only the one partner cursor the game itself shows.
 ;cursors = 1
 
-; messages: join / leave / failure notices and the list of players inside the game, with the game's own message routine (presentation only; version 14). They exist only for sessions with more than
-; one guest (3+ players) and for a guest's failure states; with a host and one guest nothing changes. The status lines "CO-OP with <name>" / "<name> CONNECTED" then name the whole session.
+; messages: join / leave / failure notices, a roster summary and every player's ping inside the game, in the game's own blue message text (presentation only; versions 14 / 15). They exist only for sessions with more than
+; one guest (3+ players) and for a guest's failure states; with a host and one guest nothing changes. The green CONNECTED box is never changed. In planning and battles the game's "CO-OP  with <name>  <ms> ms" line lists each player with his ping.
 ; messages = 0 turns it all off (the window title still shows the status). Default on with role host / guest; each player decides for his own PC.
 ;messages = 1
 

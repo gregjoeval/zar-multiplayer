@@ -47,9 +47,9 @@ What you will see: the game window's title bar gets a short tag:
         quit and start the game again.
    [GUEST] left / host gone                the connection to the host was lost
    [GUEST] mod inactive: game version differs   (see GAME UPDATES below)
-Version 14 also says the important things INSIDE the game, with the game's own
-message text (see IN-GAME MESSAGES below): who joined or left, how many players
-there are, and why a guest could not join.
+Since version 14 the mod also says the important things INSIDE the game, with the
+game's own blue message text (see IN-GAME MESSAGES below): who joined or left, who
+is in the session, why a guest could not join and, in a battle, every player's ping.
 To turn the mod off for a while (the game then runs exactly as without it):
    open the folder mods\zar-coop in the game folder and double-click
    "Turn mod OFF.cmd". "Turn mod ON.cmd" switches it on again. This takes effect
@@ -229,12 +229,12 @@ rules apply to the log file of your friend; the two logs can be put side by
 side by their times (each file starts at 0).
 
 
-=====================================================================
-IN-GAME MESSAGES  (new in version 14)
+==================================================================================================================================
+IN-GAME MESSAGES  (version 14, changed in version 15)
 =====================================================================
 Until version 13 the status was only in the window's title bar. Now, when the
 session has MORE THAN ONE guest (3 or more players), the game itself shows it,
-in the game's own message line and its own text style:
+in the game's own blue message text:
 - When somebody joins or leaves, every player gets one short message:
      CO-OP: Dan joined - 3 players
      CO-OP: Guest 3 left - 2 players
@@ -245,21 +245,46 @@ in the game's own message line and its own text style:
   least 4 seconds. A message waits until a message of the game itself (for example
   its own "CO-OP: Dan joined") has finished and never cuts it off.
 - On the globe / menu screen the message is the game's usual status line at the
-  bottom left; it stays there until the game shows another one (the game does
-  the same with its own co-op messages). In a battle or in planning it is the
+  bottom left. NEW in version 15: a few seconds after the last notice that line
+  settles on a roster summary, so it does not keep saying "X joined" for ever:
+     CO-OP: 5 players - Carol (host), Guest 1, Guest 2 +2
+  (everybody in the session, host first; the line is at most 56 characters so that it stays clear of the DAILY CHALLENGE button, a longer list is cut with "+K"). It is
+  refreshed when the roster changes (the notice first, the summary after it), it
+  is never written over a message the game put there itself, and it is not touched
+  any more once the session has ended. In a battle or in planning a notice is the
   game's usual message flash on the map, which fades after a few seconds.
 - A guest who cannot join is told the same way: "CO-OP: host not reachable -
   playing solo", "CO-OP: host refused - wrong password", "CO-OP: host is full -
   will keep trying", and after a session of 3 or more players "CO-OP: lost the
   host - the session has ended".
-- The game's standing co-op line (the green "... CONNECTED" box on the globe
-  screen and the "CO-OP with <name> <ms> ms" line in planning and battles)
-  names the whole session instead of one partner. Example with a host and two
-  guests, on the host's PC:
-     3 players: Bob, Guest 2  CONNECTED
-     CO-OP  with 3 players: Bob, Guest 2  38 ms
-  (the count includes you; the names are the OTHER players; a long list is cut
-  with "+2"; the wording around the names is the game's own, in your language).
+- THE GREEN BOX is the game's own again. Version 14 also changed the green
+  "... CONNECTED" box at the bottom right of the globe screen; version 15 does
+  not touch it at all: it shows exactly what the unmodified game shows.
+- THE PING OF EVERY PLAYER (new in version 15). In planning and in battles the game
+  has a blue status line "CO-OP  with <name>  <ms> ms" (its ping to its one
+  partner). With 3 or more players the mod puts every player's ping into that
+  same line, using the game's own wording around it. The line ends with the
+  game's own partner and the game's own number, the other players come first:
+     on the host (Guest 1 is the game's partner):
+        CO-OP  with Guest 2 38 ms, Guest 3 45 ms, Guest 1  12 ms
+     on Guest 2 (the host is the game's partner):
+        CO-OP  with Guest 1 32 ms, Guest 3 65 ms, Carol  20 ms
+  What the numbers are (ping = round trip in milliseconds, smoothed a little):
+     - on the HOST: each guest's round trip between the host and that guest;
+     - on a GUEST: the last entry (the host) is that guest's own round trip to the
+       host - the game's own number; another guest's number is YOUR round trip to
+       the host PLUS THAT GUEST's round trip to the host, because everything between
+       two guests travels through the host (it is what a message from you to that
+       player really takes).
+  Numbers of 999 or more show as "999+". A player without a measurement yet is
+  shown by name only. With many players the names are shortened in a fixed
+  way ("Guest 2" becomes "G2", other names are cut to 4 letters) and the last
+  players are replaced by "+K"; the whole text never exceeds 56 characters
+  between the game's words. The host measures its guests and sends the table to
+  the guests about once a second (a small private message; a guest with an older
+  version simply ignores it and sees the line as before). The line only appears with a
+  session of 3 or more players. The other co-op status lines (waiting, the other
+  player in a menu, "waiting for ...") are the game's own.
 With just a host and ONE guest NOTHING changes: no message, no changed line (the
 game announces its one partner by itself). The title-bar tags stay as before.
 Names are shown as plain letters (anything else becomes "?"), and a name that is
@@ -296,8 +321,9 @@ WHAT WORKS, WHAT DOES NOT YET
   switch it off (then you see only the partner the game itself shows). Everybody
   sees these extra cursors only if they run this version; a player who has it off
   simply does not see them.
-- In-game messages and the roster in the standing co-op lines (version 14, see
-  IN-GAME MESSAGES). Set  messages = 0  in zar.ini to switch them off.
+- In-game messages, the roster summary and every player's ping in the in-game co-op
+  line (versions 14 and 15, see IN-GAME MESSAGES). Set  messages = 0  in zar.ini to
+  switch them off.
 - Things guests place during planning belong to one shared "guest" seat (the
   game has only one guest seat). Guests can edit each other's placements.
 - Whenever one player opens their menu or pause screen it shows for everybody.
@@ -310,11 +336,12 @@ WHAT WORKS, WHAT DOES NOT YET
 - A guest whose host does not answer when the game starts plays a normal solo
   game (see FOR FRIENDS). It does not retry later: restart the game.
 - How far this has been tested: everything so far ran on ONE PC with several
-  game windows. The in-game messages (version 14) were tested with a host and up
-  to 4 guests: the messages and the globe line were checked on screen and in the
-  game's own log; the battle / planning versions (message flash at the top of the
-  map, the "CO-OP with ..." line) were run through the game's own text routine but
-  NOT looked at in a real battle yet. A host with 2 guests has been played through planning and
+  game windows. The in-game messages (versions 14 / 15) were tested with a host and
+  up to 4 guests: the notices, the blue roster summary and the unchanged green box
+  were checked on screen and in the game's own log; the ping line of version 15
+  was run through the game's own text routine (with artificial delays to give the
+  numbers different values) but NOT looked at in a real battle or in planning yet:
+  there it is not known whether a long line is clipped at the edge of the screen. A host with 2 guests has been played through planning and
   battles, with cursors, name plates and ping colours checked on screen. NOT
   tested yet: battles with 3 or more guests (only their start-up and handshake
   were tested, up to 4 guests), separate PCs and real networks, a game started

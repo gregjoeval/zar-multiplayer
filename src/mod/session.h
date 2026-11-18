@@ -106,7 +106,8 @@ static int roster_parse(const uint8_t *f, uint32_t n, Roster *r) {
 // ---- guest-side control state (what the host told this guest) ----
 typedef struct { int have_assign, idx, count, maxg, refused, reason, mode_final, mode_val; Roster roster; int have_roster; unsigned roster_ver; int slot_ver, slot_link, slot_reason, slot_port, slot_count;
     void (*cur_cb)(void *ud, int origin, int is_mark, int vis, float x, float y); void *cur_ud;      // stage 10: the host relays another guest's cursor / ping (cursors.h); NULL = ignore (cursors off)
-    uint64_t n_cur, n_mark; } GCtl;
+    uint64_t n_cur, n_mark;
+    int lat_ms[NG_MAX + 1]; unsigned lat_ver; uint64_t n_lat; } GCtl;      // stage 17: the host's latency table (round trip host <-> guest idx, ms, -1 unknown), lat_ver counts the frames received
 static int gctl_frame(GCtl *g, const uint8_t *f, uint32_t n) {       // 1 = ok, 0 = malformed (drop the control connection)
     if (n < 1) return 0;
     if (f[0] == K_P3_MODE) { if (n != 3 || f[1] > 1 || f[2] > 1) return 0; g->mode_val = f[2]; if (f[1]) g->mode_final = 1; return 1; }
@@ -115,6 +116,7 @@ static int gctl_frame(GCtl *g, const uint8_t *f, uint32_t n) {       // 1 = ok, 
     if (f[0] == K_P3_CUR) { int o, v; float x, y; if (!cur_parse_ctl_cur(f, n, CUR_LIM_DEFAULT, &o, &v, &x, &y)) return 0; g->n_cur++; if (g->cur_cb) g->cur_cb(g->cur_ud, o, 0, v, x, y); return 1; }
     if (f[0] == K_P3_MARK) { int o; float x, y; if (!cur_parse_ctl_mark(f, n, CUR_LIM_DEFAULT, &o, &x, &y)) return 0; g->n_mark++; if (g->cur_cb) g->cur_cb(g->cur_ud, o, 1, 0, x, y); return 1; }
     if (f[0] == K_P3_SLOT) { CtlSlot s; if (!ctl_parse_slot(f, n, &s)) return 0; g->slot_link = s.link; g->slot_reason = s.reason; g->slot_port = s.port; g->slot_count = s.count; g->slot_ver++; return 1; }
+    if (f[0] == K_P3_LAT) { int m[NG_MAX + 1]; if (!lat_parse(f, n, m)) return 0; memcpy(g->lat_ms, m, sizeof m); g->lat_ver++; g->n_lat++; return 1; }      // stage 17 (a build that does not know this kind falls into the line below and ignores it)
     return 1;     // unknown kinds from a newer host are ignored
 }
 

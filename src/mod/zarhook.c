@@ -28,7 +28,7 @@
 
 #define DUMP_CAP 256
 #define LINK_SEND_RVA 0x44BF0
-#define MOD_VERSION "14.0"
+#define MOD_VERSION "15.0"
 #define NOINLINE __attribute__((noinline))   // SEH note (stage 14): with this toolchain a __try only catches faults raised inside CALLED functions, so a guard around direct memory access calls a NOINLINE body (analysis\seh-guards.md)
 // from stage1\functions.csv (link_send). "??" = wildcard.
 static const char *LINK_SEND_SIG =
@@ -203,7 +203,7 @@ static void cfg_log(void) {
           g_cfg.key[0] ? "set" : "not set", g_cfg.pool3, g_cfg.src[8], g_cfg.strict, g_cfg.plan3, g_cfg.src[10], g_cfg.barfix, g_cfg.no_merge, g_debug, g_cfg.logdir8);
     if (g_cfg.join_port) logf_("CONFIG --coop-join on the command line: %s:%d", g_cfg.join_host, g_cfg.join_port);
     logf_("CONFIG cursors=%d(%s) (stage 10: every player sees every other player's cursor, name plate and pings)", g_cfg.cursors, g_cfg.src[16]);
-    logf_("CONFIG messages=%d(%s) (stage 16: join / leave / failure notices and the roster in the status lines, through the game's own message system; needs role host or guest)", g_cfg.messages, g_cfg.src[18]);
+    logf_("CONFIG messages=%d(%s) (join / leave / failure notices, roster summary on the menu line and each player's ping in the in-game status text, through the game's own message system; the green box is not touched; needs role host or guest)", g_cfg.messages, g_cfg.src[18]);
 }
 
 // =====================================================================================
@@ -260,7 +260,10 @@ static volatile LONG g_solo;                      // guest: the host's control p
 static volatile LONG g_ever_joined, g_slot_reason;   // guest: an index was assigned at some point; reason of the last refusal (SLOT_FULL / SLOT_BADKEY)
 static volatile LONG g_ctl_connected;             // guest: control link to the host is up (set by the control thread)
 static volatile LONG g_args_go = 1;              // 0 = the init thread decided to withhold the co-op argument (the game reads its own, unchanged command line)
-#include "msghook.h"                // stage 16: main-thread hook + status-line hook (game-side machinery of the in-game messages)
+#include "msghook.h"                // stage 16/17: main-thread hook + status-line hook (game-side machinery of the in-game messages)
+static int64_t qpc_us(void) { static LARGE_INTEGER fq; LARGE_INTEGER c; if (!fq.QuadPart) QueryPerformanceFrequency(&fq); QueryPerformanceCounter(&c); return (int64_t)((double)c.QuadPart * 1e6 / (double)fq.QuadPart); }
+// stage 17: the game's own smoothed round trip to its partner (guest 1 on the host), exactly the number its status line prints: float at RVA 0x6C7E4C times the float at 0x60BF70 (read-only, under SEH)
+static int lat_game_read(void) { int v = -1; __try { float r = *(volatile float *)(g_base + MSG_RVA_RTT), f = *(volatile float *)(g_base + MSG_RVA_RTT_FACTOR); v = lat_game_ms(r, f); } __except (1) { v = -1; } return v; }
 static int g_snap_players, g_snap_pr[NG_MAX + 1]; static char g_snap_names[300], g_snap_host[NAME_MAX + 1], g_snap_nm[NG_MAX + 1][NAME_MAX + 1];   // last roster: guarded by g_title_cs
 
 static void x_flush_locked(int g) {
@@ -371,7 +374,8 @@ static DWORD WINAPI x_worker(LPVOID unused) {
             }
             if (x->pre_done && g_S.x[g].bound && x->held.len && !x->dead) { __try { hio_feed_gx(&g_hio, g, x->held.p, x->held.len); } __except (1) { x->dead = 1; g_hio_fault = 1; logf_("EXCEPTION in extra-guest input: dropping G%d", g); } x->held.len = 0; }   // joins only after its control handshake: negotiation and join are atomic
             if (g_R.reject[g]) x->dead = 1;
-            if (!x->dead && g_R.joined[g]) { ULONGLONG now = GetTickCount64(); if (now - x->lastping >= 500) { uint8_t p[9]; p[0] = K_PING; wr64(p + 1, now); gx_emit(NULL, g, p, 9); x->lastping = now; } }
+            if (!x->dead && g_R.joined[g]) { ULONGLONG now = GetTickCount64(); if (now - x->lastping >= 500) { uint8_t p[9]; lat_enc_ping(p, lat_now()); gx_emit(NULL, g, p, 9); x->lastping = now; } }      // stage 17: the stamp is microseconds of a monotonic clock; the Pong that comes back is the round trip to this guest (lat.h)
+            if (g_R.dbg_pong_us[2] | g_R.dbg_pong_us[3] | g_R.dbg_pong_us[4] | g_R.dbg_pong_us[5] | g_R.dbg_pong_us[6] | g_R.dbg_pong_us[7]) relay_dbg_flush(&g_R);
             x_flush_locked(g);
             if (x->dead) x_close_locked(g, "dropped");
         }
@@ -1277,6 +1281,26 @@ static DWORD WINAPI ctl_host_thread(LPVOID unused) {    (void)unused;
             }
             LeaveCriticalSection(&g_rcs);
         }
+        {   // stage 17: the latency table of the guests is refreshed and sent to every guest about once a second (only with 2+ guests and messages on); an older guest build ignores the frame
+            static ULONGLONG lat_t0, lat_log; ULONGLONG now = GetTickCount64();
+            if (now - lat_t0 >= 1000 && InterlockedCompareExchange(&g_msg_state, 1, 1) == 1) {
+                lat_t0 = now;
+                EnterCriticalSection(&g_rcs);
+                if (sess_count(&g_S) >= 2) {
+                    int ms[NG_MAX + 1]; int64_t nu = lat_now(); for (int i = 0; i <= NG_MAX; i++) ms[i] = -1;
+                    for (int gi = 1; gi <= NG_MAX; gi++) if (sess_connected(&g_S, gi)) ms[gi] = gi == 1 ? lat_game_read() : lat_get_ms(&g_R.lat, gi, nu);
+                    uint8_t lf[LAT_FRAME_MAX]; uint32_t ln = lat_enc(lf, ms);
+                    for (int i = 0; i < CTL_SLOTS; i++) if (g_ctl[i].s != INVALID_SOCKET && g_S.c[i].bound_idx) ctl_send_raw(g_ctl[i].s, lf, ln);
+                    EnterCriticalSection(&g_ntc_cs); ntc_lat_set(&g_ntc, ms, (int64_t)now); LeaveCriticalSection(&g_ntc_cs);
+                    if (now - lat_log >= 5000) {
+                        lat_log = now; char t[160]; int k = 0;
+                        for (int gi = 1; gi <= NG_MAX; gi++) if (ms[gi] >= 0 || sess_connected(&g_S, gi)) k += snprintf(t + k, sizeof t - k, "%sg%d=%s%d%s", k ? " " : "", gi, ms[gi] < 0 ? "?" : "", ms[gi] < 0 ? 0 : ms[gi], gi == 1 ? "(game)" : "(mod)");
+                        logf_("LAT table (host, round trip host<->guest, ms): %s [mod samples %llu, rejected %llu]", t, (unsigned long long)g_R.lat.n_samples, (unsigned long long)g_R.lat.n_rejected);
+                    }
+                }
+                LeaveCriticalSection(&g_rcs);
+            }
+        }
         Sleep(4);
     }
 }
@@ -1344,6 +1368,10 @@ static DWORD WINAPI ctl_guest_thread(LPVOID unused) {    (void)unused;
                             logf_("SLOT: the host gave this guest link %d: the game connects to port %d (%d guest(s) connected)", g_gctl.slot_link, g_gctl.slot_port, g_gctl.slot_count);
                         } else if (g_gctl.slot_reason == SLOT_BUSY) { logf_("SLOT: the host says guest 1 is still joining: asking again shortly"); dead = 1; retry_ms = 700; }
                         else { InterlockedExchange(&g_slot_reason, g_gctl.slot_reason); LONG prev = InterlockedExchange(&g_slot_state, 2); if (prev != 2) logf_("SLOT: the host REFUSED this guest: %s", g_gctl.slot_reason == SLOT_BADKEY ? "wrong or missing key (check key = in zar.ini; fix it and restart the game)" : "all guest slots are in use (asking again every 10 s)"); dead = 1; retry_ms = g_gctl.slot_reason == SLOT_BADKEY ? 60000 : 10000; }
+                    }
+                    if (f[0] == K_P3_LAT && InterlockedCompareExchange(&g_msg_state, 1, 1) == 1) {      // stage 17: the host's latency table (round trip host <-> each player)
+                        EnterCriticalSection(&g_ntc_cs); ntc_lat_set(&g_ntc, g_gctl.lat_ms, (int64_t)GetTickCount64()); LeaveCriticalSection(&g_ntc_cs);
+                        if (g_gctl.n_lat == 1 || g_gctl.n_lat % 30 == 0) { char t[160]; int k = 0; for (int gi = 1; gi <= NG_MAX; gi++) if (g_gctl.lat_ms[gi] >= 0) k += snprintf(t + k, sizeof t - k, "%sg%d=%d", k ? " " : "", gi, g_gctl.lat_ms[gi]); logf_("LAT table received from the host (#%llu, round trip host<->player, ms): %s", (unsigned long long)g_gctl.n_lat, t); }
                     }
                     if (f[0] == K_P3_MODE) { InterlockedExchange(&g_mode_val, g_gctl.mode_val); if (g_gctl.mode_final) InterlockedExchange(&g_mode_final, 1); logf_("POOL3 CTL: host announced mode=%u final=%u", f[2], f[1]); }
                     if (f[0] == K_P3_ASSIGN && !had) {
@@ -1776,6 +1804,14 @@ static DWORD WINAPI init_thread2(LPVOID unused) {
         }
     }
     relay_init(&g_R, NULL, NULL, relay_log);
+    lat_clock_us = qpc_us;
+    {   // development switch (never documented for players): ZAR_LAT_DEBUG_DELAY="30,60,90" = artificial extra delay in ms for guests 2, 3, 4 ... (the mod's own Pong replies and its own measurement)
+        char d[64];
+        if (g_role == ROLE_HOST && env_get("ZAR_LAT_DEBUG_DELAY", d, sizeof d)) {
+            int gi = 2; for (const char *q = d; *q && gi <= NG_MAX; gi++) { int v = atoi(q); if (v < 0) v = 0; if (v > 900) v = 900; g_R.dbg_pong_us[gi] = (int64_t)v * 1000; g_R.lat.dbg_us[gi] = (int64_t)v * 1000; const char *c = strchr(q, ','); if (!c) break; q = c + 1; }
+            logf_("DEBUG: ZAR_LAT_DEBUG_DELAY active (artificial delays g2..g7 in ms: %lld %lld %lld %lld %lld %lld)", (long long)g_R.dbg_pong_us[2] / 1000, (long long)g_R.dbg_pong_us[3] / 1000, (long long)g_R.dbg_pong_us[4] / 1000, (long long)g_R.dbg_pong_us[5] / 1000, (long long)g_R.dbg_pong_us[6] / 1000, (long long)g_R.dbg_pong_us[7] / 1000);
+        }
+    }
     hio_init(&g_hio, &g_R, NULL, s1_real_recv, s1_real_send, gx_emit);
     { SessEnv se = { NULL, sc_send, sc_drop, sc_data_drop, sc_log, sc_pool_hash, sc_neg, sc_mode_for, sc_cur_up }; sess_init(&g_S, &se, (const uint8_t *)g_cfg.key, strlen(g_cfg.key)); }
     g_S.game_port = g_cfg.game_port; g_S.data_port = g_cfg.data_port;

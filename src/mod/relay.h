@@ -66,6 +66,7 @@ static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] 
 static uint64_t rd64(const uint8_t *p) { return (uint64_t)rd32(p) | (uint64_t)rd32(p + 4) << 32; }
 static void wr32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 static void wr64(uint8_t *p, uint64_t v) { wr32(p, (uint32_t)v); wr32(p + 4, (uint32_t)(v >> 32)); }
+#include "lat.h"            // stage 17: per-guest round-trip table + the private K_P3_LAT frame (needs K_PING / K_PONG, rd64 / wr64, NG_MAX)
 
 // ---- growable byte buffer ----
 typedef struct { uint8_t *p; size_t len, cap; } RBuf;
@@ -286,6 +287,8 @@ typedef struct Relay {
     char name[NG_MAX + 1][NAME_MAX + 1]; int named[NG_MAX + 1]; unsigned names_ver;   // name[0] = host; named[i] = a Hello carried a (non-empty, sanitised) name
     // ---- cursors / pings (stage 10): latest state per origin + per-destination coalescing for the machines that cannot see another guest natively (cursors.h) ----
     CurHub cur;
+    // ---- latency (stage 17): the mod's own round trips to the extra guests (Ping / Pong on their data links); dbg_pong_us = development switch: delay the mod's own Pong replies to a guest by this much (0 = off) ----
+    Lat lat; int64_t dbg_pong_us[NG_MAX + 1]; struct { int used; int64_t due; uint8_t f[9]; } dpong[NG_MAX + 1][4];
 } Relay;
 
 #define RLOG(R, ...) do { if ((R)->logf) (R)->logf((R)->ud, __VA_ARGS__); } while (0)
@@ -321,6 +324,12 @@ static void relay_init(Relay *R, void *ud, void (*emit)(void *, int, const uint8
     memset(R, 0, sizeof *R); R->ud = ud; R->emit = emit; R->logf = logf; cur_hub_init(&R->cur, CUR_LIM_DEFAULT);
     for (int g = 2; g <= NG_MAX; g++) { R->gin[g].maxf = XG_MAX_FRAME; R->gin[g].strict = 1; }
     relay_battle_reset(R);
+}
+// development switch only: send the held-back Pong replies that are due (called by the glue's loop; cheap)
+static void r_emit(Relay *R, int sink, const uint8_t *f, uint32_t n);
+static void relay_dbg_flush(Relay *R) {
+    int64_t now = lat_now();
+    for (int g = 2; g <= NG_MAX; g++) for (int q = 0; q < 4; q++) if (R->dpong[g][q].used && now >= R->dpong[g][q].due) { R->dpong[g][q].used = 0; r_emit(R, g, R->dpong[g][q].f, 9); }
 }
 // host<->G1 socket went away: forget the session (caller also drops every extra guest and resets the HostIO)
 static void relay_s1_reset(Relay *R) {
@@ -851,7 +860,7 @@ static void r_gx_frame(Relay *R, int g, const uint8_t *f, uint32_t n) {
         r_emit(R, g, R->c_hello.p, (uint32_t)R->c_hello.len);
         if (R->have_where) r_emit(R, g, R->c_where.p, (uint32_t)R->c_where.len);
         if (R->have_rules) r_emit(R, g, R->c_rules.p, (uint32_t)R->c_rules.len);
-        R->joined[g] = 1;
+        R->joined[g] = 1; lat_reset(&R->lat, g);
         int first_x = 1; for (int j = 2; j <= NG_MAX; j++) if (j != g && R->joined[j]) first_x = 0;
         if (plan3_on_fn(R) && R->rx_eng && R->rd_frame[1].len >= 18 && (first_x ? R->g1_ready_obs : R->rd_sent)) {      // a new guest who is not ready yet: the host game must not keep seeing the Guest seat ready
             PBuf t = {0}; pb_add(&t, R->rd_frame[1].p, R->rd_frame[1].len); t.p[17] = 0; r_emit(R, SINK_HOST, t.p, (uint32_t)t.len); pb_free(&t); R->rd_sent = 0; if (first_x) R->rd_flag[1] = 1;
@@ -862,10 +871,14 @@ static void r_gx_frame(Relay *R, int g, const uint8_t *f, uint32_t n) {
         if (R->n_starts && !R->live[g]) RLOG(R, "NOTE: a battle may already be running (host Start seen earlier); G%d joined after it and will not act in it", g);
         return;
     case K_PING: {
+        if (R->dbg_pong_us[g] > 0 && n == 9) {      // development switch (ZAR_LAT_DEBUG_DELAY): the reply is held back; relay_dbg_flush sends it when due
+            for (int q = 0; q < 4; q++) if (!R->dpong[g][q].used) { R->dpong[g][q].used = 1; R->dpong[g][q].due = lat_now() + R->dbg_pong_us[g]; memcpy(R->dpong[g][q].f, f, 9); R->dpong[g][q].f[0] = K_PONG; return; }
+            return;
+        }
         uint8_t *t = (uint8_t *)malloc(n); if (!t) return;
         memcpy(t, f, n); t[0] = K_PONG; r_emit(R, g, t, n); free(t); return;
     }
-    case K_PONG: return;
+    case K_PONG: lat_pong(&R->lat, g, f, n, lat_now()); return;      // stage 17: the answer to the mod's own Ping (never forwarded anywhere, as before)
     case K_SEAL:
         if (n >= 17) {
             int64_t A = (int64_t)rd64(f + 1), B = (int64_t)rd64(f + 9);

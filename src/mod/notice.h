@@ -1,4 +1,4 @@
-// notice.h (stage 16) - pure (no Windows API) logic of the in-game messages: the notice queue that is drained on the game's main thread, the roster text that replaces the name
+// notice.h (stage 17; first written in stage 16) - pure (no Windows API) logic of the in-game messages: the notice queue that is drained on the game's main thread, the roster text that replaces the name
 // in the game's standing status lines, name sanitising (the session key never survives into a name), the log scrubber, and the argument-array patch of the game's tr_format.
 // Unit-tested offline (test\tests_s16.inc). The game-side glue (hooks, the call of the game's coop_say) is in msghook.h.
 //
@@ -29,7 +29,10 @@
 #define NTC_STOMP_AGE_MS 2000    // a game flash may be replaced only once it has been on screen this long ...
 #define NTC_STOMP_WAIT_MS 6000   // ... and only if the oldest queued notice has waited at least this long
 #define NTC_EXPIRE_MS 300000     // a notice that could not be shown within this time (e.g. the player never left a screen that cannot show it) is dropped
-#define SL_MAX 44                // longest roster text in the status lines (characters)
+#define SM_MAX 56                // longest roster summary line (the persistent blue menu line), characters: longer text runs into the DAILY CHALLENGE button at the bottom right of the globe screen (seen in the live pictures)
+#define NTC_SUM_DELAY_MS 6000    // the roster summary replaces the last notice this long after the roster changed / the last notice was shown
+#define LN_MAX 56                // longest text put in place of {name} in the in-game status line (the game adds "CO-OP  with " before and "  <ms> ms" after)
+#define NTC_LAT_FRESH_MS 6000    // a latency table older than this is treated as unknown
 
 enum { NK_JOIN = 1, NK_LEAVE, NK_SELF, NK_FAIL };
 enum { NF_SOLO = 1, NF_BADKEY, NF_FULL, NF_GONE };
@@ -43,7 +46,8 @@ typedef struct {
     int big_seen, last_state;
     NqItem q[NQ_CAP]; int qn;
     int64_t last_shown; int has_shown;
-    char sl[SL_MAX + 1]; unsigned sl_ver;
+    char sum[SM_MAX + 1]; unsigned sum_ver, sum_shown; int64_t t_change;           // roster summary for the persistent menu line (empty = none) + when it is due
+    int lat[NG_MAX + 1]; int64_t lat_t; unsigned lat_ver;                         // latency table: round trip host <-> player i in ms (-1 unknown); lat_ver = tables received
     uint64_t n_shown, n_merged, n_dropped, n_expired, n_stomp_wait, n_rejected_names;
 } Ntc;
 
@@ -86,25 +90,74 @@ static size_t ntc_scrub(char *b, size_t n, size_t cap, const char *key) {
     b[o] = 0; return o;
 }
 
-// ------------------------------------------------------------------ the roster text of the status lines
-static void ntc_sl_build(Ntc *E, int self) {
-    char s[SL_MAX + 1]; s[0] = 0;
+// ------------------------------------------------------------------ the roster summary (the persistent blue menu line) and the in-game status line
+// summary: "CO-OP: 5 players - Carol (host), Guest 1, Guest 2, Guest 3 +1" (empty while fewer than 3 players: a plain host + 1 guest session is never touched)
+static void ntc_sum_build(Ntc *E, int64_t now) {
+    char s[SM_MAX + 1]; s[0] = 0;
     if (E->p_count >= 3) {
-        int others[NG_MAX + 1], k = 0; for (int i = 0; i <= NG_MAX; i++) if (E->p_present[i] && i != self) others[k++] = i;
-        int n = snprintf(s, sizeof s, "%d players:", E->p_count), added = 0;
-        for (int j = 0; j < k; j++) {
-            const char *nm = E->p_name[others[j]]; int rem_after = k - (added + 1);
-            int need = (added ? 2 : 1) + (int)strlen(nm), suf = rem_after > 0 ? 4 : 0;
-            if (n + need + suf > SL_MAX) break;
+        int tot = E->p_count, n = snprintf(s, sizeof s, "CO-OP: %d players -", tot), added = 0;
+        for (int i = 0; i <= NG_MAX; i++) if (E->p_present[i]) {
+            char nm[NTC_NAME + 10]; snprintf(nm, sizeof nm, "%s%s", E->p_name[i], i == 0 ? " (host)" : "");
+            int rem_after = tot - (added + 1), need = (added ? 2 : 1) + (int)strlen(nm), suf = rem_after > 0 ? 4 : 0;
+            if (n + need + suf > SM_MAX) break;
             n += snprintf(s + n, sizeof s - n, "%s%s", added ? ", " : " ", nm); added++;
         }
-        if (added < k) snprintf(s + n, sizeof s - n, " +%d", k - added);
+        if (added < tot) snprintf(s + n, sizeof s - n, " +%d", tot - added);
     }
-    if (strcmp(s, E->sl)) { strcpy(E->sl, s); E->sl_ver++; }
+    if (strcmp(s, E->sum)) { strcpy(E->sum, s); E->sum_ver++; E->t_change = now; }
 }
-// copy the current roster text; returns its length (0 = leave the game's own text alone)
-static size_t ntc_sl_get(const Ntc *E, char *o, size_t cap) { size_t n = strlen(E->sl); if (!cap) return 0; if (n >= cap) n = cap - 1; memcpy(o, E->sl, n); o[n] = 0; return n; }
-
+// Menu screens only. Returns 1 and the text when the persistent line should now settle on the roster summary: the summary changed (or a notice replaced it) and nothing is queued, and the roster /
+// last notice is NTC_SUM_DELAY_MS old. The CALLER must also have checked that the line still holds this mod's own text (or is empty): a message the game wrote itself is never replaced.
+static int ntc_summary(const Ntc *E, int64_t now, int menu, char *out, size_t cap) {
+    if (!E->enabled || !menu || !E->sum[0] || E->sum_ver == E->sum_shown || E->qn) return 0;
+    int64_t base = E->t_change; if (E->has_shown && E->last_shown > base) base = E->last_shown;
+    if (now - base < NTC_SUM_DELAY_MS) return 0;
+    snprintf(out, cap, "%s", E->sum); return 1;
+}
+static void ntc_summary_done(Ntc *E) { E->sum_shown = E->sum_ver; }
+// the host's latency table (host: measured; guest: received)
+static void ntc_lat_set(Ntc *E, const int *ms, int64_t now) { for (int i = 0; i <= NG_MAX; i++) E->lat[i] = i ? ms[i] : -1; E->lat_t = now; E->lat_ver++; }
+// A player name for the in-game status line, shortened by level: 0 as is, 1 at most 8 characters, 2 "Guest n" -> "Gn", others at most 4 characters.
+static void ntc_short(char *o, const char *nm, int lvl) {
+    if (lvl >= 2 && !strncmp(nm, "Guest ", 6) && nm[6] >= '0' && nm[6] <= '9' && !nm[7]) { o[0] = 'G'; o[1] = nm[6]; o[2] = 0; return; }
+    size_t lim = lvl == 0 ? NTC_NAME : lvl == 1 ? 8 : 4, l = strlen(nm); if (l > lim) l = lim;
+    while (l && nm[l - 1] == ' ') l--;
+    if (!l) { strcpy(o, "?"); return; }
+    memcpy(o, nm, l); o[l] = 0;
+}
+static int ntc_line_fmt(const Ntc *E, int partner, const int *ids, const int *val, int ne, int drop, int lvl, char *o, size_t cap) {
+    size_t k = 0; o[0] = 0; char nm[NTC_NAME + 1];
+    for (int j = 0; j < ne - drop; j++) {
+        ntc_short(nm, E->p_name[ids[j]], lvl);
+        if (val[j] >= 0) { if (val[j] >= LAT_CAP_MS) k += (size_t)snprintf(o + k, cap - k, "%s %d+ ms, ", nm, LAT_CAP_MS); else k += (size_t)snprintf(o + k, cap - k, "%s %d ms, ", nm, val[j]); }
+        else k += (size_t)snprintf(o + k, cap - k, "%s, ", nm);
+        if (k >= cap) return -1;
+    }
+    if (drop) k += (size_t)snprintf(o + k, cap - k, "+%d, ", drop);
+    ntc_short(nm, E->p_name[partner], lvl); k += (size_t)snprintf(o + k, cap - k, "%s", nm);
+    return k >= cap ? -1 : (int)k;
+}
+// The text that replaces the {name} argument of the game's "coop.status.connected" line ("CO-OP  with {name}  {ms} ms"). The game's partner (the host's guest 1 / a guest's host) comes LAST, so the
+// game's own "  <ms> ms" completes it; every other player is "<name> <ms> ms": on the host that guest's round trip to the host, on a guest the host's round trip to that player PLUS this guest's own
+// round trip to the host (traffic between guests passes through the host). own_ms = the game's own value for its partner link (-1 unknown; a guest then falls back to the host's table entry for itself).
+// Returns the length (0 = leave the game's text alone: fewer than 3 players, or the game's partner is not in the roster). Never longer than LN_MAX; ASCII only; shortened deterministically:
+// names to 8 characters, then "Guest n" -> "Gn" / others to 4 characters, then entries from the highest index on are dropped into "+K".
+static size_t ntc_line_build(const Ntc *E, int own_ms, int64_t now, char *o, size_t cap) {
+    if (!cap) return 0;
+    o[0] = 0; int self = E->my_idx, partner = self == 0 ? 1 : 0;
+    if (E->p_count < 3 || self < 0 || self > NG_MAX || !E->p_present[partner]) return 0;
+    int fresh = E->lat_ver && now - E->lat_t <= NTC_LAT_FRESH_MS;
+    int base = self == 0 ? 0 : own_ms >= 0 ? own_ms : (fresh && E->lat[self] >= 0 ? E->lat[self] : -1);
+    int ids[NG_MAX + 1], val[NG_MAX + 1], ne = 0;
+    for (int i = 0; i <= NG_MAX; i++) if (E->p_present[i] && i != self && i != partner) {
+        int v = -1; if (fresh && i >= 1 && E->lat[i] >= 0 && base >= 0) { v = base + E->lat[i]; if (v > LAT_CAP_MS) v = LAT_CAP_MS; }
+        ids[ne] = i; val[ne] = v; ne++;
+    }
+    char t[LN_MAX + 40];
+    for (int lvl = 0; lvl <= 2; lvl++) { int n = ntc_line_fmt(E, partner, ids, val, ne, 0, lvl, t, sizeof t); if (n >= 0 && n <= LN_MAX) { snprintf(o, cap, "%s", t); return strlen(o); } }
+    for (int drop = 1; drop <= ne; drop++) { int n = ntc_line_fmt(E, partner, ids, val, ne, drop, 2, t, sizeof t); if (n >= 0 && n <= LN_MAX) { snprintf(o, cap, "%s", t); return strlen(o); } }
+    snprintf(o, cap, "+%d, %.4s", ne, E->p_name[partner]); return strlen(o);      // (cannot normally happen: a partner name is at most 4 characters at level 2)
+}
 // ------------------------------------------------------------------ queue
 static void ntc_init(Ntc *E, int role, const char *key) {
     memset(E, 0, sizeof *E); E->role = role; E->enabled = 1; if (key) { strncpy(E->key, key, KEY_MAX); E->key[KEY_MAX] = 0; }
@@ -147,7 +200,7 @@ static void ntc_roster(Ntc *E, int self, const Roster *r, int64_t now) {
     }
     for (int i = 0; i <= NG_MAX; i++) { E->p_present[i] = cur[i]; memcpy(E->p_name[i], nm[i], sizeof E->p_name[i]); }
     E->p_count = cc; E->have_prev = 1; if (cc >= 3) E->big_seen = 1;
-    ntc_sl_build(E, self);
+    ntc_sum_build(E, now);
 }
 // the guest's / host's status state (status.h ST_*), derived from the same snapshot as the window title; a notice per state ENTRY (not per poll)
 static void ntc_state(Ntc *E, int st, int64_t now) {
@@ -155,7 +208,7 @@ static void ntc_state(Ntc *E, int st, int64_t now) {
     E->last_state = st;
     int f = 0;
     if (st == ST_G_SOLO) f = NF_SOLO; else if (st == ST_G_BADKEY) f = NF_BADKEY; else if (st == ST_G_FULL) f = NF_FULL;
-    else if (st == ST_G_LEFT) { if (E->big_seen) f = NF_GONE; E->have_prev = 0; E->big_seen = 0; E->p_count = 0; memset(E->p_present, 0, sizeof E->p_present); ntc_sl_build(E, E->my_idx); }
+    else if (st == ST_G_LEFT) { if (E->big_seen) f = NF_GONE; E->have_prev = 0; E->big_seen = 0; E->p_count = 0; memset(E->p_present, 0, sizeof E->p_present); ntc_sum_build(E, now); }
     if (!f) return;
     for (int i = 0; i < E->qn; i++) if (E->q[i].kind == NK_FAIL && E->q[i].fail == f) return;      // the same notice is already waiting
     NqItem *it = ntc_push(E, NK_FAIL, now, 0); it->fail = f;
@@ -192,16 +245,25 @@ static int ntc_pump(Ntc *E, int64_t now, int64_t game_age_ms, int menu, char *ou
     if (now < h->ready) return 0;
     if (E->has_shown && now - E->last_shown < NTC_MIN_SHOW_MS) return 0;
     if (!menu && game_age_ms >= 0 && !(game_age_ms >= NTC_STOMP_AGE_MS && now - h->t_enq >= NTC_STOMP_WAIT_MS)) { E->n_stomp_wait++; return 0; }
-    ntc_compose(E, h, out, cap); ntc_remove(E, 0); E->last_shown = now; E->has_shown = 1; E->n_shown++; return 1;
+    ntc_compose(E, h, out, cap); ntc_remove(E, 0); E->last_shown = now; E->has_shown = 1; E->n_shown++; E->sum_shown = E->sum_ver - 1u; return 1;      // (the summary is due again once this notice has had its time)
 }
 
 // ------------------------------------------------------------------ the game's tr_format argument array (Odin: slice of named arguments, 32 bytes each: {key string, value string})
 typedef struct { uint64_t kptr; int64_t klen; uint64_t vptr; int64_t vlen; } TrArg;
 typedef struct { TrArg *ptr; int64_t len; } TrArgs;
-// the pair named "name" among the first four arguments, or NULL (anything unexpected -> NULL: the game's own text stays)
-static TrArg *tr_find_name(const TrArgs *a) {
+// the pair with the given key ("name", "ms") among the first four arguments, or NULL (anything unexpected -> NULL: the game's own text stays)
+static TrArg *tr_find_arg(const TrArgs *a, const char *key) {
+    size_t kl = strlen(key);
     if (!a || !a->ptr || a->len < 1 || a->len > 4 || ((uintptr_t)a->ptr & 7)) return NULL;
-    for (int64_t i = 0; i < a->len; i++) { TrArg *p = &a->ptr[i]; if (p->klen == 4 && p->kptr && !memcmp((const void *)(uintptr_t)p->kptr, "name", 4)) return p; }
+    for (int64_t i = 0; i < a->len; i++) { TrArg *p = &a->ptr[i]; if (p->klen == (int64_t)kl && p->kptr && !memcmp((const void *)(uintptr_t)p->kptr, key, kl)) return p; }
     return NULL;
+}
+static TrArg *tr_find_name(const TrArgs *a) { return tr_find_arg(a, "name"); }
+// the number the game printed as the {ms} value (decimal digits, 1..6 of them); -1 = not a plain number
+static int tr_arg_int(const TrArg *p) {
+    if (!p || !p->vptr || p->vlen < 1 || p->vlen > 6) return -1;
+    const unsigned char *s = (const unsigned char *)(uintptr_t)p->vptr; int v = 0;
+    for (int64_t i = 0; i < p->vlen; i++) { if (s[i] < '0' || s[i] > '9') return -1; v = v * 10 + (s[i] - '0'); }
+    return v;
 }
 #endif

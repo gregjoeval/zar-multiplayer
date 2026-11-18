@@ -48,17 +48,28 @@ role = host / guest: then the mod
     A host given as a name instead of an IPv4 address is not checked. solo_fallback = 0 in zar.ini turns the check off;
   - (version 13) if the game's code does not match the build (a game update) the mod becomes INACTIVE: no argument, no hook, no socket; the title says so and ONE message box is
     shown per distinct game exe fingerprint (marker file mods\zar-coop\version-notice.txt: sizes and hash values only), from the mod's own thread after the game window exists;
-  - (messages = 1, the default; version 14) shows join / leave / failure notices and the session roster INSIDE the game with the game's own message routine, only for
-    sessions with more than one guest. PRESENTATION ONLY. Two MinHook hooks, installed only after the exact bytes of the game functions and the key texts they use were checked
-    (FNV-64 windows; a mismatch = not installed, one log line): (1) the game's free_all(temp allocator) function, which the game's frame function calls once per frame, before it
-    draws anything, with its own Odin context in R8 - the hook acts only when the return address is that one call site, on the game's main thread; there it takes the next notice
-    from a queue and calls the game's coop_say (text in, the game's own flash / menu-status line out; the game logs "told the player: ..."). The mod's other threads never call the
-    game: they only enqueue. (2) the game's text formatter tr_format: for exactly the two keys of the standing co-op status lines it replaces the VALUE of the {name} argument by the
-    roster text for the duration of that one call and restores it afterwards (a static buffer of the main thread, nothing allocated, nothing written into the game's language table).
+  - (messages = 1, the default; version 14, changed in version 15) shows join / leave / failure notices, a roster summary and every player's ping INSIDE the game with the game's own
+    message routine, only for sessions with more than one guest. PRESENTATION ONLY. Two MinHook hooks, installed only after the exact bytes of the game functions and the key texts
+    they use were checked (FNV-64 windows; a mismatch = not installed, one log line): (1) the game's free_all(temp allocator) function, which the game's frame function calls once per
+    frame, before it draws anything, with its own Odin context in R8 - the hook acts only when the return address is that one call site, on the game's main thread; there it takes the
+    next notice from a queue and calls the game's coop_say (text in, the game's own flash / menu-status line out; the game logs "told the player: ..."). On the menu screens, a few seconds
+    after the last notice, it writes the roster summary the same way - only if the persistent line (two game variables, read) still holds the mod's own last text or is empty, never over a
+    message the game wrote. The mod's other threads never call the game: they only enqueue. (2) the game's text formatter tr_format: for exactly ONE key, "coop.status.connected"
+    ("CO-OP  with {name}  {ms} ms"), it replaces the VALUE of the {name} argument by the player list with each player's ping for the duration of that one call and restores it afterwards (a
+    static buffer of the main thread, nothing allocated, nothing written into the game's language table); the game's own {ms} argument is only READ (it is the game's round trip to its one
+    partner and completes the last entry). The green globe box ("globe.coop_connected") is NOT hooked since version 15.
+    Latency: the host mod sends its own small Ping frame to every extra guest about twice a second (the guest's game answers every Ping with a Pong echoing the 8 bytes, as it always did; a
+    guest's own Pings are answered by the host mod as before) and measures the round trip with a monotonic clock, lightly smoothed (30% new value); for guest 1 it reads the game's own smoothed
+    round-trip float (RVA 0x6C7E4C times the factor at 0x60BF70, read-only, under SEH, range checked). Once a second the host sends the table (one private control frame, kind 0x3B on
+    the control channel, <= 24 bytes: version, count, per guest index + 16-bit milliseconds; the receiver checks version, length, index range, duplicates and value range and treats
+    anything else as a malformed control frame; an older build ignores the kind) to every guest and keeps it for its own line. Display rule: host = each guest's round trip to the host;
+    guest = the game's own number for the host, and for another guest its own round trip plus that guest's. Numbers are capped at 999. Nothing here touches the game's own Ping / Pong
+    handling, its input delay or any message of the simulation.
     Notices are queued (at most 8, merged bursts), shown one at a time, at least 4 s apart, never over a flash of the game itself that is still showing (the game's flash timer is
     read), only on screens that draw them. The session key is never given to any of this: names equal to it are replaced, and every log line is scrubbed of it. Nothing simulated, hashed,
-    saved or sent is touched; the wire protocol is unchanged (version 13 and 14 interoperate; a version-13 player simply shows no messages). messages = 0 (or ZAR_MESSAGES=0) turns it off;
-    any unexpected state at run time turns just this feature off (one log line). In the solo fallback of a guest only these two hooks exist, to say "host not reachable" in the game.
+    saved or sent to the game is touched; the wire protocol of the game is unchanged; the control channel gains one host-to-guest frame kind that older versions ignore (versions 13, 14 and 15
+    interoperate; an older player simply shows no table). messages = 0 (or ZAR_MESSAGES=0) turns it all off; any unexpected state at run time turns just this feature off (one log line).
+    In the solo fallback of a guest only these two hooks exist, to say "host not reachable" in the game.
   - (cursors = 1, the default) shows every player's cursor, name plate and pings, not only the one partner the game itself shows. This is DRAWING ONLY. The host
     forwards each guest's cursor / ping messages (the game's own Cursor and Mark messages, parsed with the game's own range rules) to the guests that cannot see them,
     as small private frames on the control channel (never on a game stream, never ahead of a lockstep frame; newer positions replace older ones when a link is slow,

@@ -1,4 +1,4 @@
-// harness_msg.inc (stage 16) - included by stub-harness.c: runs the REAL hook wrappers and bodies of msghook.h (msg_layer_hook, msg_tr_hook, the main-thread / context / flash-owner logic,
+// harness_msg.inc (stage 17; first written in stage 16) - included by stub-harness.c: runs the REAL hook wrappers and bodies of msghook.h (msg_layer_hook, msg_tr_hook, the main-thread / context / flash-owner logic,
 // the status-line argument patch) installed with the real MinHook on synthetic stand-ins of the game's three functions, against fake game memory G (offsets = the game's RVAs).
 //   fake_layer  = the per-frame draw layer (records the Context it was called with),
 //   fake_say    = coop_say (HUD mode: sets the flash timer / length like the game; menu mode: records a menu status line; optionally faults),
@@ -12,7 +12,7 @@ static __attribute__((noinline)) void fake_say(const void *slice, void *ctx) {
     if (say_fault) { *(volatile int *)0 = 1; }
     const struct { const char *p; int64_t n; } *s = slice; int64_t mode = *(int64_t *)(G + MSG_RVA_MODE);
     if (say_n < 32) { memcpy(say_text[say_n], s->p, (size_t)s->n); say_text[say_n][s->n] = 0; say_ctx[say_n] = ctx; say_menu[say_n] = (mode & ~4ll) == 0; say_n++; }
-    if ((mode & ~4ll) == 0) { memcpy(menu_line, s->p, (size_t)s->n); menu_line[s->n] = 0; }
+    if ((mode & ~4ll) == 0) { memcpy(menu_line, s->p, (size_t)s->n); menu_line[s->n] = 0; *(int64_t *)(G + MSG_RVA_MENU_LINE) = (int64_t)(uintptr_t)menu_line; *(int64_t *)(G + MSG_RVA_MENU_LINE + 8) = s->n; }      // (the game keeps the persistent line in {ptr, len})
     else { float d = 4.0f; memcpy(G + MSG_RVA_FLASH_REM, &d, 4); *(int64_t *)(G + MSG_RVA_FLASH_LEN) = s->n; }
 }
 static int tr_calls; static const char *tr_keytext;
@@ -61,12 +61,13 @@ static void msg_tests(void) {
     Sleep(1400); msgt_frame(ctxbuf); CHECK(say_n == 1 && !strcmp(say_text[0], "CO-OP: Dan joined - 3 players") && say_ctx[0] == ctxbuf && !say_menu[0], "notice through coop_say with the frame's Context: '%s'", say_text[0]);
     msgt_frame(ctxbuf); msgt_frame(ctxbuf); CHECK(say_n == 1, "no duplicate on the next frames");
     // 3) status lines: {name} replaced for exactly the two keys, restored right after, wording around it from the game's own template
-    MSGT_ARGS(); same = msgt_call_tr(g_msg_key[0], &sl, res, sizeof res); CHECK(same && !strcmp(res, "CO-OP  with 3 players: Bob, Dan  42 ms"), "battle line: '%s'", res);
-    MSGT_ARGS(); sl.len = 1; same = msgt_call_tr(g_msg_key[1], &sl, res, sizeof res); CHECK(same && !strcmp(res, "3 players: Bob, Dan  CONNECTED"), "globe line: '%s'", res);
+    { int lt[NG_MAX + 1] = { -1, 12, 38, -1, -1, -1, -1, -1 }; EnterCriticalSection(&g_ntc_cs); ntc_lat_set(&g_ntc, lt, (int64_t)GetTickCount64()); LeaveCriticalSection(&g_ntc_cs); }
+    MSGT_ARGS(); same = msgt_call_tr(g_msg_key[0], &sl, res, sizeof res); CHECK(same && !strcmp(res, "CO-OP  with Dan 38 ms, Bob  42 ms"), "in-game line, host view (the game's own ms completes the last entry): '%s'", res);
+    MSGT_ARGS(); sl.len = 1; same = msgt_call_tr(g_msg_key[1], &sl, res, sizeof res); CHECK(same && !strcmp(res, "Carol  CONNECTED"), "globe line (the green box): exactly the game's own text: '%s'", res);
     MSGT_ARGS(); same = msgt_call_tr(kobj_other, &sl, res, sizeof res); CHECK(same && !strcmp(res, "other Carol"), "any other key: untouched: '%s'", res);
     MSGT_ARGS(); a[0].kptr = (uint64_t)(uintptr_t)"nom"; same = msgt_call_tr(g_msg_key[0], &sl, res, sizeof res); CHECK(same && !strstr(res, "players"), "no argument called name: untouched: '%s'", res);
-    CHECK(g_mst.tr_patched == 2, "two substitutions counted (%llu)", (unsigned long long)g_mst.tr_patched);
-    for (int i = 0; i < 20000; i++) { MSGT_ARGS(); msgt_call_tr(g_msg_key[0], &sl, res, sizeof res); } CHECK(!strcmp(res, "CO-OP  with 3 players: Bob, Dan  42 ms"), "20000 calls: stable");
+    CHECK(g_mst.tr_patched == 1, "one substitution counted (the globe line is never patched) (%llu)", (unsigned long long)g_mst.tr_patched);
+    for (int i = 0; i < 20000; i++) { MSGT_ARGS(); msgt_call_tr(g_msg_key[0], &sl, res, sizeof res); } CHECK(!strcmp(res, "CO-OP  with Dan 38 ms, Bob  42 ms"), "20000 calls: stable");
     // 4) the game's own flash is on screen: a queued notice waits (even after the minimum display time), shows when the game's flash is over
     Sleep(NTC_MIN_SHOW_MS + 200);
     { float z = 0.f; memcpy(G + MSG_RVA_FLASH_REM, &z, 4); } msgt_frame(ctxbuf);                  // (the real game counts the timer down every frame: our notice's flash is over)
@@ -82,12 +83,23 @@ static void msg_tests(void) {
     Sleep(NTC_MIN_SHOW_MS + 200); *(int64_t *)(G + MSG_RVA_MODE) = 0; msgt_roster(0, 15, "Carol", "Bob", "Dan", "Eve"); Sleep(1400); msgt_frame(ctxbuf);
     CHECK(say_n == 4 && say_menu[3] && !strcmp(menu_line, "CO-OP: Eve joined - 4 players"), "menu screen: '%s'", menu_line);
     *(int64_t *)(G + MSG_RVA_MODE) = 4; Sleep(NTC_MIN_SHOW_MS + 200); msgt_roster(0, 7, "Carol", "Bob", "Dan", "Eve"); Sleep(100); msgt_frame(ctxbuf); CHECK(say_n == 5 && say_menu[4], "mode 4 is menu-type too");
+    // 6b) the persistent blue line settles on the roster summary once the notice has had its time - but never over a message the game wrote itself, and never in a HUD mode
+    { int b = say_n; Sleep(NTC_SUM_DELAY_MS + 400); msgt_frame(ctxbuf);
+      CHECK(say_n == b + 1 && say_menu[b] && !strcmp(say_text[b], "CO-OP: 3 players - Carol (host), Bob, Dan") && !strcmp(menu_line, say_text[b]) && g_mst.summary == 1, "menu line: roster summary after the notice: '%s'", menu_line);
+      msgt_frame(ctxbuf); msgt_frame(ctxbuf); CHECK(say_n == b + 1, "written once, not every frame");
+      Sleep(NTC_MIN_SHOW_MS + 200); msgt_roster(0, 15, "Carol", "Bob", "Dan", "Eve"); Sleep(1400); msgt_frame(ctxbuf); CHECK(say_n == b + 2 && strstr(say_text[b + 1], "Eve joined"), "next join: a notice again: '%s'", say_text[b + 1]);
+      char gm[] = "CO-OP: the game's own message"; *(int64_t *)(G + MSG_RVA_MENU_LINE) = (int64_t)(uintptr_t)gm; *(int64_t *)(G + MSG_RVA_MENU_LINE + 8) = (int64_t)strlen(gm);     // the game replaces the line itself
+      Sleep(NTC_SUM_DELAY_MS + 400); msgt_frame(ctxbuf); msgt_frame(ctxbuf); CHECK(say_n == b + 2 && g_mst.summary_blocked >= 1 && !strcmp((const char *)(uintptr_t)*(int64_t *)(G + MSG_RVA_MENU_LINE), gm), "the game's own message on the line: the summary waits, nothing is overwritten");
+      *(int64_t *)(G + MSG_RVA_MENU_LINE + 8) = 0; msgt_frame(ctxbuf); CHECK(say_n == b + 3 && strstr(say_text[b + 2], "4 players - Carol (host), Bob, Dan, Eve"), "line empty again: the summary is written: '%s'", say_text[b + 2]);
+      *(int64_t *)(G + MSG_RVA_MODE) = 2; Sleep(NTC_MIN_SHOW_MS + 200); msgt_roster(0, 7, "Carol", "Bob", "Dan", ""); Sleep(1400); msgt_frame(ctxbuf);       // HUD mode: the leave notice is a flash; no summary is ever written there
+      int c = say_n; Sleep(NTC_SUM_DELAY_MS + 400); msgt_frame(ctxbuf); CHECK(say_n == c && g_mst.summary == 2, "HUD screen: no summary");
+      *(int64_t *)(G + MSG_RVA_MODE) = 4; msgt_frame(ctxbuf); CHECK(say_n == c + 1 && strstr(say_text[c], "3 players - Carol (host), Bob, Dan"), "back on a menu screen: the line (still ours) settles on the new summary: '%s'", say_text[c]); }
     *(int64_t *)(G + MSG_RVA_MODE) = 2;
     // 7) another thread: the layer / status hooks pass straight through
-    { char buf[256] = ""; uint64_t ot = g_mst.other_thread; msgt_roster(0, 15, "Carol", "Bob", "Dan", "Eve"); Sleep(NTC_MIN_SHOW_MS + 1400);
-      int before = say_n; HANDLE th = CreateThread(NULL, 0, msgt_other_thread, buf, 0, NULL); WaitForSingleObject(th, 5000); CloseHandle(th);
+    int s7 = 0; { char buf[256] = ""; uint64_t ot = g_mst.other_thread; msgt_roster(0, 15, "Carol", "Bob", "Dan", "Eve"); Sleep(NTC_MIN_SHOW_MS + 1400);
+      int before = say_n; s7 = before; HANDLE th = CreateThread(NULL, 0, msgt_other_thread, buf, 0, NULL); WaitForSingleObject(th, 5000); CloseHandle(th);
       CHECK(g_mst.other_thread == ot + 1 && say_n == before, "another thread: no notice from it (%d vs %d)", say_n, before); CHECK(!strcmp(buf + 64, "CO-OP  with Zed  7 ms"), "another thread: status line text untouched: '%s'", buf + 64); }
-    msgt_frame(ctxbuf); CHECK(say_n == 6, "the main thread shows the waiting notice: %d", say_n);
+    msgt_frame(ctxbuf); CHECK(say_n == s7 + 1, "the main thread shows the waiting notice: %d", say_n);
     // 8) a Context pointer that is not an Odin context: nothing is called, the notice stays queued
     { uint64_t junk[8] = { 1, 2, 3, 4, 5, 6, 7, 8 }; Sleep(NTC_MIN_SHOW_MS + 200); msgt_roster(0, 7, "Carol", "Bob", "Dan", "Eve"); Sleep(100); int b = say_n; msgt_frame(junk); CHECK(say_n == b && g_mst.badctx == 1 && fl_ctx == junk, "bad Context: no call, game layer still runs");
       msgt_frame(ctxbuf); CHECK(say_n == b + 1, "good Context later: shown"); }
