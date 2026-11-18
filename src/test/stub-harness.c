@@ -1,4 +1,4 @@
-﻿// stub-harness.c (stage 10) - runs the REAL loop-back stubs and the REAL loop engine of curhook.h (the code that runs inside the game) against synthetic "game" code that has the hazards of the
+// stub-harness.c (stage 10) - runs the REAL loop-back stubs and the REAL loop engine of curhook.h (the code that runs inside the game) against synthetic "game" code that has the hazards of the
 // two inlined cursor draw blocks: a RIP-relative compare at each hook site (7 / 8 bytes, as in the game), a block that clobbers callee-saved registers that are live-in AND live-out, writes stack
 // slots, calls a draw function with a stack argument, reads the game's single remote-cursor state, and several jumps to the common exit. MinHook patches the middle of the function exactly as it
 // does in the game. Fake game memory is one 7 MB array G whose offsets are the game's RVAs, so curhook.h's substitution code is exercised unchanged.
@@ -21,6 +21,10 @@ static int g_idx(void) { return g_idxv; }
 static char g_logbuf[4096]; static int g_nlog;
 static void logf_(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vsnprintf(g_logbuf, sizeof g_logbuf, fmt, ap); va_end(ap); g_nlog++; printf("   [mod log] %s\n", g_logbuf); }
 #include "../mod/curhook.h"
+#ifndef NOINLINE
+#define NOINLINE __attribute__((noinline))
+#endif
+#include "../mod/msghook.h"
 
 static int fails, checks;
 #define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL(%d): ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -234,6 +238,7 @@ static void ping_tests(void) {
 }
 static DWORD WINAPI other_thread(LPVOID p) { render(0, 0x4242); return 0; }
 
+#include "harness_msg.inc"
 int main(void) {
     printf("stub-harness: real loop-back stubs + loop engine against synthetic game code, MinHook mid-function patches\n");
     InitializeCriticalSection(&g_cur_cs); set_state_ok(1); set_cols(); G[0x6c7ba9] = 0;
@@ -301,6 +306,7 @@ int main(void) {
         CHECK(nd >= 2 && !strcmp(dlog[nd - 1].name, "Natural"), "after the failure the game's own cursor is still drawn last (draws %d)", nd); CHECK(same(&o, &base_a), "registers still natural after a mid-pass switch-off");
         g_flip = 0; render(0, 1); CHECK(nd == 1, "after the failure only the game's own cursor is drawn (%d)", nd); CHECK(!g_site[0].active && !g_site[1].active, "no open pass");
     }
+    msg_tests();
     printf("stub-harness: %d checks, %d failures\n", checks, fails);
     return fails ? 1 : 0;
 }

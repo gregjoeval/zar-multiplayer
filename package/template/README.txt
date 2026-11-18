@@ -47,6 +47,9 @@ What you will see: the game window's title bar gets a short tag:
         quit and start the game again.
    [GUEST] left / host gone                the connection to the host was lost
    [GUEST] mod inactive: game version differs   (see GAME UPDATES below)
+Version 14 also says the important things INSIDE the game, with the game's own
+message text (see IN-GAME MESSAGES below): who joined or left, how many players
+there are, and why a guest could not join.
 To turn the mod off for a while (the game then runs exactly as without it):
    open the folder mods\zar-coop in the game folder and double-click
    "Turn mod OFF.cmd". "Turn mod ON.cmd" switches it on again. This takes effect
@@ -227,6 +230,54 @@ side by their times (each file starts at 0).
 
 
 =====================================================================
+IN-GAME MESSAGES  (new in version 14)
+=====================================================================
+Until version 13 the status was only in the window's title bar. Now, when the
+session has MORE THAN ONE guest (3 or more players), the game itself shows it,
+in the game's own message line and its own text style:
+- When somebody joins or leaves, every player gets one short message:
+     CO-OP: Dan joined - 3 players
+     CO-OP: Guest 3 left - 2 players
+  and a guest who joins gets one about himself:
+     CO-OP: joined as Guest 2 - host Carol, 3 players
+  Several joins or leaves in a row are merged ("CO-OP: 3 players joined - 7
+  players"). Only one message is shown at a time; the next one waits at
+  least 4 seconds. A message waits until a message of the game itself (for example
+  its own "CO-OP: Dan joined") has finished and never cuts it off.
+- On the globe / menu screen the message is the game's usual status line at the
+  bottom left; it stays there until the game shows another one (the game does
+  the same with its own co-op messages). In a battle or in planning it is the
+  game's usual message flash on the map, which fades after a few seconds.
+- A guest who cannot join is told the same way: "CO-OP: host not reachable -
+  playing solo", "CO-OP: host refused - wrong password", "CO-OP: host is full -
+  will keep trying", and after a session of 3 or more players "CO-OP: lost the
+  host - the session has ended".
+- The game's standing co-op line (the green "... CONNECTED" box on the globe
+  screen and the "CO-OP with <name> <ms> ms" line in planning and battles)
+  names the whole session instead of one partner. Example with a host and two
+  guests, on the host's PC:
+     3 players: Bob, Guest 2  CONNECTED
+     CO-OP  with 3 players: Bob, Guest 2  38 ms
+  (the count includes you; the names are the OTHER players; a long list is cut
+  with "+2"; the wording around the names is the game's own, in your language).
+With just a host and ONE guest NOTHING changes: no message, no changed line (the
+game announces its one partner by itself). The title-bar tags stay as before.
+Names are shown as plain letters (anything else becomes "?"), and a name that is
+the session key is replaced by "Guest n": the key is never shown or logged.
+The game writes every message it shows into its own log (game folder, logs\) as
+"told the player: ..."; that is how it was tested without anybody looking.
+The switch: in zar.ini  messages = 0  turns all of this off (messages = 1, the
+default, turns it on); ZAR_MESSAGES does the same for one start. With
+role = off nothing is hooked at all, as before.
+How it works, in short (details: WHAT-IT-DOES.txt): two checked hooks. One
+runs once per frame on the game's main thread, right before the screen is drawn,
+and is the only place where the game's message routine is called; the mod's
+other threads only put messages into a queue. The other changes only the {name}
+word of the two status lines. Nothing the game simulates, saves or sends is
+touched. If the game's code is not what the mod was written for (a game update)
+the messages are not installed and the rest of the mod behaves as before.
+
+=====================================================================
 WHAT WORKS, WHAT DOES NOT YET
 =====================================================================
 - Each player has their own loadout and their own ability pool.
@@ -245,6 +296,8 @@ WHAT WORKS, WHAT DOES NOT YET
   switch it off (then you see only the partner the game itself shows). Everybody
   sees these extra cursors only if they run this version; a player who has it off
   simply does not see them.
+- In-game messages and the roster in the standing co-op lines (version 14, see
+  IN-GAME MESSAGES). Set  messages = 0  in zar.ini to switch them off.
 - Things guests place during planning belong to one shared "guest" seat (the
   game has only one guest seat). Guests can edit each other's placements.
 - Whenever one player opens their menu or pause screen it shows for everybody.
@@ -257,7 +310,11 @@ WHAT WORKS, WHAT DOES NOT YET
 - A guest whose host does not answer when the game starts plays a normal solo
   game (see FOR FRIENDS). It does not retry later: restart the game.
 - How far this has been tested: everything so far ran on ONE PC with several
-  game windows. A host with 2 guests has been played through planning and
+  game windows. The in-game messages (version 14) were tested with a host and up
+  to 4 guests: the messages and the globe line were checked on screen and in the
+  game's own log; the battle / planning versions (message flash at the top of the
+  map, the "CO-OP with ..." line) were run through the game's own text routine but
+  NOT looked at in a real battle yet. A host with 2 guests has been played through planning and
   battles, with cursors, name plates and ping colours checked on screen. NOT
   tested yet: battles with 3 or more guests (only their start-up and handshake
   were tested, up to 4 guests), separate PCs and real networks, a game started
@@ -325,6 +382,10 @@ Lines worth knowing:
   this PC (game version differs / settings differ). Everybody needs the same game
   update and the same pool3 / plan3 settings (the defaults are fine).
 - "PLAN3 disabled ..." : guests beyond the second cannot take part in battles.
+- "MSG enabled ..." : the in-game messages are on. "MSG disabled (...)" : off on
+  this PC (messages = 0, or the game version differs). "MSG DISABLED at run time" :
+  something unexpected happened; only this feature was switched off. "MSG shown
+  (...)" : a message was handed to the game (the game logs it too).
 - "CURSORS enabled ..." : the cursor / name plate / ping drawing for more than two
   players is on. "CURSORS disabled (...)" : it is off on this PC (cursors = 0, or
   the game version differs) and everything else works as before. "CURSORS

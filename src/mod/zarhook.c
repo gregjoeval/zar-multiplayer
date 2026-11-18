@@ -24,10 +24,11 @@
 #include "bar7.h"
 #include "steamobs_win.h"           // stage 13: role = steam-observe (pass-through logging of the game's Steam import slots); nothing in it runs for any other role
 #include "status.h"                 // stage 14: title status state machine, guest reachability policy, version-notice marker (pure, unit-tested)
+#include "notice.h"                 // stage 16: in-game notice queue, roster text for the status lines, name sanitising, log scrubber (pure, unit-tested)
 
 #define DUMP_CAP 256
 #define LINK_SEND_RVA 0x44BF0
-#define MOD_VERSION "13.0"
+#define MOD_VERSION "14.0"
 #define NOINLINE __attribute__((noinline))   // SEH note (stage 14): with this toolchain a __try only catches faults raised inside CALLED functions, so a guard around direct memory access calls a NOINLINE body (analysis\seh-guards.md)
 // from stage1\functions.csv (link_send). "??" = wildcard.
 static const char *LINK_SEND_SIG =
@@ -58,9 +59,11 @@ static int stamp(char *o, int cap) {
                     t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, GetCurrentThreadId());
 }
 
+static char g_logkey[KEY_MAX + 1];      // stage 16: the session key (never written to any log: every occurrence in a line, as text or hex, becomes ***)
 static void vlogf_(const char *fmt, va_list ap) {
     char b[1024], m[900];
     vsnprintf(m, sizeof m, fmt, ap);
+    if (g_logkey[0]) ntc_scrub(m, strlen(m), sizeof m, g_logkey);
     if (!g_debug) {                                        // one-line diagnostic events only (SESSION, ROSTER, mismatches, STALL, enable/disable, violations, ...)
         int c = log_class(m);
         if (c == LC_DROP) return;
@@ -187,6 +190,7 @@ static void cfg_load(const wchar_t *cmdline) {
     if (h != INVALID_HANDLE_VALUE) { DWORD sz = GetFileSize(h, NULL); if (sz > 0 && sz < 65536) { g_ini = (char *)calloc(1, sz + 1); DWORD rd = 0; if (g_ini) ReadFile(h, g_ini, sz, &rd, NULL); } CloseHandle(h); }
     char jh[128]; int jp; parse_coop_join(cmdline, jh, sizeof jh, &jp);
     modcfg_load(&g_cfg, g_ini, env_get, jh[0] ? jh : NULL, jp);
+    strncpy(g_logkey, g_cfg.key, KEY_MAX); g_logkey[KEY_MAX] = 0;
     if (g_cfg.logdir_s[0]) { wchar_t w[MAX_PATH]; if (MultiByteToWideChar(CP_UTF8, 0, g_cfg.logdir_s, -1, w, MAX_PATH) > 0) { if (w[1] == L':' || w[0] == L'\\') wcscpy(g_cfg.logdir, w); else swprintf(g_cfg.logdir, MAX_PATH, L"%ls\\%ls", g_dlldir, w); } }
     if (!g_cfg.logdir[0]) swprintf(g_cfg.logdir, MAX_PATH, L"%ls\\logs", g_dlldir);
     WideCharToMultiByte(CP_UTF8, 0, g_cfg.logdir, -1, g_cfg.logdir8, sizeof g_cfg.logdir8, NULL, NULL);
@@ -199,6 +203,7 @@ static void cfg_log(void) {
           g_cfg.key[0] ? "set" : "not set", g_cfg.pool3, g_cfg.src[8], g_cfg.strict, g_cfg.plan3, g_cfg.src[10], g_cfg.barfix, g_cfg.no_merge, g_debug, g_cfg.logdir8);
     if (g_cfg.join_port) logf_("CONFIG --coop-join on the command line: %s:%d", g_cfg.join_host, g_cfg.join_port);
     logf_("CONFIG cursors=%d(%s) (stage 10: every player sees every other player's cursor, name plate and pings)", g_cfg.cursors, g_cfg.src[16]);
+    logf_("CONFIG messages=%d(%s) (stage 16: join / leave / failure notices and the roster in the status lines, through the game's own message system; needs role host or guest)", g_cfg.messages, g_cfg.src[18]);
 }
 
 // =====================================================================================
@@ -255,6 +260,7 @@ static volatile LONG g_solo;                      // guest: the host's control p
 static volatile LONG g_ever_joined, g_slot_reason;   // guest: an index was assigned at some point; reason of the last refusal (SLOT_FULL / SLOT_BADKEY)
 static volatile LONG g_ctl_connected;             // guest: control link to the host is up (set by the control thread)
 static volatile LONG g_args_go = 1;              // 0 = the init thread decided to withhold the co-op argument (the game reads its own, unchanged command line)
+#include "msghook.h"                // stage 16: main-thread hook + status-line hook (game-side machinery of the in-game messages)
 static int g_snap_players, g_snap_pr[NG_MAX + 1]; static char g_snap_names[300], g_snap_host[NAME_MAX + 1], g_snap_nm[NG_MAX + 1][NAME_MAX + 1];   // last roster: guarded by g_title_cs
 
 static void x_flush_locked(int g) {
@@ -790,10 +796,11 @@ static void title_update(void) {
     EnterCriticalSection(&g_title_cs);
     in.players = g_snap_players;
     tx.state = st_state(&in); tx.label = lab; tx.idx = in.idx; tx.own = (in.idx > 0 && in.idx <= NG_MAX && g_snap_pr[in.idx]) ? g_snap_nm[in.idx] : ""; tx.host = g_snap_host; tx.players = g_snap_players; tx.names = g_snap_names;
-    int k = st_title(u8, sizeof u8, &tx);
+    int stv = tx.state; int k = st_title(u8, sizeof u8, &tx);
     if (!k && lab[0]) snprintf(u8, sizeof u8, " [%s]", lab);       // passive role with a label: the label only
     wchar_t w[320]; if (MultiByteToWideChar(CP_UTF8, 0, u8, -1, w, 320) <= 0) { w[0] = 0; }
     wcsncpy(g_suffix, w, 319); g_suffix[319] = 0; LeaveCriticalSection(&g_title_cs);
+    if (g_role == ROLE_HOST || g_role == ROLE_GUEST) { EnterCriticalSection(&g_ntc_cs); ntc_state(&g_ntc, stv, (int64_t)GetTickCount64()); LeaveCriticalSection(&g_ntc_cs); }       // stage 16: one in-game notice per failure state entered
 }
 struct FindW { DWORD pid; HWND hw; };
 static BOOL CALLBACK find_main(HWND h, LPARAM lp) {
@@ -1089,6 +1096,50 @@ static int cursors_install(void) {      // called once from the init thread, aft
     return 1;
 }
 
+// =====================================================================================
+// stage 16: in-game messages (msghook.h / notice.h). Two hooks, both on verified code: the game's free_all(temp allocator) FUN_1400798d0 (acts only when called from the frame function's own
+// call site, which runs once per frame on every screen before anything is drawn, with the frame's Context in R8) shows queued notices through the game's own coop_say; tr_format FUN_1400ba740 gets the roster text as the {name} argument of the two
+// standing co-op status lines. See analysis\ingame-messages.md for the disassembly this rests on.
+// =====================================================================================
+static const P3Win g_msgwins[] = {
+    { "coop_say (flash / menu status line), whole function", MSG_RVA_SAY, 0x1B7, 0xA7766C5D09F201AD },
+    { "free_all(temp allocator, loc, Ctx) - the whole function", MSG_RVA_LAYER, 0x41, 0xD120349C030CB088 },
+    { "frame function: the once-per-frame call of it (after the event queue, before any screen)", MSG_RVA_SITEWIN, 0x17, 0x31B21675184A209F },
+    { "tr_format (prologue, lang lookup)", MSG_RVA_TR, 0x90, 0xFA7E76690A6772DC },
+};
+static int msg_key_ok(uint32_t rva, const char *text) {      // the key header at base+rva = {ptr to the key text, length}
+    const uint8_t *h = g_base + rva; const uint8_t *p = (const uint8_t *)(uintptr_t)rd_i64(h); int64_t n = rd_i64(h + 8); size_t tl = strlen(text);
+    if (n != (int64_t)tl || !p) return 0;
+    return memcmp(p, text, tl) == 0;
+}
+static int msg_verify(char *why, size_t wn) {
+    for (unsigned i = 0; i < sizeof g_msgwins / sizeof *g_msgwins; i++) {
+        const P3Win *w = &g_msgwins[i]; uint64_t h = 0;
+        __try { h = fnv64(g_base + w->rva, w->len); } __except (1) { snprintf(why, wn, "access violation reading window '%s'", w->name); return 0; }
+        if (h != w->fnv) { snprintf(why, wn, "code window '%s' @rva 0x%x differs (fnv %016llx, expected %016llx): not the game build this was written for", w->name, w->rva, (unsigned long long)h, (unsigned long long)w->fnv); return 0; }
+    }
+    int ko = 0; __try { ko = msg_key_ok(MSG_RVA_KEY_CONN, "coop.status.connected") && msg_key_ok(MSG_RVA_KEY_GLOBE, "globe.coop_connected"); } __except (1) { ko = 0; }
+    if (!ko) { snprintf(why, wn, "the status-line key headers do not hold the expected key texts"); return 0; }
+    return 1;
+}
+static int msg_install(const char *where) {      // after MH_Initialize; creates (does not enable) the two hooks; 1 = ready
+    char b[8]; g_msg_selftest = env_get("ZAR_MSG_SELFTEST", b, sizeof b) && b[0] == '1';
+    if (!g_cfg.messages) { logf_("MSG disabled (messages = 0 / ZAR_MESSAGES=0): no in-game notices, no roster in the status lines; the window title is the only status"); return 0; }
+    char why[400];
+    if (!msg_verify(why, sizeof why)) { logf_("MSG disabled (%s)", why); return 0; }
+    IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(g_base + ((IMAGE_DOS_HEADER *)g_base)->e_lfanew);
+    g_msg_lo = (uint64_t)(uintptr_t)g_base; g_msg_hi = g_msg_lo + nt->OptionalHeader.SizeOfImage;
+    g_msg_site_lo = (uintptr_t)(g_base + MSG_RVA_SITE); g_msg_site_hi = g_msg_site_lo + 1; g_msg_say = (void (*)(const void *, void *))(void *)(g_base + MSG_RVA_SAY); g_msg_key[0] = g_base + MSG_RVA_KEY_CONN; g_msg_key[1] = g_base + MSG_RVA_KEY_GLOBE;
+    MH_STATUS s1 = MH_CreateHook((LPVOID)(g_base + MSG_RVA_LAYER), (LPVOID)msg_layer_hook, (LPVOID *)&o_msg_layer);
+    MH_STATUS s2 = s1 == MH_OK ? MH_CreateHook((LPVOID)(g_base + MSG_RVA_TR), (LPVOID)msg_tr_hook, (LPVOID *)&o_msg_tr) : s1;
+    if (s1 != MH_OK || s2 != MH_OK) { if (s1 == MH_OK) MH_RemoveHook((LPVOID)(g_base + MSG_RVA_LAYER)); logf_("MSG disabled (could not create the hooks: %s %s)", MH_StatusToString(s1), MH_StatusToString(s2)); return 0; }
+    EnterCriticalSection(&g_ntc_cs); g_ntc.enabled = 1; LeaveCriticalSection(&g_ntc_cs);
+    InterlockedExchange(&g_msg_state, 1);
+    logf_("MSG enabled (%s): code windows + key headers verified; main-thread hook at rva 0x%x, acting only for the frame function's call at rva 0x%x (once per frame, every screen), status-line hook at rva 0x%x; notices through the game's coop_say (rva 0x%x)%s",
+          where, MSG_RVA_LAYER, MSG_RVA_SITE, MSG_RVA_TR, MSG_RVA_SAY, g_msg_selftest ? "; SELF-TEST ON (ZAR_MSG_SELFTEST)" : "");
+    return 1;
+}
+static void msg_enable_only(void) { MH_EnableHook((LPVOID)(g_base + MSG_RVA_LAYER)); MH_EnableHook((LPVOID)(g_base + MSG_RVA_TR)); }
 // ---- control channel (default port 27017, separate from every game stream): handshake (index assignment, key), mode negotiation, roster, pool hashes ----
 // Host: one connection per guest (limit = NG_MAX), every frame length-capped (CTL_MAX_FRAME), first frame must be a valid hello within a few seconds; all parsing is in session.h.
 typedef struct { SOCKET s; FrameAsm in; int sent_final; } CtlConn;
@@ -1133,8 +1184,12 @@ static void sc_mode_for(void *ud, int idx, int *fin, int *mode) {
     (void)ud; *fin = (int)InterlockedCompareExchange(&g_p3_latched, 1, 1); *mode = *fin ? (int)InterlockedCompareExchange(&g_p3_mode, 1, 1) : 0;
     if (*fin && *mode && !p3neg_peer_ok(&g_neg, idx)) { *mode = 0; logf_("POOL3 CTL: mode is latched ON but guest %d does not agree (flag/verification/tag): it is told OFF and cannot take part consistently", idx); }
 }
-static void roster_apply(const Roster *r, int mine) {     // text for the log and the window title
+// stage 16: a player name that is (or contains) the session key is replaced by its default name before it reaches the log, the title, the status lines or a notice (ntc_name decides)
+static void roster_mask(Roster *r) { for (int i = 0; i <= NG_MAX; i++) if (r->present[i]) { char t[NTC_NAME + 1]; if (ntc_name(t, r->name[i], i, g_cfg.key)) sess_default_name(i, r->name[i]); } }
+static void roster_apply(const Roster *r0, int mine) {     // text for the log and the window title
+    Roster rm = *r0; roster_mask(&rm); const Roster *r = &rm;
     cur_roster(r);
+    EnterCriticalSection(&g_ntc_cs); ntc_roster(&g_ntc, g_role == ROLE_HOST ? 0 : mine, r, (int64_t)GetTickCount64()); LeaveCriticalSection(&g_ntc_cs);      // stage 16: notices + status-line text (never calls the game)
     // stage 14: snapshot for the title (status.h): player count (host included), all names (host first), the host's name, this guest's own name
     char names[300]; int nk = 0, np = 0; names[0] = 0;
     for (int i = 0; i <= NG_MAX; i++) if (r->present[i]) { np++; if (nk < (int)sizeof names - NAME_MAX - 6) nk += snprintf(names + nk, sizeof names - nk, "%s%s", nk ? ", " : "", r->name[i]); else if (nk < (int)sizeof names - 5) { nk += snprintf(names + nk, sizeof names - nk, "..."); nk = (int)sizeof names; } }
@@ -1215,7 +1270,7 @@ static DWORD WINAPI ctl_host_thread(LPVOID unused) {    (void)unused;
             EnterCriticalSection(&g_rcs);
             uint8_t rf[2 + (NG_MAX + 1) * (2 + NAME_MAX)]; uint32_t rn; Roster ro;
             if (sess_roster_changed(&g_S, &g_R, rf, &rn, &ro)) {
-                char t[500]; int k = 0; for (int i = 0; i <= NG_MAX; i++) if (ro.present[i]) k += snprintf(t + k, sizeof t - k, "%s%s=\"%s\"", k ? ", " : "", i == 0 ? "host" : (const char[]){ 'g', (char)('0' + i), 0 }, ro.name[i]);
+                char t[500]; int k = 0; Roster rl = ro; roster_mask(&rl); for (int i = 0; i <= NG_MAX; i++) if (rl.present[i]) k += snprintf(t + k, sizeof t - k, "%s%s=\"%s\"", k ? ", " : "", i == 0 ? "host" : (const char[]){ 'g', (char)('0' + i), 0 }, rl.name[i]);
                 logf_("ROSTER %d player(s): %s", ro.count, t);
                 for (int i = 0; i < CTL_SLOTS; i++) if (g_ctl[i].s != INVALID_SOCKET && g_S.c[i].bound_idx) ctl_send_raw(g_ctl[i].s, rf, rn);
                 roster_apply(&ro, 0);
@@ -1296,7 +1351,7 @@ static DWORD WINAPI ctl_guest_thread(LPVOID unused) {    (void)unused;
                         else { logf_("SESSION: assigned guest index %d (host reports %d guest(s) connected, maximum %d)", g_gctl.idx, g_gctl.count, g_gctl.maxg);
                                if (InterlockedCompareExchange(&g_link, 1, 1) == 1 && g_gctl.idx != 1) logf_("SESSION WARNING: this is the game's own link (guest 1) but the host assigned index %d", g_gctl.idx);
                                InterlockedExchange(&g_gidx, g_gctl.idx); InterlockedExchange(&g_ever_joined, 1); } }
-                    if (g_gctl.roster_ver != rv) { char t[500]; int kk = 0; for (int i = 0; i <= NG_MAX; i++) if (g_gctl.roster.present[i]) kk += snprintf(t + kk, sizeof t - kk, "%s%s=\"%s\"", kk ? ", " : "", i == 0 ? "host" : (const char[]){ 'g', (char)('0' + i), 0 }, g_gctl.roster.name[i]);
+                    if (g_gctl.roster_ver != rv) { char t[500]; int kk = 0; Roster rl = g_gctl.roster; roster_mask(&rl); for (int i = 0; i <= NG_MAX; i++) if (rl.present[i]) kk += snprintf(t + kk, sizeof t - kk, "%s%s=\"%s\"", kk ? ", " : "", i == 0 ? "host" : (const char[]){ 'g', (char)('0' + i), 0 }, rl.name[i]);
                         logf_("ROSTER %d player(s): %s", g_gctl.roster.count, t); roster_apply(&g_gctl.roster, g_gctl.idx); if (g_gctl.roster.count > 2 || g_gctl.idx >= 2) note_modified("more than one guest in the session"); }
                 }
                 if (in.bad) { logf_("POOL3 CTL: control stream from the host over the frame cap: dropping"); dead = 1; }
@@ -1610,7 +1665,7 @@ static void early_init(void) {
     wchar_t path[MAX_PATH];
     swprintf(path, MAX_PATH, L"%ls\\zar-coop-%lu.log", g_cfg.logdir, GetCurrentProcessId());
     g_log = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    InitializeCriticalSection(&g_cs); InitializeCriticalSection(&g_cur_cs); InitializeCriticalSection(&g_title_cs); InitializeCriticalSection(&g_rcs); InitializeCriticalSection(&g_hq_cs);
+    InitializeCriticalSection(&g_cs); InitializeCriticalSection(&g_ntc_cs); ntc_init(&g_ntc, g_role, g_cfg.key); g_ntc.enabled = 0; InitializeCriticalSection(&g_cur_cs); InitializeCriticalSection(&g_title_cs); InitializeCriticalSection(&g_rcs); InitializeCriticalSection(&g_hq_cs);
     InterlockedExchange(&g_ready, 1);
     wchar_t exe[MAX_PATH]; char exe8[MAX_PATH * 3], cmd8[4096];
     GetModuleFileNameW(NULL, exe, MAX_PATH);
@@ -1715,6 +1770,7 @@ static DWORD WINAPI init_thread2(LPVOID unused) {
         if (!reach_supply(g_cfg.solo_fallback, pr)) {
             InterlockedExchange(&g_solo, 1); InterlockedExchange(&g_args_go, 0);
             logf_("SOLO: the host did not answer, so NO --coop-join is supplied: the game starts as a normal solo game (restart the game after the host is up to join; solo_fallback = 0 in zar.ini turns this check off)");
+            if (g_cfg.messages) { MH_STATUS ms = MH_Initialize(); if (ms == MH_OK && msg_install("solo fallback: only the two message hooks exist, to say so in the game")) msg_enable_only(); }      // stage 16: the only hooks in this mode
             title_update();
             return 0;
         }
@@ -1777,6 +1833,7 @@ static DWORD WINAPI init_thread2(LPVOID unused) {
             logf_("POOL3 disabled (could not create all hooks): stage 4 behaviour");
         }
     }
+    if (g_role == ROLE_HOST || g_role == ROLE_GUEST) msg_install("host / guest");
     if (g_role == ROLE_HOST || g_role == ROLE_GUEST) { if (cursors_install() && g_role == ROLE_HOST) { g_R.cur.pub = cur_display_cb; g_R.cur.ud = NULL; g_R.cur.selftest = g_cur_selftest; } }
     st = MH_EnableHook(MH_ALL_HOOKS);
     logf_("MH_EnableHook(all)=%s", MH_StatusToString(st));

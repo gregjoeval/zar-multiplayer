@@ -48,6 +48,17 @@ role = host / guest: then the mod
     A host given as a name instead of an IPv4 address is not checked. solo_fallback = 0 in zar.ini turns the check off;
   - (version 13) if the game's code does not match the build (a game update) the mod becomes INACTIVE: no argument, no hook, no socket; the title says so and ONE message box is
     shown per distinct game exe fingerprint (marker file mods\zar-coop\version-notice.txt: sizes and hash values only), from the mod's own thread after the game window exists;
+  - (messages = 1, the default; version 14) shows join / leave / failure notices and the session roster INSIDE the game with the game's own message routine, only for
+    sessions with more than one guest. PRESENTATION ONLY. Two MinHook hooks, installed only after the exact bytes of the game functions and the key texts they use were checked
+    (FNV-64 windows; a mismatch = not installed, one log line): (1) the game's free_all(temp allocator) function, which the game's frame function calls once per frame, before it
+    draws anything, with its own Odin context in R8 - the hook acts only when the return address is that one call site, on the game's main thread; there it takes the next notice
+    from a queue and calls the game's coop_say (text in, the game's own flash / menu-status line out; the game logs "told the player: ..."). The mod's other threads never call the
+    game: they only enqueue. (2) the game's text formatter tr_format: for exactly the two keys of the standing co-op status lines it replaces the VALUE of the {name} argument by the
+    roster text for the duration of that one call and restores it afterwards (a static buffer of the main thread, nothing allocated, nothing written into the game's language table).
+    Notices are queued (at most 8, merged bursts), shown one at a time, at least 4 s apart, never over a flash of the game itself that is still showing (the game's flash timer is
+    read), only on screens that draw them. The session key is never given to any of this: names equal to it are replaced, and every log line is scrubbed of it. Nothing simulated, hashed,
+    saved or sent is touched; the wire protocol is unchanged (version 13 and 14 interoperate; a version-13 player simply shows no messages). messages = 0 (or ZAR_MESSAGES=0) turns it off;
+    any unexpected state at run time turns just this feature off (one log line). In the solo fallback of a guest only these two hooks exist, to say "host not reachable" in the game.
   - (cursors = 1, the default) shows every player's cursor, name plate and pings, not only the one partner the game itself shows. This is DRAWING ONLY. The host
     forwards each guest's cursor / ping messages (the game's own Cursor and Mark messages, parsed with the game's own range rules) to the guests that cannot see them,
     as small private frames on the control channel (never on a game stream, never ahead of a lockstep frame; newer positions replace older ones when a link is slow,
