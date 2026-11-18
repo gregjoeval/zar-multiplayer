@@ -1,4 +1,4 @@
-﻿// curhook.h (stage 10, stage 11 adds the ping-colour hook) - the game-side machinery of the cursor feature: loop-back detours around the game's two inlined cursor draw blocks, the substitution of the game's single
+// curhook.h (stage 10, stage 11 adds the ping-colour hook) - the game-side machinery of the cursor feature: loop-back detours around the game's two inlined cursor draw blocks, the substitution of the game's single
 // remote-cursor state, the ping insertion. Included by zarhook.c (in the game) and by test\stub-harness.c (a stand-alone test that runs the SAME stubs and the SAME loop engine on
 // synthetic code with the same hazards: callee-saved registers clobbered inside the block, RIP-relative compares at the hook sites). Needs from the includer: g_base, g_role, g_idx(),
 // logf_(), the Win32 API, MinHook types, modcore.h (ROLE_*), cursors.h.
@@ -127,9 +127,14 @@ static void cur_drain_marks(int ok_state) {
         if (ok_state && shown && now - m.t < 1500) cur_ping_add(m.x, m.y, m.origin);
     }
 }
+// stage 14: each hook = a thin wrapper holding the __try and a NOINLINE body (this toolchain only catches faults raised inside CALLED functions; see analysis\seh-guards.md)
+static __attribute__((noinline)) void cur_c_entry_body(int site);
 void cur_c_entry(int site) {
     if (InterlockedCompareExchange(&g_cur_state, 1, 1) != 1) return;
-    __try {
+    __try { cur_c_entry_body(site); } __except (1) { cur_fail("exception in the draw-entry hook"); }
+}
+static __attribute__((noinline)) void cur_c_entry_body(int site) {
+    {
         DWORD tid = GetCurrentThreadId();
         if (!g_cur_tid) g_cur_tid = tid; else if (tid != g_cur_tid) { g_cur_other_thread++; return; }
         CurSite *S = &g_site[site];
@@ -155,12 +160,17 @@ void cur_c_entry(int site) {
         if (first < 0) return;
         cur_subst(S, first); S->active = 1; g_cst[site].passes++;
         static int once[2]; if (!once[site]++) logf_("CURSORS first pass with extra players at draw site %s: %d extra cursor(s) (first origin %d)", site ? "B (name plate)" : "A (dot)", n, first);
-    } __except (1) { cur_fail("exception in the draw-entry hook"); }
+    }
 }
+static __attribute__((noinline)) int cur_c_exit_body(int site, uint64_t rsp_now, int in_natural);
 int cur_c_exit(int site, uint64_t rsp_now) {
     CurSite *S = &g_site[site]; if (!S->active) return 0;
     int in_natural = S->lp.k >= S->lp.n;         // the iteration that just finished was the game's own: nothing is left to run
-    __try {
+    __try { return cur_c_exit_body(site, rsp_now, in_natural); } __except (1) { cur_fail("exception in the draw-exit hook"); return in_natural ? 0 : 1; }
+}
+static __attribute__((noinline)) int cur_c_exit_body(int site, uint64_t rsp_now, int in_natural) {
+    CurSite *S = &g_site[site];
+    {
         if (GetCurrentThreadId() != g_cur_tid || rsp_now != S->rsp0) { cur_fail("draw pass left with a different thread / stack position (site %d)", site); return 0; }      // cannot jump back safely
         if (InterlockedCompareExchange(&g_cur_state, 1, 1) != 1) { cur_fail("feature was switched off during a pass"); return in_natural ? 0 : 1; }    // the game's own state is back (cur_fail): run it once more as the last iteration
         int cur = in_natural ? CUR_NATURAL : S->lp.ord[S->lp.k];                  // the iteration that just finished
@@ -169,14 +179,18 @@ int cur_c_exit(int site, uint64_t rsp_now) {
         if (nx < 0) { S->active = 0; return 0; }
         if (nx == CUR_NATURAL) cur_nat_write(&S->nat); else cur_subst(S, nx);
         return 1;
-    } __except (1) { cur_fail("exception in the draw-exit hook"); return in_natural ? 0 : 1; }
+    }
 }
 // stage 11: the game's ping ring loop (right after block A) loads, per list entry, the ring colour into xmm11 (R,G) / xmm7 (B) / xmm10 (A) from the host or the guest config cells according to the
 // entry's flag byte, with r15 = &entry.flag. The hook at CUR_PING_RVA runs right after those loads: it changes ONLY those three registers (in the saved context), never memory, so there is nothing to
 // restore. Which colour: see cur_ping_who (the entry's tag, or this guest's own ping). Any inconsistency (r15 outside the live entries, the registers not holding the expected colour) switches the feature off.
+static __attribute__((noinline)) void cur_c_ping_body(unsigned char *cx);
 void cur_c_ping(unsigned char *cx) {
     if (InterlockedCompareExchange(&g_cur_state, 1, 1) != 1) return;
-    __try {
+    __try { cur_c_ping_body(cx); } __except (1) { cur_fail("exception in the ping colour hook"); }
+}
+static __attribute__((noinline)) void cur_c_ping_body(unsigned char *cx) {
+    {
         if (!g_cur_tid || GetCurrentThreadId() != g_cur_tid) return;
         g_cur_ping_calls++;
         uint64_t r15 = *(uint64_t *)(cx + 120), b0 = (uint64_t)(uintptr_t)cur_p(CUR_RVA_PINGS) + 12; int64_t cnt = *(volatile int64_t *)cur_p(CUR_RVA_PINGN);
@@ -188,6 +202,6 @@ void cur_c_ping(unsigned char *cx) {
         if (!cur_ping_apply(who, flag, host, guest, (float *)(cx + 128 + 16 * 11), (float *)(cx + 128 + 16 * 7), (float *)(cx + 128 + 16 * 10))) { cur_fail("ping ring loop: the colour registers do not hold the configured colour (flag %d)", flag); return; }
         g_cur_ping_recol++; g_cur_ping_who[who]++;
         static unsigned seen; if (!(seen >> who & 1)) { seen |= 1u << who; float c[4]; cur_palette(who, host, guest, c); logf_("CURSORS ping colour: first ring drawn in player %d's cursor colour (%.2f %.2f %.2f)", who, (double)c[0], (double)c[1], (double)c[2]); }
-    } __except (1) { cur_fail("exception in the ping colour hook"); }
+    }
 }
 #endif

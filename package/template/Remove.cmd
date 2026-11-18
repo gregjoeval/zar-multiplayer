@@ -1,6 +1,7 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
-rem Remove.cmd - removes the co-op mod's loader from the game folder: deletes <game folder>\dbghelp.dll ONLY if it is this mod's loader. No other file is touched.
+rem Remove.cmd - removes the co-op mod's loader from the game folder: deletes <game folder>\dbghelp.dll ONLY if it is this mod's loader, and the note <game folder>\zar-coop-READ-ME-FIRST.txt
+rem (if it is there). No other file is touched. Afterwards delete the folder mods\zar-coop yourself.
 set "MOD=%~dp0"
 if "%MOD:~-1%"=="\" set "MOD=%MOD:~0,-1%"
 for %%I in ("!MOD!\..\..") do set "GAME=%%~fI"
@@ -33,6 +34,7 @@ if exist "!DST!" (
 )
 echo Removed the loader: !DST!
 :done
+if exist "!GAME!\zar-coop-READ-ME-FIRST.txt" ( del /f /q "!GAME!\zar-coop-READ-ME-FIRST.txt" >nul 2>&1 & if not exist "!GAME!\zar-coop-READ-ME-FIRST.txt" echo Removed the note: !GAME!\zar-coop-READ-ME-FIRST.txt )
 echo.
 echo The game is back to normal. You can now delete the folder   !MOD!
 echo yourself ^(this script cannot delete the folder it runs from^). Your game files were not touched; if you set up router

@@ -1,4 +1,4 @@
-; zar.ini - settings of the co-op mod. This file lives in <game folder>\mods\zar-coop\ (Setup.cmd creates it). Lines starting with ';' or '#' are comments.
+; zar.ini - settings of the co-op mod. This file lives in <game folder>\mods\zar-coop\ (it comes ready-made in the zip; Setup.cmd / Host a session.cmd can also write it). Lines starting with ';' or '#' are comments.
 ; Everything not listed in your zar.ini has the default shown here. Change a setting, save, start the game again.
 
 ; role: off | host | guest | steam-observe.   off = the mod does NOTHING (the game runs exactly as if it were not installed).  (default: off)
@@ -24,7 +24,11 @@ role = off
 ;data_port = 27016
 ;control_port = 27017
 
-; window title label (default: HOST / GUEST n)
+; guest only: before joining, the mod makes ONE short check (at most 1.5 seconds) whether the host answers on its control port. If it does not, the game starts as a normal solo game (no join attempt;
+; the window title says "host not reachable - playing solo"). Restart the game once the host is up. solo_fallback = 0 turns the check off (always try to join, as version 12 did).
+;solo_fallback = 1
+
+; window title label (default: HOST / GUEST)
 ;label =
 
 ; features, all ON by default when role is host or guest. Every player must have the same values (they fall back together when someone differs).

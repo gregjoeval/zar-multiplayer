@@ -14,8 +14,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "Zombies Aren't Real co-op mod (host + up to 7 guests), loaded by the dbghelp.dll loader\0"
       VALUE "ProductName", "Zombies Aren't Real co-op mod\0"
-      VALUE "FileVersion", "11.0\0"
-      VALUE "ProductVersion", "11.0\0"
+      VALUE "FileVersion", "12.0\0"
+      VALUE "ProductVersion", "12.0\0"
       VALUE "OriginalFilename", "zar-coop.dll\0"
       VALUE "InternalName", "zar-coop\0"
       VALUE "Comments", "Unofficial fan mod, not from the game's developers. Does nothing unless role = host or guest in zar.ini. See WHAT-IT-DOES.txt.\0"

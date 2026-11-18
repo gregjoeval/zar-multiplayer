@@ -1,9 +1,10 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 rem ---------------------------------------------------------------------------------------------------------------------------------------------------------
-rem Setup.cmd - puts the co-op mod's loader next to the game and creates zar.ini. Run it (double-click) from <game folder>\mods\zar-coop\ .
-rem It copies ONE file: loader\dbghelp.dll -> <game folder>\dbghelp.dll, and writes zar.ini in this folder. It changes no other game file, no registry, no firewall,
-rem no Windows setting, and needs no administrator rights. Remove.cmd undoes it. What the files do: WHAT-IT-DOES.txt.
+rem Setup.cmd - OPTIONAL since version 13 (the zip already puts dbghelp.dll next to the game and brings a ready zar.ini; to host use "Host a session.cmd").
+rem Run it (double-click) from <game folder>\mods\zar-coop\ . If the loader is already in place (the normal case) it leaves it alone; if it is missing it copies
+rem ONE file: loader\dbghelp.dll -> <game folder>\dbghelp.dll. If zar.ini is missing it asks a few questions and writes it. It changes no other game file, no registry,
+rem no firewall, no Windows setting, and needs no administrator rights. Remove.cmd undoes it. What the files do: WHAT-IT-DOES.txt.
 rem ---------------------------------------------------------------------------------------------------------------------------------------------------------
 set "MOD=%~dp0"
 if "%MOD:~-1%"=="\" set "MOD=%MOD:~0,-1%"
@@ -14,7 +15,7 @@ set "SRC=!MOD!\loader\dbghelp.dll"
 set "DST=!GAME!\dbghelp.dll"
 
 echo.
-echo === Zombies Aren't Real co-op mod: Setup ===
+echo === Zombies Aren't Real co-op mod: Setup ^(optional: the zip already did the installing^) ===
 echo.
 if /i not "!MOD!"=="!EXPECT!" goto wrongplace
 if not exist "!EXE!" goto wrongplace
@@ -40,8 +41,8 @@ if /i "%H_EXE%"=="%WANT_EXE%" (
   echo *** WARNING: your zombies-arent-real.exe is a DIFFERENT version than this mod was built for. ***
   echo     yours:    %H_EXE%
   echo     expected: %WANT_EXE%
-  echo The mod checks the game's code before it touches anything and stays dormant on a version it does not know:
-  echo the game keeps working, but the extra-player features stay off until the mod is rebuilt for this game version.
+  echo The mod checks the game's code before it touches anything and switches itself OFF on a version it does not know ^(the title bar says so^):
+  echo the game keeps working as a solo game, but co-op through the mod stays off until an updated mod is installed.
   echo Installing is harmless. Setup continues.
   echo.
 )
@@ -63,7 +64,7 @@ if exist "!DST!" (
   if /i "!H_DST!"=="!H_SRC!" set "ALREADY=1"
 )
 if "%ALREADY%"=="1" (
-  echo Loader: already installed ^(same file^). Nothing to copy.
+  echo Loader: already in place ^(same file as the one in this folder^). Nothing to copy.
 ) else (
   copy /y "!SRC!" "!DST!" >nul 2>&1
   set "H_DST=" & call :hash "!DST!" H_DST
@@ -82,7 +83,7 @@ if "%ALREADY%"=="1" (
 rem --- settings ---
 if exist "!MOD!\zar.ini" (
   echo Settings: zar.ini already exists and was left unchanged. To change them edit it with Notepad
-  echo           ^(role = off / host / guest / steam-observe^), or delete it and run Setup again.
+  echo           ^(role = off / host / guest / steam-observe^), or delete it and run Setup again. To host, "Host a session.cmd" is easier.
   for /f "tokens=1,* delims==" %%a in ('findstr /b /i /c:"role" "!MOD!\zar.ini"') do echo           current: role =%%b
   goto done
 )
@@ -92,7 +93,7 @@ goto done
 :ask_settings
 echo.
 echo What do you want to do?
-echo   1 = HOST the co-op game ^(friends join you^)
+echo   1 = HOST the co-op game ^(friends join you; "Host a session.cmd" does this better and also makes the zip for your friends^)
 echo   2 = JOIN a friend's game ^(guest^)
 echo   3 = leave the mod switched OFF for now ^(you can change zar.ini later^)
 echo   4 = observe a normal Steam co-op session ^(for testing; changes nothing^)
@@ -192,7 +193,7 @@ echo This does not look like the right place.
 echo   Setup.cmd is in:        !MOD!
 echo   it expected the game's zombies-arent-real.exe here:  !GAME!
 echo.
-echo Unzip the package INTO THE GAME FOLDER ^(in Steam: right-click the game, Manage, Browse local files^), so that this file
+echo Drag the zip's contents INTO THE GAME FOLDER ^(in Steam: right-click the game, Manage, Browse local files^), so that this file
 echo ends up as   ^<game folder^>\mods\zar-coop\Setup.cmd   and zombies-arent-real.exe is two folders above it. Then run Setup again.
 goto fail
 

@@ -12,100 +12,170 @@ only allows configuration mods; whether this counts is not for us to decide.
 Use it at your OWN RISK and only with friends who each own the game. It is a
 test version: expect bugs.
 
-IMPORTANT: unlike earlier versions this one works in your REAL game folder,
-so it uses your REAL saves and Steam Cloud, like normal play. Copy your save
-folder (steam_cloud inside the game folder) somewhere safe before you try it.
-With role = off (the default) the mod does nothing and the game runs exactly as
-without it, so normal solo play is not affected. (role = steam-observe, a test
-mode for the next version, also changes nothing: see HELPING TEST below.)
+It works in your REAL game folder, so it uses your REAL saves and Steam Cloud,
+like normal play. Copy your save folder (steam_cloud inside the game folder)
+somewhere safe before you try it. With role = off (the default of the base
+package) the mod does nothing and the game runs exactly as without it.
 
+The mod is a drop-in: the zip is laid out exactly like the game folder. There is
+nothing to run to install it, no console window and no questions.
+
+
+=====================================================================
+FOR FRIENDS (GUESTS)  -  three steps
+=====================================================================
+Your host gives you a file called  zar-coop-guest.zip  (it already contains the
+host's address and the session key: you type nothing).
+1. In Steam: right-click the game > Manage > Browse local files.
+   That opens the game folder (the one with zombies-arent-real.exe). Keep it open.
+2. Open zar-coop-guest.zip and drag EVERYTHING inside it (the file dbghelp.dll,
+   the folder "mods" and the text file) into that game folder.
+   If Windows asks whether to REPLACE a file named dbghelp.dll, choose Cancel /
+   "Don't replace" and tell your host: it means another mod or tool is already
+   installed there. (Exception: if your host told you that you have an older
+   version of THIS mod installed, replacing is the update.)
+3. Start the game from Steam as usual. Your host must already be hosting
+   (the host starts first).
+What you will see: the game window's title bar gets a short tag:
+   [GUEST] looking for host...             the mod is asking the host
+   [GUEST] joined as Guest 2 - host Alice  you are in; Alice is the host
+   [GUEST] host refused: wrong key         the key in zar.ini is not the host's
+   [GUEST] host is full                    all slots are taken (it tries again)
+   [GUEST] host not reachable - playing solo
+        the host did not answer when the game started, so the game started as a
+        normal SOLO game and tried nothing. Ask the host to start first, then
+        quit and start the game again.
+   [GUEST] left / host gone                the connection to the host was lost
+   [GUEST] mod inactive: game version differs   (see GAME UPDATES below)
+To turn the mod off for a while (the game then runs exactly as without it):
+   open the folder mods\zar-coop in the game folder and double-click
+   "Turn mod OFF.cmd". "Turn mod ON.cmd" switches it on again. This takes effect
+   the next time the game starts.
+To remove it for good: see HOW TO REMOVE IT.
+
+
+=====================================================================
+FOR THE HOST
+=====================================================================
+1. Install the BASE package (zar-coop-base.zip) exactly like a friend does
+   (steps 1 and 2 above, with that zip). It starts switched off (role = off).
+2. Open the folder  mods\zar-coop  in the game folder and double-click
+   "Host a session.cmd". It shows your PC's network addresses; you pick the one
+   your friends will use (or type another: for example your public address) and
+   confirm. It then
+   - saves your current zar.ini as zar.ini.backup-1 (-2, ...) and writes a new
+     one: role = host, bind = 0.0.0.0 (other PCs may connect) and a KEY (a
+     shared password; your earlier key is reused if there is one),
+   - makes the folder  mods\zar-coop\send-to-friends  with  zar-coop-guest.zip
+     (the same files plus a ready-made zar.ini: role guest, your address, the
+     key; never your logs or your own settings) and a short message to paste.
+   It needs no administrator rights, changes nothing outside the game folder
+   and uses only programs that are part of Windows (tar.exe, certutil, ipconfig).
+   If it says the folder is not writable (some "Program Files" setups), either
+   run it as administrator yourself (right-click) or copy the game folder to a
+   place you own.
+3. Send  zar-coop-guest.zip  and the three-line message to each friend. The zip
+   contains the session KEY, so send it privately to people you trust. (The key
+   is only a basic door lock, NOT encryption: anyone watching the network could
+   read it.)
+4. Make sure friends can reach you (NETWORK below).
+5. START ORDER: you start the game from Steam FIRST and wait in the co-op menu
+   (your title bar says "[HOST] hosting, waiting for players"). Then the guests
+   start their game from Steam (one after another is best; several at the same
+   moment also works). The title bar follows who is in:
+   "[HOST] hosting: 3 players (Alice, Bob, Carol)".
+6. Everyone picks a loadout and presses READY. You start the battle.
+   More in HOST-CHECKLIST.txt.
+When you are done: double-click "Stop hosting.cmd" (sets role = off again, keeps
+your key and a backup of zar.ini) and remove any router port forwarding you made.
+New friends later: just run "Host a session.cmd" again: the key stays the same,
+so the old guest zip keeps working if the address is unchanged.
+
+
+=====================================================================
+NETWORK (host only; guests need nothing special)
+=====================================================================
+The host's PC must be reachable on three TCP ports: 27015 (the game's own),
+27016 (extra guests 2 to 7) and 27017 (the mod's handshake).
+- Same home network: nothing to do except the firewall question below.
+- Over the internet choose ONE:
+  a) a virtual-LAN tool: you and your friends all join a "virtual network"
+     program that makes the PCs act as if on one home network. Use the address
+     it shows. No router change needed. Usually easiest.
+  b) router port forwarding: forward TCP 27015, 27016 and 27017 to your PC.
+     That is a change YOU make on YOUR router and it exposes those ports to the
+     internet: the key matters then, and remove the rules afterwards.
+- Windows Firewall may ask whether the game may talk on the network when the
+  host starts. That decision is yours. The mod and its scripts never change
+  firewall, router or Windows settings.
+- Only a host with  bind = 0.0.0.0  (what "Host a session.cmd" writes) accepts
+  other PCs on the mod's two ports. With the default (bind = 127.0.0.1) nobody on
+  the network can reach them.
+
+
+=====================================================================
 WHAT YOU NEED
-- Windows 10 or 11 (nothing else to install; Setup.cmd only uses programs that
-  are part of Windows).
+=====================================================================
+- Windows 10 or 11 (nothing else to install; the .cmd helpers only use programs
+  that are part of Windows).
 - Your own copy of the game on Steam. EVERYONE must have the SAME game version
   as the host. This mod was built for the game whose zombies-arent-real.exe has
   the SHA-256 fingerprint
      @@EXE_SHA256@@
-  Setup.cmd checks it for you. On a different version the mod stays dormant
-  (the game keeps working; the extra-player features stay off) until it is rebuilt for it.
-- The host needs a way for friends to reach their PC (see NETWORK).
 
-INSTALL (once per PC)
-1. In Steam: right-click the game > Manage > Browse local files. That opens the
-   game folder (the one with zombies-arent-real.exe).
-2. Unzip the package INTO that folder. You get a new folder "mods\zar-coop"
-   inside the game folder. (If the zip is unpacked with an extra folder level,
-   move so that the file zombies-arent-real.exe is exactly two folders above
-   Setup.cmd.)
-3. Open mods\zar-coop and double-click Setup.cmd. It
-   - checks the location and the game version (warns if different),
-   - copies ONE small file, loader\dbghelp.dll, next to the game's exe (the
-     game loads a file with that name at start-up; the name must stay),
-   - makes zar.ini (the settings) and asks 2-3 questions: host / guest / leave
-     it off; for a host whether friends join from other PCs (then it makes a
-     KEY); for a guest the host's address and the key.
-   It stops (and changes nothing) if a different dbghelp.dll is already there.
-   It needs no administrator rights. If Windows refuses to write into the game
-   folder (some "Program Files" setups), the message tells you what to do; it
-   never elevates by itself.
-4. Start the game from Steam as usual. There is nothing else to launch and no
-   command-line arguments to type: the mod supplies the co-op start-up
-   arguments (--coop-host / --coop-join) from zar.ini. (If you ever need to
-   start it by hand: Steam > game > Properties > Launch options accepts
-   --coop-host 27015  or  --coop-join <host address>:27015 ; then the mod
-   leaves the command line as it is.)
-If Windows shows "Windows protected your PC" or your antivirus complains,
-read SECURITY first.
 
-HOW TO HOST
-1. Run Setup.cmd, answer 1 (host). Say "y" if friends join from OTHER computers:
-   Setup makes a random KEY (a shared password) and shows it. (The key is only
-   a basic door lock, NOT encryption: anyone watching the network could read it.
-   Share it privately and with people you trust.)
-   Later you can edit mods\zar-coop\zar.ini with Notepad (role, bind, key).
-2. Tell each friend: YOUR ADDRESS (the IP address they connect to; on the same
-   home network the "IPv4 Address" shown by typing ipconfig in a Command
-   Prompt; over the internet your public IP or the address your virtual-LAN
-   tool gives you) and THE KEY. Nothing else: they do NOT need to know whether
-   they are the first guest; the mod works that out.
-3. Start the game from Steam. It starts hosting by itself (the game's own
-   log, in the game's "logs" folder, says "hosting a direct link on port ...").
-   Wait in the co-op menu for your friends. More in HOST-CHECKLIST.txt.
-4. Everyone picks a loadout and presses READY. You start the battle.
+GAME UPDATES (what happens on a different game version)
+The mod checks the game's code before it touches anything. On a game update it
+does not know it switches ITSELF OFF COMPLETELY for host and guest: the game starts as
+a normal solo game (no co-op argument is supplied, no hook is installed, no
+network port is opened). The title bar says "mod inactive: game version differs"
+and a single message box says the same, once per game version, a moment after the
+game window appears (it never blocks the game). Co-op through the mod works again
+when an updated mod is installed: ask whoever gave it to you.
+(Why not keep going? A half-working relay on code it could not verify could
+desync a session or corrupt a match; starting solo is safe and obvious.)
 
-HOW TO JOIN
-1. Run Setup.cmd, answer 2 (guest). Enter the host's address (without a port)
-   and the key. (Or edit zar.ini: role = guest, host = ..., key = ...)
-2. When the host says the game is waiting, start the game from Steam. It joins
-   by itself. The first guest connects through the game's own port, the others
-   through the mod's; the host decides, you do nothing.
-3. Wrong address or key: the mod's log (mods\zar-coop\logs) says why
-   ("SLOT: the host REFUSED this guest: wrong or missing key" / "cannot reach the host").
 
-SWITCH IT OFF WITHOUT REMOVING IT
-Edit mods\zar-coop\zar.ini and set   role = off   (the default). The mod then
-does nothing at all: no hooks, no network, the game is unmodified. To stop the
-loader from even loading the mod, create an empty file named DISABLED in
-mods\zar-coop. Delete it to enable again.
+=====================================================================
+OPTIONAL TOOLS (all in mods\zar-coop, plain .cmd files, no administrator rights)
+=====================================================================
+Host a session.cmd / Stop hosting.cmd   see FOR THE HOST
+Turn mod OFF.cmd / Turn mod ON.cmd      create / delete the file DISABLED (the
+                                        loader then skips the mod at the next start)
+Setup.cmd                               the old console setup (asks questions,
+                                        writes zar.ini). Not needed any more; it
+                                        also accepts a loader that is already in place
+Remove.cmd                              HOW TO REMOVE IT
+You can also edit mods\zar-coop\zar.ini with Notepad (role = off / host / guest /
+steam-observe; zar.ini.example lists every option) and start the game again.
+Without the helper files: Steam > game > Properties > Launch options accepts
+--coop-host 27015  or  --coop-join <host address>:27015 ; then the mod
+leaves the command line as it is.
 
-HELPING TEST: STEAM OBSERVE MODE  (version 12; for two players: the tester and one friend)
+
+=====================================================================
+HELPING TEST: STEAM OBSERVE MODE  (for two players: the tester and one friend)
+=====================================================================
 Purpose: we want to find out whether this mod could one day work through Steam
 itself (the game's own INVITE FRIEND) so that nobody has to forward ports. That
 cannot be tried on one PC, so this test only WATCHES what the game and Steam do
 during a completely normal 2-player Steam co-op game and writes it into a log.
 Observe mode changes NOTHING in the game: the mod does not touch the game's
 messages, does not open any port, supplies no start-up arguments, does not
-guard or block anything and needs no key or firewall change. For each Steam call
+guard or block anything and needs no key or firewall change. (Its only visible
+effect: the window title gets the tag " [OBSERVE]".) For each Steam call
 the game makes, the mod calls the real Steam function with the same arguments,
 hands back the same answer, and writes one log line. You play exactly as without
 the mod (if the game behaves differently, please tell us: that would be a bug).
 Both of you need this version and the same game version (the game itself needs
 that for co-op anyway).
-1. Both: install this package as described under INSTALL. In Setup.cmd choose
-   4 ("observe a normal Steam co-op session"). (If you already have a zar.ini
-   from an earlier version, Setup leaves it as it is: open mods\zar-coop\zar.ini
-   with Notepad and change the line  role = ...  to  role = steam-observe .)
-2. Both: start the game from Steam as usual (no arguments).
+1. Both: install  zar-coop-observe.zip  like any other zip (FOR FRIENDS steps 1
+   and 2, with that zip). It is already set to role = steam-observe: no Setup,
+   no questions. (If you already have a zar.ini, the drag-in asks whether to
+   replace it: say yes for this test, or edit the line  role = ...  to
+   role = steam-observe  yourself.)
+2. Both: start the game from Steam as usual (no arguments). The title bar says
+   "[OBSERVE]".
 3. Host: open the co-op menu and press INVITE FRIEND, pick the friend. Friend:
    accept the invitation in Steam; the game joins by itself.
 4. Play a normal match: planning (place things, loadouts, READY) and then at
@@ -116,7 +186,8 @@ that for co-op anyway).
    closes).
 6. Each of you: zip the folder mods\zar-coop\logs and send it (the files are
    named zar-steam-observe-<number>.log).
-To go back to normal: set  role = off  in zar.ini (or Remove.cmd, see HOW TO REMOVE IT).
+To go back to normal: double-click "Turn mod OFF.cmd", or set  role = off  in
+zar.ini, or remove it (HOW TO REMOVE IT).
 Which log lines answer which question (for the developer who reads the two logs):
   1 Is the first message delivered after the host accepted the session?  Host log:
     "CB id=1251 NetMessagesSessionRequest", "NET AcceptSessionWithUser ... ms after its
@@ -154,7 +225,10 @@ before you send it if you want to be sure; it is a plain text file. The same
 rules apply to the log file of your friend; the two logs can be put side by
 side by their times (each file starts at 0).
 
+
+=====================================================================
 WHAT WORKS, WHAT DOES NOT YET
+=====================================================================
 - Each player has their own loadout and their own ability pool.
 - Everybody sees everybody's mouse cursor and name plate on the map, and every
   "ping" (a ring that grows and fades where a player held Left Alt and
@@ -164,14 +238,13 @@ WHAT WORKS, WHAT DOES NOT YET
   config.ini [coop]), the others get fixed colours (green, purple, yellow,
   white, red, grey) chosen to stay apart for colour-blind players, and every
   cursor carries its player's name ("Guest 3" if the game has no name for it).
-  Every ping ring (Alt+left-click on the map) is drawn in the colour of the player
-  who made it, the same colour as that player's cursor, on every PC (your own
-  pings too). It is drawing only: nothing in the
-  battle, the planning or the saves depends on it. With just a host and ONE guest
-  nothing changes at all. Set  cursors = 0  in zar.ini to switch it off (then
-  you see only the partner the game itself shows). Everybody sees these extra
-  cursors only if they run this version; a player who has it off simply does not
-  see them.
+  Every ping ring is drawn in the colour of the player who made it, the same
+  colour as that player's cursor, on every PC (your own pings too). It is drawing
+  only: nothing in the battle, the planning or the saves depends on it. With just
+  a host and ONE guest nothing changes at all. Set  cursors = 0  in zar.ini to
+  switch it off (then you see only the partner the game itself shows). Everybody
+  sees these extra cursors only if they run this version; a player who has it off
+  simply does not see them.
 - Things guests place during planning belong to one shared "guest" seat (the
   game has only one guest seat). Guests can edit each other's placements.
 - Whenever one player opens their menu or pause screen it shows for everybody.
@@ -181,6 +254,8 @@ WHAT WORKS, WHAT DOES NOT YET
   planning phase.
 - Names: players the game has no name for show as "Guest 2", "Guest 3" ...
 - A guest who never presses READY blocks the start (by design).
+- A guest whose host does not answer when the game starts plays a normal solo
+  game (see FOR FRIENDS). It does not retry later: restart the game.
 - How far this has been tested: everything so far ran on ONE PC with several
   game windows. A host with 2 guests has been played through planning and
   battles, with cursors, name plates and ping colours checked on screen. NOT
@@ -189,7 +264,10 @@ WHAT WORKS, WHAT DOES NOT YET
   from Steam in the real game folder, and the leaderboard block during a real
   upload. Crashes and desyncs are possible; please report what you see.
 
+
+=====================================================================
 LEADERBOARDS
+=====================================================================
 The game can post scores to Steam leaderboards. The mod blocks score uploads
 for any session it has MODIFIED: once more than one guest has connected during
 that run of the game, or extra ability pools / planning are in use. The upload
@@ -201,39 +279,35 @@ restart the game after a modified session if you want scores to count again
 (the block lasts until the game is closed). Achievements and other Steam stats
 are not touched by the mod.
 
-NETWORK (host only; guests need nothing special)
-The host's PC must be reachable on three TCP ports: 27015 (the game's own),
-27016 (extra guests 2 to 7) and 27017 (the mod's handshake).
-- Same home network: nothing to do except the firewall question below.
-- Over the internet choose ONE:
-  a) a virtual-LAN tool: you and your friends all join a "virtual network"
-     program that makes the PCs act as if on one home network. Use the address
-     it shows. No router change needed. Usually easiest.
-  b) router port forwarding: forward TCP 27015, 27016 and 27017 to your PC.
-     That is a change YOU make on YOUR router and it exposes those ports to the
-     internet: set a key, and remove the rules afterwards.
-- Windows Firewall may ask whether the game may talk on the network when the
-  host starts. That decision is yours. The mod and its scripts never change
-  firewall, router or Windows settings.
-- The key is not encryption. Do not reuse a real password as the key.
-- Only a host who set  bind = 0.0.0.0  accepts other PCs on the mod's two ports.
-  With the default (bind = 127.0.0.1) nobody on the network can reach them.
 
+=====================================================================
 SECURITY AND TRUST
+=====================================================================
 - dbghelp.dll (the loader) and zar-coop.dll are NOT digitally signed and came
-  from a friend, so antivirus software may warn. That is your own decision; this
-  package never asks you to turn off protection and you should not. Only use it
-  if you trust the person who gave it to you. The complete source is in the
-  src folder and WHAT-IT-DOES.txt explains the files; you can check the SHA-256
-  hashes in version.txt and rebuild the DLLs yourself (instructions in
+  from a friend, so Windows or antivirus software may warn. That is your own
+  decision; this package never asks you to turn off protection and you should
+  not. Only use it if you trust the person who gave it to you. The complete source
+  is in the src folder and WHAT-IT-DOES.txt explains the files; you can check the
+  SHA-256 hashes in version.txt and rebuild the DLLs yourself (instructions in
   WHAT-IT-DOES.txt).
+- A guest zip made by a host contains the host's address and the session key,
+  and nothing else about the host (no logs, no settings, no names).
 - The package contains no game files and nothing that identifies a person or PC.
-  The mod writes only inside mods\zar-coop (logs\ and, from Setup, zar.ini).
-- A game update changes the game's code: the mod notices (it verifies the exact
-  code it needs) and goes dormant until a new build for that version exists.
-  Setup.cmd warns about this when it sees a different exe fingerprint.
+  The mod writes only inside mods\zar-coop (logs\, zar.ini backups, a small marker
+  file for the game-version notice, and the send-to-friends folder of a host).
+- The key is not encryption. Do not reuse a real password as the key.
 
+
+=====================================================================
+SAVES
+=====================================================================
+The mod never reads or writes your saves. Co-op sessions use your real saves
+like normal play (Steam Cloud included), so back them up first (see top).
+
+
+=====================================================================
 TROUBLESHOOTING
+=====================================================================
 Logs: mods\zar-coop\logs (one file per run; at most 12 files / 40 MB are kept).
 By default only short one-line events are logged. Set  debug = 1  in zar.ini
 only when hunting a bug (very large logs). The game keeps its own "logs" folder.
@@ -244,12 +318,15 @@ Lines worth knowing:
   observer is active; "INSTALL REFUSED (...)" means the game or Steam files were
   not what the mod expected: then NOTHING was changed and the log has no Steam
   events (please send it anyway).
+- "VERSION: ..." : the game's code differs; the mod is inactive (GAME UPDATES).
+- "REACH: ..." / "SOLO: ..." (guest): the start-up check of the host's control port
+  and its result. solo_fallback = 0 in zar.ini turns the check off.
 - "POOL3 disabled ..." : the "own ability pool per player" feature is off on
   this PC (game version differs / settings differ). Everybody needs the same game
   update and the same pool3 / plan3 settings (the defaults are fine).
 - "PLAN3 disabled ..." : guests beyond the second cannot take part in battles.
 - "CURSORS enabled ..." : the cursor / name plate / ping drawing for more than two
-  players is on (a following line "CURSORS ping colours ON" means the per-player ping colours are on too). "CURSORS disabled (...)" : it is off on this PC (cursors = 0, or
+  players is on. "CURSORS disabled (...)" : it is off on this PC (cursors = 0, or
   the game version differs) and everything else works as before. "CURSORS
   DISABLED at run time" : the mod saw something unexpected while drawing and
   switched only this feature off for the rest of the session.
@@ -260,23 +337,40 @@ Lines worth knowing:
   (wrong key, all 7 slots in use).
 - "ARGS: ..." : whether the start-up arguments were supplied.
 - "LEADERBOARD: ..." : an upload guard was installed / an upload was blocked.
-- "Cannot connect": check address, key, that the host started first, and that
-  ports 27015-27017 are open (NETWORK).
+Typical problems:
+- "host not reachable - playing solo": host not started yet / wrong address /
+  ports 27015-27017 not open (NETWORK). Fix it, then restart the game.
+- "wrong key": the host changed the key (a new zip was made with a new key); ask
+  for the current zip.
+- Windows asked to replace dbghelp.dll: do not replace it (see FOR FRIENDS).
 What to send the host if something breaks: the mods\zar-coop\logs folder (zip
 it), what you did and the time. Logs contain the addresses you connected to and
 player names; look before sharing if that matters to you.
 
+
+=====================================================================
 HOW TO REMOVE IT
-Run Remove.cmd (it deletes only the loader file next to the game's exe, and only
-if it is this mod's loader), then delete the folder mods\zar-coop yourself. That
+=====================================================================
+Double-click  mods\zar-coop\Remove.cmd . It deletes the loader file next to the
+game's exe (only if it is this mod's loader) and the text file
+zar-coop-READ-ME-FIRST.txt. Then delete the folder mods\zar-coop yourself. That
 removes everything; no game file was ever changed. If you set up router port
 forwarding or a firewall rule, remove those yourself too.
+(By hand: delete dbghelp.dll and zar-coop-READ-ME-FIRST.txt from the game folder
+and delete the folder mods\zar-coop.)
 
-FILES (all in mods\zar-coop)
-Setup.cmd / Remove.cmd   install / remove the loader (plain batch files; Setup choice 4 = observe mode)
-loader\dbghelp.dll       the loader as shipped (Setup copies it next to the exe)
-zar-coop.dll             the mod
-zar.ini                  your settings (Setup creates it); zar.ini.example lists every option
-README.txt, WHAT-IT-DOES.txt, HOST-CHECKLIST.txt, version.txt
-src\                     full source, build script, expected hashes
-logs\                    created by the mod while it runs
+
+=====================================================================
+FILES
+=====================================================================
+In the game folder (the zip puts them there):
+  dbghelp.dll                       the loader (the game loads a file with this name at start-up)
+  zar-coop-READ-ME-FIRST.txt        a short note
+  mods\zar-coop\zar-coop.dll        the mod
+  mods\zar-coop\zar.ini             your settings; zar.ini.example lists every option
+  mods\zar-coop\*.cmd               the optional tools above
+  mods\zar-coop\README.txt, WHAT-IT-DOES.txt, HOST-CHECKLIST.txt, version.txt
+  mods\zar-coop\loader\dbghelp.dll  a spare copy of the loader (Setup.cmd and the host tool use it)
+  mods\zar-coop\src\                full source, build script, expected hashes
+  mods\zar-coop\logs\               created by the mod while it runs
+  mods\zar-coop\DISABLED            exists only while the mod is turned off

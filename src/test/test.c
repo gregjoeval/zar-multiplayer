@@ -164,17 +164,20 @@ static void run_capture_plain(int rc, int sm, int rb) {
 #include "tests_s9.inc"
 #include "tests_s10.inc"
 #include "tests_s13.inc"
+#include "tests_s14.inc"
 
 int main(int argc, char **argv) {
     if (argc < 3) { puts("usage: test.exe <host-log> <S1 socket>"); return 2; }
     load(argv[1], atoi(argv[2])); build_ref();
     printf("capture: %d chunks, %d events, host->G1 %zu bytes, G1->host %zu bytes\n", nch, nev, S_ref.len, R_ref.len);
+    if (getenv("S14_ONLY")) { t_s14_all(); printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks); return fails ? 1 : 0; }
     if (getenv("S13_ONLY")) { t_s13_all(); printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks); return fails ? 1 : 0; }   // development shortcut: only the stage 13 tests
     run_all_tests();
     t_n_all();
     t_s9_all();
     t_s10_all();
     t_s13_all();
+    t_s14_all();
     printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks);
     return fails ? 1 : 0;
 }

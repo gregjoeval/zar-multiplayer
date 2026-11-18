@@ -215,6 +215,16 @@ static void ping_tests(void) {
       InterlockedExchange(&g_cur_state, 1); *(uint64_t *)(cx + 120) = b0; PCNT = 9; cur_c_ping(cx); CHECK(g_cur_state == 2, "count 9 switches the feature off"); PCNT = -1; InterlockedExchange(&g_cur_state, 1); cur_c_ping(cx); CHECK(g_cur_state == 2, "count -1 switches the feature off");
       // c) switched off: tagged entries are drawn natively
       PCNT = 0; InterlockedExchange(&g_cur_state, 1); cur_ping_add(7, 7, 4); InterlockedExchange(&g_cur_state, 2); ring(); CHECK(col_eq(ring_log[0].c, (float *)(G + CUR_RVA_COL) + 4), "feature off: the game's own (guest) colour"); }
+    // f) stage 14 (SEH): the guards of the hooks must catch a faulting access in the hook's OWN code. With this toolchain (llvm-mingw clang) a __try only catches faults raised inside CALLED functions, so
+    //    the hook bodies are NOINLINE functions called from inside the __try. Here the "game memory" is a PAGE_NOACCESS block: the very first read of the body faults. Expected: no crash, feature off.
+    { unsigned char *noacc = (unsigned char *)VirtualAlloc(NULL, 0x700000, MEM_RESERVE | MEM_COMMIT, PAGE_NOACCESS); CHECK(noacc != NULL, "VirtualAlloc(PAGE_NOACCESS)");
+      if (noacc) {
+        unsigned char *keepb = g_base; DWORD keept = g_cur_tid; unsigned char *cx = g_cur_ctx[4]; g_cur_tid = GetCurrentThreadId(); g_base = noacc; g_nlog = 0;
+        InterlockedExchange(&g_cur_state, 1); cur_c_ping(cx); CHECK(g_cur_state == 2 && g_nlog >= 1, "SEH: a faulting read in the ping hook body is caught (state %ld)", (long)g_cur_state);
+        InterlockedExchange(&g_cur_state, 1); cur_c_entry(0); CHECK(g_cur_state == 2, "SEH: a faulting read in the draw-entry hook body (site A) is caught (state %ld)", (long)g_cur_state);
+        InterlockedExchange(&g_cur_state, 1); cur_c_entry(1); CHECK(g_cur_state == 2, "SEH: a faulting read in the draw-entry hook body (site B) is caught (state %ld)", (long)g_cur_state);
+        g_base = keepb; g_cur_tid = keept; VirtualFree(noacc, 0, MEM_RELEASE); set_cols(); PCNT = 0; InterlockedExchange(&g_cur_state, 1);
+      } }
     // d) another thread passes straight through
     { InterlockedExchange(&g_cur_state, 1); PCNT = 0; cur_ping_add(8, 8, 4); HANDLE th = CreateThread(NULL, 0, ring_thread, NULL, 0, NULL); WaitForSingleObject(th, 5000); CloseHandle(th);
       CHECK(col_eq(ring_log[0].c, (float *)(G + CUR_RVA_COL) + 4), "other thread: natural colour"); ring(); float e4[4]; expect_col(4, e4); CHECK(col_eq(ring_log[0].c, e4), "render thread: player 4's colour"); }

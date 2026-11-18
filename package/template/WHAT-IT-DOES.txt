@@ -2,9 +2,14 @@ WHAT THE CO-OP MOD DOES  (one page, factual; version @@MODVER@@)
 ================================================================
 
 FILES
-  <game folder>\dbghelp.dll                    the LOADER (4-5 KB). Copied there by Setup.cmd from mods\zar-coop\loader\.
+  <game folder>\dbghelp.dll                    the LOADER (4-5 KB). Part of the zip (dragged in); a spare copy is in mods\zar-coop\loader\.
+  <game folder>\zar-coop-READ-ME-FIRST.txt     a short note (the only other file outside mods\zar-coop; Remove.cmd deletes it).
   <game folder>\mods\zar-coop\zar-coop.dll     the MOD.
-  <game folder>\mods\zar-coop\zar.ini          your settings.   ...\logs\  the mod's logs.   ...\src\  all source.
+  <game folder>\mods\zar-coop\zar.ini          your settings (ready-made in the zip).   ...\logs\  the mod's logs.   ...\src\  all source.   ...\*.cmd  optional helper scripts.
+  Helper scripts (plain .cmd, only programs that are part of Windows: tar, certutil, ipconfig, findstr, copy; no PowerShell, no elevation, no registry/firewall/router/Windows
+  settings): Setup.cmd (optional console setup), Remove.cmd, Host a session.cmd (writes zar.ini for hosting; builds send-to-friends\zar-coop-guest.zip from the shipped files
+  listed in dist-manifest.txt plus a guest zar.ini that holds only role = guest, the host address and the key), Stop hosting.cmd (role = off), Turn mod OFF.cmd / Turn mod ON.cmd
+  (create / delete the file mods\zar-coop\DISABLED).
 Nothing else is installed. No registry entries, no services, no scheduled tasks, no firewall/router/Windows settings.
 No game file is modified (the exe and steam_api64.dll stay byte-identical; the game's own folders are not written by the mod).
 
@@ -16,8 +21,8 @@ mods\zar-coop\zar-coop.dll if it exists and mods\zar-coop\DISABLED does not. It 
 THE MOD
 role = off (the default, also when zar.ini is missing): the mod reads zar.ini, writes ONE line to logs\zar-coop-off.txt and does nothing else: no hooks, no
 sockets, no threads, no import-table changes. The game behaves as unmodified.
-role = steam-observe (version 12, a test mode; Setup choice 4): OBSERVE ONLY. The mod starts nothing else: no Winsock hook, no hook of game functions, no command-line
-arguments, no relay, no listener, no leaderboard guard, no threads. It only replaces 19 entries of the exe's own import table for steam_api64.dll (data only; the
+role = steam-observe (a test mode; zar-coop-observe.zip has it preset): OBSERVE ONLY. The mod starts nothing else: no Winsock hook, no hook of game functions, no command-line
+arguments, no relay, no listener, no leaderboard guard. (Version 13 adds one thing: a small thread that puts the tag " [OBSERVE]" on the game window's title.) It only replaces 19 entries of the exe's own import table for steam_api64.dll (data only; the
 exe and the DLL files are not modified) with small pass-through wrappers: Steam lobby calls (CreateLobby, JoinLobby, LeaveLobby, GetLobbyOwner, GetNumLobbyMembers,
 GetLobbyMemberByIndex, the invite dialog), the callback pump (Init, RunFrame, GetNextCallback, FreeLastCallback, GetAPICallResult), the four networking-messages calls
 (SendMessageToUser, ReceiveMessagesOnChannel, AcceptSessionWithUser, CloseSessionWithUser), SetGlobalConfigValueInt32, GetSteamID and InitFlat. Each wrapper calls the real
@@ -34,7 +39,15 @@ role = host / guest: then the mod
     it does not recognise leaves the game functions unhooked and the features off;
   - guards the game's Steam leaderboard upload (the exe's import slot for SteamAPI_ISteamUserStats_UploadLeaderboardScore): for a session the mod modified
     (more than one guest ever connected, extra pools / planning in use) the upload returns 0 = "failed" instead of reaching Steam; otherwise it passes straight through;
-  - sets the window title (adds [HOST] / [GUEST n] and the player list);
+  - sets the window title: a short status tag that is REPLACED when the state changes (host: "hosting, waiting for players" / "hosting: N players (names)"; guest:
+    "looking for host...", "joined as Guest n - host <name>", "host refused: wrong key", "host is full", "host not reachable - playing solo", "left / host gone"; any:
+    "mod inactive: game version differs");
+  - (guest, version 13) before supplying --coop-join makes ONE bounded check of the host's control port: a plain TCP connect to the host IP address on port 27017, closed at
+    once (no data sent), at most 1.5 seconds in all, done on the mod's own start-up thread (never under the loader lock; the game's start-up simply waits for the answer
+    inside GetCommandLine). If the host does not answer, NO argument is supplied: the game starts as a normal solo game and the mod does nothing further (no hook, no socket).
+    A host given as a name instead of an IPv4 address is not checked. solo_fallback = 0 in zar.ini turns the check off;
+  - (version 13) if the game's code does not match the build (a game update) the mod becomes INACTIVE: no argument, no hook, no socket; the title says so and ONE message box is
+    shown per distinct game exe fingerprint (marker file mods\zar-coop\version-notice.txt: sizes and hash values only), from the mod's own thread after the game window exists;
   - (cursors = 1, the default) shows every player's cursor, name plate and pings, not only the one partner the game itself shows. This is DRAWING ONLY. The host
     forwards each guest's cursor / ping messages (the game's own Cursor and Mark messages, parsed with the game's own range rules) to the guests that cannot see them,
     as small private frames on the control channel (never on a game stream, never ahead of a lockstep frame; newer positions replace older ones when a link is slow,
