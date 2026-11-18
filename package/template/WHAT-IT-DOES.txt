@@ -16,6 +16,16 @@ mods\zar-coop\zar-coop.dll if it exists and mods\zar-coop\DISABLED does not. It 
 THE MOD
 role = off (the default, also when zar.ini is missing): the mod reads zar.ini, writes ONE line to logs\zar-coop-off.txt and does nothing else: no hooks, no
 sockets, no threads, no import-table changes. The game behaves as unmodified.
+role = steam-observe (version 12, a test mode; Setup choice 4): OBSERVE ONLY. The mod starts nothing else: no Winsock hook, no hook of game functions, no command-line
+arguments, no relay, no listener, no leaderboard guard, no threads. It only replaces 19 entries of the exe's own import table for steam_api64.dll (data only; the
+exe and the DLL files are not modified) with small pass-through wrappers: Steam lobby calls (CreateLobby, JoinLobby, LeaveLobby, GetLobbyOwner, GetNumLobbyMembers,
+GetLobbyMemberByIndex, the invite dialog), the callback pump (Init, RunFrame, GetNextCallback, FreeLastCallback, GetAPICallResult), the four networking-messages calls
+(SendMessageToUser, ReceiveMessagesOnChannel, AcceptSessionWithUser, CloseSessionWithUser), SetGlobalConfigValueInt32, GetSteamID and InitFlat. Each wrapper calls the real
+function with the same arguments, returns exactly its result, reads (never writes) the few bytes it wants to log, calls no Steam function itself and never waits for
+anything. Before patching, the mod checks that every entry is where it expects it, still holds the real Steam function and is reached only through the usual jump
+thunk; if anything differs it patches nothing. It writes logs\zar-steam-observe-<number>.log (same rotation limits: 12 files / 40 MB). Steam IDs appear only as per-file
+tokens (user#1, lobby#1), player names never (only the name length), IP addresses never, text never (runs of 5+ printable characters in hex dumps become <text:N>);
+game messages are logged as kind, size and at most the first 24 bytes. See README.txt, HELPING TEST: STEAM OBSERVE MODE.
 role = host / guest: then the mod
   - supplies the start-up arguments --coop-host <port> / --coop-join <host>:<port> (unless you passed them yourself) by making the exe's two GetCommandLine
     import slots (its own import table, data only) return the command line plus these arguments;
@@ -37,7 +47,7 @@ NETWORK: only TCP connections between the players' PCs, on three ports: 27015 (t
 channel: slot assignment, key check, feature agreement, state hashes). The host opens 27016 and 27017 (bind = 127.0.0.1 means this PC only; 0.0.0.0 means
 other PCs may connect). A guest connects to the host only. The mod contacts no other server and sends no telemetry. The key (zar.ini) is compared by the
 host and sent in plain text: it keeps strangers out, it is not encryption.
-FILES WRITTEN: only inside mods\zar-coop: logs\ (rotated: at most 12 files / 40 MB; short event lines unless debug = 1). The mod never reads or writes saves.
+FILES WRITTEN: only inside mods\zar-coop: logs\ (rotated: at most 12 files / 40 MB per kind of log file; short event lines unless debug = 1). The mod never reads or writes saves.
 NO cross-process anything: it works inside the game's own process only.
 
 VERIFY / REBUILD

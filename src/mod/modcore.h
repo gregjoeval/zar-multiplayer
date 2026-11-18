@@ -12,7 +12,7 @@
 #include <ctype.h>
 #include <wchar.h>
 
-enum { ROLE_PASSIVE = 0, ROLE_HOST = 1, ROLE_GUEST = 2, ROLE_OFF = 3 };
+enum { ROLE_PASSIVE = 0, ROLE_HOST = 1, ROLE_GUEST = 2, ROLE_OFF = 3, ROLE_STEAM_OBSERVE = 4 };   // 4 (stage 13): pass-through logging of the game's own Steam path, see steamobs.h
 #ifndef KEY_MAX
 #define KEY_MAX 64
 #endif
@@ -62,6 +62,7 @@ static int role_parse(const char *s, int *known) {      // unknown text = off (n
     if (!_stricmp(s, "host")) return ROLE_HOST;
     if (!_stricmp(s, "guest") || !_stricmp(s, "guest1") || !_stricmp(s, "guest2")) return ROLE_GUEST;
     if (!_stricmp(s, "passive")) return ROLE_PASSIVE;
+    if (!_stricmp(s, "steam-observe") || !_stricmp(s, "steam_observe")) return ROLE_STEAM_OBSERVE;
     *known = 0; return ROLE_OFF;
 }
 static int flag_on(const char *b, int def_on) { return def_on ? b[0] != '0' : b[0] == '1'; }

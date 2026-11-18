@@ -1,9 +1,10 @@
-﻿// zar-coop.dll (stage 9) - the co-op mod for zombies-arent-real: host + up to 7 guests. It is loaded by the tiny loader dbghelp.dll next to the game's exe
+// zar-coop.dll (stage 9) - the co-op mod for zombies-arent-real: host + up to 7 guests. It is loaded by the tiny loader dbghelp.dll next to the game's exe
 // (loader\loader.c) and lives in <game>\mods\zar-coop\ together with its zar.ini and its logs.
 // role (zar.ini / ZAR_ROLE):
 //   off     (default) = does NOTHING: no hooks, no sockets, no threads, one short line in logs\zar-coop-off.txt; the game behaves as unmodified
 //   passive = hook-and-log only (debug option; every hook calls the original unchanged)
 //   host    = relay: DLL data + control listeners, merges extra guests into the host game's streams; supplies --coop-host <game_port> if the player gave no argument
+//   steam-observe = (stage 13) observe-only: pass-through logging wrappers on the game's Steam imports, no other hook, no socket, no command-line argument (steamobs.h / steamobs_win.h)
 //   guest   = asks the host's control port for a slot (guest 1 / extra guest), steers the game's own connection to the right port, supplies --coop-join <host>:<game_port>
 // With no extra guest taking part in the running battle the host<->guest 1 byte streams are exactly what the unmodified game produces.
 #define WIN32_LEAN_AND_MEAN
@@ -21,10 +22,11 @@
 #include "session.h"
 #include "pool3.h"
 #include "bar7.h"
+#include "steamobs_win.h"           // stage 13: role = steam-observe (pass-through logging of the game's Steam import slots); nothing in it runs for any other role
 
 #define DUMP_CAP 256
 #define LINK_SEND_RVA 0x44BF0
-#define MOD_VERSION "10.0"
+#define MOD_VERSION "12.0"
 // from stage1\functions.csv (link_send). "??" = wildcard.
 static const char *LINK_SEND_SIG =
     "41 57 41 56 56 57 53 48 81 EC A0 01 00 00 80 3D AC 2F 68 00 02 0F 85 C4 02 00 00 48 8B 31 48 8B";
@@ -1433,7 +1435,7 @@ static void mkdirs(const wchar_t *p) {
 // ---- log files: at most 12 files / 40 MB in the log folder (oldest deleted first, at start; a file another running instance still has open cannot be deleted and stays) ----
 static void log_rotate(void) {
     static LogFile lf[512]; static wchar_t nm[512][64]; static unsigned char del[512]; int n = 0;
-    wchar_t pat[MAX_PATH]; swprintf(pat, MAX_PATH, L"%ls\\zar-coop-*.log", g_cfg.logdir);
+    wchar_t pat[MAX_PATH]; swprintf(pat, MAX_PATH, g_role == ROLE_STEAM_OBSERVE ? L"%ls\\zar-steam-observe-*.log" : L"%ls\\zar-coop-*.log", g_cfg.logdir);   // same limits (12 files / 40 MB) for the observer's own log files
     WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(pat, &fd);
     if (h == INVALID_HANDLE_VALUE) return;
     do { if (n < 512 && !(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && wcslen(fd.cFileName) < 64) { wcscpy(nm[n], fd.cFileName); lf[n].mtime = (int64_t)(((uint64_t)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime); lf[n].size = ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow; n++; } } while (FindNextFileW(h, &fd));
@@ -1522,6 +1524,35 @@ static void write_off_line(const char *extra) {       // role off: at most one s
     char b[300]; int n = snprintf(b, sizeof b, "zar-coop %s: role = off%s - nothing is hooked, no sockets are opened, the game runs as if the mod were not there. Set role = host or guest in zar.ini to use it.\r\n", MOD_VERSION, extra);
     DWORD w; WriteFile(h, b, (DWORD)n, &w, NULL); CloseHandle(h);
 }
+// ---- role = steam-observe (stage 13): own log file, then verify + patch the Steam import slots with the pass-through wrappers of steamobs_win.h. Nothing else is hooked. ----
+static HANDLE g_so_file = INVALID_HANDLE_VALUE; static uint64_t g_so_bytes; static int g_so_capped;
+static void so_file_sink(void *ud, const char *line, int n, int force) {       // called with the observer lock held
+    (void)ud; if (g_so_file == INVALID_HANDLE_VALUE) return;
+    uint64_t cap = (8ull << 20) + (force ? (1ull << 20) : 0); DWORD w;
+    if (g_so_bytes + (uint64_t)n > cap) { if (!g_so_capped) { static const char m[] = "LOG size cap of this file reached: further lines are dropped\n"; WriteFile(g_so_file, m, sizeof m - 1, &w, NULL); g_so_capped = 1; } return; }
+    WriteFile(g_so_file, line, (DWORD)n, &w, NULL); g_so_bytes += (uint64_t)n;
+}
+static FARPROC so_real_gp(void *ud, const char *name) { return GetProcAddress((HMODULE)ud, name); }
+static void so_observe_start(void) {
+    mkdirs(g_cfg.logdir); log_rotate();
+    wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%ls\\zar-steam-observe-%lu.log", g_cfg.logdir, GetCurrentProcessId());
+    g_so_file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    so_start(so_file_sink, NULL);
+    uint64_t now = so_now(); uint32_t tid = (uint32_t)GetCurrentThreadId();
+    wchar_t exe[MAX_PATH]; GetModuleFileNameW(NULL, exe, MAX_PATH); const wchar_t *bn = wcsrchr(exe, L'\\'); bn = bn ? bn + 1 : exe;      // file name only: no folders in the log
+    char exe8[MAX_PATH * 3]; WideCharToMultiByte(CP_UTF8, 0, bn, -1, exe8, sizeof exe8, NULL, NULL);
+    SYSTEMTIME st; GetSystemTime(&st);
+    so_emit(&g_so, now, tid, 1, "OBSERVE zar-coop %s role=steam-observe pid=%lu exe=%s start_utc=%04d-%02d-%02d %02d:%02d:%02d (time stamps in this file: milliseconds since this line, then the thread id)", MOD_VERSION, GetCurrentProcessId(), exe8, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    so_emit(&g_so, now, tid, 1, "OBSERVE Stage 0: observe only. The wrappers call the original Steam function with the same arguments and return exactly what it returned; they read memory and write this file, nothing else. No Winsock hook, no command line argument, no relay, no listener, no leaderboard guard.");
+    so_emit(&g_so, now, tid, 1, "OBSERVE privacy: Steam IDs are written as per-run tokens (user#N, lobby#N; self / lobby-owner marked), persona names only as byte lengths, game messages as kind, size and at most the first 24 bytes (a Hello's name and a Note's text are withheld).");
+    so_emit(&g_so, now, tid, 1, "OBSERVE command line has +connect_lobby: %s (its value is not logged)", wcsstr(GetCommandLineW(), L"+connect_lobby") ? "yes" : "no");
+    HMODULE st64 = GetModuleHandleW(L"steam_api64.dll"); SoInstall res; memset(&res, 0, sizeof res);
+    if (!st64) snprintf(res.why, sizeof res.why, "steam_api64.dll is not loaded in this process");
+    else so_install((unsigned char *)GetModuleHandleW(NULL), "steam_api64.dll", so_real_gp, st64, SO_SLOTS, SO_WRAP, g_so_orig, SO_NS, &res);
+    so_emit(&g_so, now, tid, 1, "INSTALL %s: %s", res.ok ? "OK" : "REFUSED (nothing was patched, the game runs completely unmodified and this log stays empty of Steam events)", res.why);
+    if (res.ok) for (int i = 0; i < SO_NS; i++) so_emit(&g_so, now, tid, 1, "INSTALL slot rva=0x%x %s", (unsigned)SO_SLOTS[i].rva, SO_SLOTS[i].name);
+    if (!res.ok) InterlockedExchange(&g_so_on, 0);
+}
 static void early_init(void) {
     wchar_t dll[MAX_PATH];
     GetModuleFileNameW(g_self, dll, MAX_PATH);
@@ -1529,6 +1560,7 @@ static void early_init(void) {
     wchar_t *sl = wcsrchr(g_dlldir, L'\\'); if (sl) *sl = 0;
     cfg_load(GetCommandLineW());                       // zar.ini (in this folder) + environment overrides
     g_role = g_cfg.role_id;
+    if (g_role == ROLE_STEAM_OBSERVE) { so_observe_start(); return; }       // stage 13: nothing but the observer (no log file of the other kinds, no thread, no hook)
     if (g_role == ROLE_OFF) { char x[80] = ""; if (!g_cfg.role_known) snprintf(x, sizeof x, " (role \"%.20s\" is not recognised: treated as off)", g_cfg.role); write_off_line(x); return; }
     g_debug = g_cfg.debug; g_log_cap = g_debug ? (64u << 20) : (8u << 20);
     mkdirs(g_cfg.logdir); log_rotate();
@@ -1647,7 +1679,8 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID res) {
         g_self = h;
         DisableThreadLibraryCalls(h);
         early_init();                                  // settings, log, command line (kernel32 only). With role = off this is all that happens: no thread, no hook, no socket.
-        if (g_role != ROLE_OFF) { HANDLE t = CreateThread(NULL, 0, init_thread, NULL, 0, NULL); if (t) CloseHandle(t); else if (g_hooks_ev) SetEvent(g_hooks_ev); }   // hooks + sockets on a thread: no work under loader lock
+        if (g_role != ROLE_OFF && g_role != ROLE_STEAM_OBSERVE) { HANDLE t = CreateThread(NULL, 0, init_thread, NULL, 0, NULL); if (t) CloseHandle(t); else if (g_hooks_ev) SetEvent(g_hooks_ev); }   // hooks + sockets on a thread: no work under loader lock
     }
+    else if (reason == DLL_PROCESS_DETACH && g_role == ROLE_STEAM_OBSERVE) so_stop();     // final statistics (never blocks)
     return TRUE;
 }

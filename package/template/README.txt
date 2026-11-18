@@ -16,7 +16,8 @@ IMPORTANT: unlike earlier versions this one works in your REAL game folder,
 so it uses your REAL saves and Steam Cloud, like normal play. Copy your save
 folder (steam_cloud inside the game folder) somewhere safe before you try it.
 With role = off (the default) the mod does nothing and the game runs exactly as
-without it, so normal solo play is not affected.
+without it, so normal solo play is not affected. (role = steam-observe, a test
+mode for the next version, also changes nothing: see HELPING TEST below.)
 
 WHAT YOU NEED
 - Windows 10 or 11 (nothing else to install; Setup.cmd only uses programs that
@@ -86,6 +87,72 @@ Edit mods\zar-coop\zar.ini and set   role = off   (the default). The mod then
 does nothing at all: no hooks, no network, the game is unmodified. To stop the
 loader from even loading the mod, create an empty file named DISABLED in
 mods\zar-coop. Delete it to enable again.
+
+HELPING TEST: STEAM OBSERVE MODE  (version 12; for two players: the tester and one friend)
+Purpose: we want to find out whether this mod could one day work through Steam
+itself (the game's own INVITE FRIEND) so that nobody has to forward ports. That
+cannot be tried on one PC, so this test only WATCHES what the game and Steam do
+during a completely normal 2-player Steam co-op game and writes it into a log.
+Observe mode changes NOTHING in the game: the mod does not touch the game's
+messages, does not open any port, supplies no start-up arguments, does not
+guard or block anything and needs no key or firewall change. For each Steam call
+the game makes, the mod calls the real Steam function with the same arguments,
+hands back the same answer, and writes one log line. You play exactly as without
+the mod (if the game behaves differently, please tell us: that would be a bug).
+Both of you need this version and the same game version (the game itself needs
+that for co-op anyway).
+1. Both: install this package as described under INSTALL. In Setup.cmd choose
+   4 ("observe a normal Steam co-op session"). (If you already have a zar.ini
+   from an earlier version, Setup leaves it as it is: open mods\zar-coop\zar.ini
+   with Notepad and change the line  role = ...  to  role = steam-observe .)
+2. Both: start the game from Steam as usual (no arguments).
+3. Host: open the co-op menu and press INVITE FRIEND, pick the friend. Friend:
+   accept the invitation in Steam; the game joins by itself.
+4. Play a normal match: planning (place things, loadouts, READY) and then at
+   least two minutes of battle.
+5. One of you leaves the co-op session from the game's menu; the other stays for
+   about ten seconds. Then both quit the game normally (the game's Quit, not the
+   Task Manager: the summary at the end of the log is written when the game
+   closes).
+6. Each of you: zip the folder mods\zar-coop\logs and send it (the files are
+   named zar-steam-observe-<number>.log).
+To go back to normal: set  role = off  in zar.ini (or Remove.cmd, see HOW TO REMOVE IT).
+Which log lines answer which question (for the developer who reads the two logs):
+  1 Is the first message delivered after the host accepted the session?  Host log:
+    "CB id=1251 NetMessagesSessionRequest", "NET AcceptSessionWithUser ... ms after its
+    session request", "TIMING first message from user#N: kind=... message_number=...",
+    "TIMING that is ... ms after AcceptSessionWithUser". Guest log: "SEND ... kind=Hello(1)
+    ... result=". Delivered = the host's first message from the guest is that Hello with
+    message_number=1; anything else (or no such line) = the first message was lost.
+  2 How large are the real frames?  Every message of 64 KiB or more is its own line
+    ("BIG size=<exact>"); "STATS tx|rx ... largest ... B (kind)", "STATS ... per kind"
+    (max per kind), "STATS ... sizes: >=64KiB ... >=256KiB ... >=512KiB ...".
+  3 Order and content of lobby / session callbacks: the "CB id=504 / 506 / 333 / 1251 /
+    1252 ..." lines (result codes, user changed, state flags, failure reasons) together with
+    the "LOBBY ..." and "NET Accept / Close ..." lines, in time order, in both logs.
+  4 Send result codes: "STATS send results: code=count", every "SEND ... NON-SUCCESS" line,
+    and "send results other than success" in the once-per-second "SUM tx" lines.
+  5 Latency: "STATS ping->pong round trip ... min/avg/max/p50/p95", and "STATS Seal tx ...
+    sealed-ahead ... ticks" (the game's input delay in ticks) with "ticks/s".
+  6 What the config calls set: the "CFG SetGlobalConfigValueInt32 value=... int_value=..." lines.
+What the log CONTAINS: when the game creates / joins / leaves a Steam lobby, asks
+Steam who is in it, opens the invite dialog; every Steam notification the game
+picks up (numbers and short decoded fields such as result codes and "member
+joined / left"); when a session with the other player is accepted; for every
+message the game sends or receives: time, size, the result code, the message
+kind (Hello, Seal, Start, Plan ...) and at most the first 24 bytes in hex.
+Frequent messages (Seal, Hash, Ping, Pong, Cursor, Cmd ...) appear as one
+summary line per second. Counts, largest message sizes, round-trip times and
+a summary are written every minute and when the game closes.
+What the log does NOT contain: no Steam IDs (every ID is replaced by a number
+that is only valid inside that one file: user#1, user#2, lobby#1, and "self" /
+"lobby-owner" marks), no player names (only the length of the name in the
+Hello message), no IP addresses, no folder names, no user name, no chat or
+other text (every run of 5 or more readable characters in a hex dump is replaced
+by <text:N>), nothing from your PC but timings and sizes (plus the game exe's file name, the process number and the UTC start time on the first line). Look at the file
+before you send it if you want to be sure; it is a plain text file. The same
+rules apply to the log file of your friend; the two logs can be put side by
+side by their times (each file starts at 0).
 
 WHAT WORKS, WHAT DOES NOT YET
 - Each player has their own loadout and their own ability pool.
@@ -172,6 +239,11 @@ By default only short one-line events are logged. Set  debug = 1  in zar.ini
 only when hunting a bug (very large logs). The game keeps its own "logs" folder.
 Lines worth knowing:
 - "role = off" (logs\zar-coop-off.txt): the mod is switched off (default).
+- role = steam-observe writes logs\zar-steam-observe-<number>.log instead of the
+  usual log. Its first lines say "INSTALL OK: all 19 slots verified" when the
+  observer is active; "INSTALL REFUSED (...)" means the game or Steam files were
+  not what the mod expected: then NOTHING was changed and the log has no Steam
+  events (please send it anyway).
 - "POOL3 disabled ..." : the "own ability pool per player" feature is off on
   this PC (game version differs / settings differ). Everybody needs the same game
   update and the same pool3 / plan3 settings (the defaults are fine).
@@ -201,7 +273,7 @@ removes everything; no game file was ever changed. If you set up router port
 forwarding or a firewall rule, remove those yourself too.
 
 FILES (all in mods\zar-coop)
-Setup.cmd / Remove.cmd   install / remove the loader (plain batch files)
+Setup.cmd / Remove.cmd   install / remove the loader (plain batch files; Setup choice 4 = observe mode)
 loader\dbghelp.dll       the loader as shipped (Setup copies it next to the exe)
 zar-coop.dll             the mod
 zar.ini                  your settings (Setup creates it); zar.ini.example lists every option

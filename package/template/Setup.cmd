@@ -82,7 +82,7 @@ if "%ALREADY%"=="1" (
 rem --- settings ---
 if exist "!MOD!\zar.ini" (
   echo Settings: zar.ini already exists and was left unchanged. To change them edit it with Notepad
-  echo           ^(role = off / host / guest^), or delete it and run Setup again.
+  echo           ^(role = off / host / guest / steam-observe^), or delete it and run Setup again.
   for /f "tokens=1,* delims==" %%a in ('findstr /b /i /c:"role" "!MOD!\zar.ini"') do echo           current: role =%%b
   goto done
 )
@@ -95,16 +95,23 @@ echo What do you want to do?
 echo   1 = HOST the co-op game ^(friends join you^)
 echo   2 = JOIN a friend's game ^(guest^)
 echo   3 = leave the mod switched OFF for now ^(you can change zar.ini later^)
+echo   4 = observe a normal Steam co-op session ^(for testing; changes nothing^)
 set "ROLE=off" & set "BIND=" & set "KEY=" & set "HOSTADDR="
 set "TRIES=0"
 :ask_role
-set "ANS=" & set /p "ANS=Your choice (1/2/3): "
+set "ANS=" & set /p "ANS=Your choice (1/2/3/4): "
 if "%ANS%"=="1" goto role_host
 if "%ANS%"=="2" goto role_guest
 if "%ANS%"=="3" goto write_ini
+if "%ANS%"=="4" goto role_observe
 set /a TRIES+=1
 if %TRIES% GEQ 5 ( echo No valid answer: leaving the mod OFF. & goto write_ini )
 goto ask_role
+
+:role_observe
+rem role = steam-observe: the mod only WRITES A LOG of what the game and Steam do in a normal 2-player Steam co-op session (README.txt, HELPING TEST). It changes nothing in the game.
+set "ROLE=steam-observe"
+goto write_ini
 
 :role_host
 set "ROLE=host"
@@ -144,7 +151,7 @@ if defined BIND >> "!MOD!\zar.ini" echo bind = %BIND%
 if defined HOSTADDR >> "!MOD!\zar.ini" echo host = %HOSTADDR%
 if defined KEY >> "!MOD!\zar.ini" echo key = %KEY%
 if "%ROLE%"=="off" (
-  >> "!MOD!\zar.ini" echo ; To use the mod change the role line above to: role = host   or   role = guest
+  >> "!MOD!\zar.ini" echo ; To use the mod change the role line above to: role = host   or   role = guest   ^(or role = steam-observe for the Steam test in README.txt^)
   >> "!MOD!\zar.ini" echo ; guest: also remove the ';' in front of 'host =' and 'key =' below and fill them in.
   >> "!MOD!\zar.ini" echo ;host = 192.168.1.20
   >> "!MOD!\zar.ini" echo ;key = the-key-from-the-host
@@ -174,6 +181,7 @@ echo.
 echo Done. Next: start the game from Steam as usual.
 echo   - role = off: the game behaves exactly as without the mod.
 echo   - role = host / guest: see README.txt ^(how to host, how to join, network^).
+echo   - role = steam-observe: the game runs as normal; the mod only writes a log. See README.txt, HELPING TEST: STEAM OBSERVE MODE.
 echo To switch the mod off without removing it: set  role = off  in !MOD!\zar.ini .  To remove it: run Remove.cmd.
 echo.
 pause

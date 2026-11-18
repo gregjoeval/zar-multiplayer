@@ -1,6 +1,6 @@
-﻿# make-package.ps1 - builds stage11\dist\zar-coop\ (the folder that is unzipped into the game folder as mods\zar-coop\) and stage11\dist\zar-coop.zip (top level: mods\zar-coop\...).
-# Reproducible: path-free, timestamp-free DLL builds (src\build.ps1), fixed zip timestamps and entry order. Reads (never writes): stage11\src, the game exe (SHA-256 only).
-# Writes only under stage11\dist. As a check it rebuilds both DLLs from the SHIPPED src folder and compares hashes.
+# make-package.ps1 - builds stage13\dist\zar-coop\ (the folder that is unzipped into the game folder as mods\zar-coop\) and stage13\dist\zar-coop.zip (top level: mods\zar-coop\...).
+# Reproducible: path-free, timestamp-free DLL builds (src\build.ps1), fixed zip timestamps and entry order. Reads (never writes): stage13\src, the game exe (SHA-256 only).
+# Writes only under stage13\dist. As a check it rebuilds both DLLs from the SHIPPED src folder and compares hashes.
 param([string]$GameExe = '')
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -14,7 +14,7 @@ $out = Join-Path $dist 'zar-coop'
 $zip = Join-Path $dist 'zar-coop.zip'
 $tmp = Join-Path $dist '_build'
 $tpl = Join-Path $here 'template'
-$modver = '11.0'
+$modver = '12.0'
 $ascii = New-Object Text.ASCIIEncoding
 
 $exeHash = (Get-FileHash -LiteralPath $GameExe -Algorithm SHA256).Hash.ToUpperInvariant()

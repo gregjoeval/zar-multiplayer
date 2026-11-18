@@ -1,9 +1,11 @@
 ; zar.ini - settings of the co-op mod. This file lives in <game folder>\mods\zar-coop\ (Setup.cmd creates it). Lines starting with ';' or '#' are comments.
 ; Everything not listed in your zar.ini has the default shown here. Change a setting, save, start the game again.
 
-; role: off | host | guest.   off = the mod does NOTHING (the game runs exactly as if it were not installed).  (default: off)
+; role: off | host | guest | steam-observe.   off = the mod does NOTHING (the game runs exactly as if it were not installed).  (default: off)
 ;   host  = you host the co-op game; guests connect to your PC.
 ;   guest = you join a host: set host = (and key =) below.
+;   steam-observe = test mode (version 12): the game runs exactly as normal (use its own Invite Friend / Steam co-op); the mod only writes a log of what the game and Steam do
+;                   (logs\zar-steam-observe-<number>.log: no Steam IDs, no names). It opens no ports, supplies no arguments and changes nothing. See README.txt, HELPING TEST.
 ;   passive = developer option: only logs network traffic.
 role = off
 
