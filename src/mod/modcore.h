@@ -20,11 +20,11 @@ enum { ROLE_PASSIVE = 0, ROLE_HOST = 1, ROLE_GUEST = 2, ROLE_OFF = 3, ROLE_STEAM
 typedef struct {
     char role[16], host[128], bind[64], label[64], key[KEY_MAX + 1], logdir_s[520], last_host[128];
     int solo_fallback, role_id, role_known, legacy_ports, game_port, pool3, strict, plan3, barfix, no_merge, debug, link, cursors, cursor_selftest, messages;   // link: 0 = auto (host assigns), 1 / 2 = forced (development)
-    int overlay, steamlog; char menu_key[32];                   // stage 19: the in-game panel (role menu): overlay on/off, hotkey text
+    int overlay, steamlog, steam, steam_invite_only; char menu_key[32];     // stage 24: steam = the Steam mode is allowed (default 1); steam_invite_only = the lobby is invite-only instead of friends-only                   // stage 19: the in-game panel (role menu): overlay on/off, hotkey text
     int bind_loopback; unsigned long bind_addr;       // network order (set by the Windows glue)
     wchar_t logdir[260]; char logdir8[780];
     char join_host[128]; int join_port;              // --coop-join <addr>:<port> given by the player on the command line, if any
-    char src[24][24];                                // where each value came from (for the log): env / ini / default
+    char src[28][24];                                // where each value came from (for the log): env / ini / default
 } Cfg;
 
 // environment lookup supplied by the caller: returns 1 and fills out if the variable is set and not empty
@@ -67,7 +67,8 @@ static int role_parse(const char *s, int *known) {      // unknown text = off (n
     if (!_stricmp(s, "steam-observe") || !_stricmp(s, "steam_observe")) return ROLE_STEAM_OBSERVE;
     *known = 0; return ROLE_OFF;
 }
-static int steamlog_active(const Cfg *c) { return c->role_id == ROLE_MENU && c->steamlog; }      // the observer runs inside role = menu only (role steam-observe always runs it; every other role never)
+static int steamlog_active(const Cfg *c) { return c->role_id == ROLE_MENU && c->steamlog; }
+static int steamwrap_wanted(const Cfg *c) { return c->role_id == ROLE_MENU && (c->steamlog || c->steam); }      // stage 24: the Steam import wrappers are installed when the log OR the Steam mode wants them (logging only when steamlog)      // the observer runs inside role = menu only (role steam-observe always runs it; every other role never)
 static int flag_on(const char *b, int def_on) { return def_on ? b[0] != '0' : b[0] == '1'; }
 // Fills c from the ini text (may be NULL) and the environment. Defaults: role off; with role host/guest pool3, plan3 and barfix are ON, debug OFF.
 // Keys / environment: role ZAR_ROLE, host ZAR_HOST, bind ZAR_BIND, game_port ZAR_GAME_PORT (the ONE port of a session since mod 19.0; data_port / control_port are ignored: legacy_ports tells the caller to log it), label ZAR_LABEL, key ZAR_KEY,
@@ -100,6 +101,8 @@ static void modcfg_load(Cfg *c, const char *ini, EnvFn envf, const char *cmdline
     mc_str(c, envf, ini, 20, "ZAR_OVERLAY", "overlay", "1", b, sizeof b); c->overlay = flag_on(b, 1);          // stage 19: the in-game multiplayer panel (role menu only); 0 = no hook, nothing drawn
     mc_str(c, envf, ini, 21, "ZAR_MENU_KEY", "menu_key", "ctrl+shift+o", c->menu_key, sizeof c->menu_key);      // stage 19: hotkey that opens / closes the panel (examples: Ctrl+Shift+O, F9, Insert, off)
     mc_str(c, envf, ini, 22, "ZAR_STEAMLOG", "steamlog", c->role_id == ROLE_MENU ? "1" : "0", b, sizeof b); c->steamlog = flag_on(b, c->role_id == ROLE_MENU);   // stage 23 (mod 20.0): Steam logging wrappers (steamobs_win.h) inside the normal mode; default ON with role menu, OFF otherwise
+    mc_str(c, envf, ini, 23, "ZAR_STEAM", "steam", "1", b, sizeof b); c->steam = flag_on(b, 1);          // stage 24 (mod 21.0): the Steam mode (host with Steam / join through a Steam invite; role menu only); 0 = no consuming Steam wrappers, no Steam mode
+    mc_str(c, envf, ini, 24, "ZAR_STEAM_LOBBY", "steam_lobby", "friends", b, sizeof b); c->steam_invite_only = !_stricmp(b, "invite") || !_stricmp(b, "invite-only") || !_stricmp(b, "private");
     c->cursor_selftest = envf && envf("ZAR_CURSOR_SELFTEST", b, sizeof b) && b[0] == '1';                  // development only (environment only, never read from the ini): synthetic cursors through the private path
 }
 
@@ -147,7 +150,7 @@ static int log_class(const char *m) {
     static const char *const pre[] = { "SESSION", "STEAMLOG", "ROSTER", "SUMMARY", "CONFIG", "role=", "zarhook", "ARGS", "SLOT", "LOG ", "POOL3 enabled", "POOL3 INIT", "POOL3 runtime", "POOL3 strict", "POOL3 CTL", "POOL3 swap self-test",
         "POOL3 hooks", "CURSORS", "POOL3 HASH", "PLAN3 flag", "PLAN3 loadouts", "PLAN3 G2 loadout at Start", "PLAN3 P_g2", "PLAN3: planning paths", "PLAN3 LOADOUT frame NOT", "RX path", "TX path", "RELAY: S1",
         "DLL data listener", "DLL control listener", "DLL public listener", "FRONT", "relay worker", "hook ", "MH_", "host:", "control channel", "GRX: game socket", "GRX: join preamble", "GRX: connection closed", "window label", "NAME ", "cmdline", "image base",
-        "BAR ", "G1 relay", "G2 relay", "G3 relay", "G4 relay", "G5 relay", "G6 relay", "G7 relay", "guest:", "lockstep_", "link_send", "scan:", "multi", "MENU_OFF_FIXUP", "REACH", "SOLO", "VERSION", "DEBUG:", "MSG", "LAT ", "API", "MENU", "OVL", "MT ", "MT:", "SETTINGS", "TESTCTL", "RT ", NULL };
+        "BAR ", "G1 relay", "G2 relay", "G3 relay", "G4 relay", "G5 relay", "G6 relay", "G7 relay", "guest:", "lockstep_", "link_send", "scan:", "multi", "MENU_OFF_FIXUP", "REACH", "SOLO", "VERSION", "DEBUG:", "MSG", "LAT ", "API", "MENU", "OVL", "MT ", "MT:", "SETTINGS", "TESTCTL", "RT ", "STEAMNET", NULL };
     if (has_any(m, kw) || has_prefix_any(m, pre)) return LC_KEEP;
     if ((!strncmp(m, "HASHCHECK", 9) || !strncmp(m, "POOLCHECK", 9)) && strstr(m, "MATCH")) return LC_SAMPLE;
     return LC_DROP;

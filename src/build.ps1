@@ -24,7 +24,7 @@ try {
     # the mod
     $mh = 'minhook'
     & $cc @common -static -shared -o "$Out\zar-multiplayer.dll" 'mod\zarhook.c' "$mh\src\buffer.c" "$mh\src\hook.c" "$mh\src\trampoline.c" "$mh\src\hde\hde64.c" "$obj\mod.res.o" `
-        "-I$mh\include" -Imod -lws2_32 -liphlpapi -ladvapi32 -lgdi32 -luuid -fms-extensions -Wno-incompatible-pointer-types-discards-qualifiers
+        "-I$mh\include" -Imod -lws2_32 -liphlpapi -ladvapi32 -lgdi32 -luuid -lwinmm -fms-extensions -Wno-incompatible-pointer-types-discards-qualifiers
     if ($LASTEXITCODE -ne 0) { throw 'zar-multiplayer.dll build failed' }
     Remove-Item -Recurse -Force $obj
 } finally { Pop-Location }

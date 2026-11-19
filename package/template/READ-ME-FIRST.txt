@@ -13,6 +13,8 @@ TO PLAY
 
 If you HOST for friends on the internet: forward ONE TCP port, 27015, on your
 router to your PC. Nothing else is needed.
+NEW in version 21: HOST WITH STEAM needs no port forwarding at all: invite your Steam friends,
+and they join by accepting the invite. (Not yet tested between real PCs.) See README.txt.
 
 The mod also writes a log of what the game and Steam do when you play through the
 game's own "Invite Friend" (mods\zar-multiplayer\logs\zar-steam-observe-<number>.log).

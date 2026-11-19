@@ -20,7 +20,7 @@ safe before you try it.
 INSTALL  (once, everybody)
 1. In Steam: right-click the game > Manage > Browse local files. That opens the game
    folder (the one with zombies-arent-real.exe). Keep it open.
-2. Open zar-multiplayer-v20.zip and drag EVERYTHING inside it (the file dbghelp.dll, the
+2. Open zar-multiplayer-v21.zip and drag EVERYTHING inside it (the file dbghelp.dll, the
    folder "mods" and the text file) into that game folder.
    If Windows asks whether to REPLACE a file named dbghelp.dll, choose Cancel / "Don't
    replace": it means another mod or tool is already installed there. (If it is an
@@ -29,14 +29,33 @@ INSTALL  (once, everybody)
    top-left corner of the window:  MULTIPLAYER MOD.  Click it, or press  Ctrl+Shift+O.
    (menu_key in mods\zar-multiplayer\zar.ini changes the hotkey; "menu_key = off" removes it.)
 
-Everyone in a session needs the same game version AND mod version 20. Older mod versions
-(19 and earlier) cannot join a version 20 host and cannot be joined by version 20: update
-the mod on every PC.
+Everyone in a session needs the same game version AND mod version 21. Update the mod on
+every PC. Versions 19 and earlier cannot join a version 21 host and cannot be joined by it.
 
-UPGRADING FROM VERSION 19
-The mod has a new name and a new folder. Unzipping version 20 over version 19 replaces
-dbghelp.dll, so the old folder mods\zar-coop is no longer used: delete it. Your old
-settings are not carried over (the panel will ask for the address and password again).
+UPGRADING
+From version 20: unzip over it, as in the install steps and answer Replace for the mod's files. The
+zip's zar.ini replaces yours (the saved address and password are lost: the panel asks again).
+From version 19 or earlier: the mod has a new name and a new folder. Unzipping version 21
+over version 19 replaces dbghelp.dll, so the old folder mods\zar-coop is no longer used: delete
+it. Your old settings are not carried over (the panel will ask for the address and password again).
+
+
+NEW IN VERSION 21: STEAM MODE  (new, NOT yet tested between two real PCs - please tell us how it went)
+You can now host and join through Steam, with no router port and no address to type. Everything
+above (HOST A GAME / JOIN A GAME with an address and a password) is unchanged and works as before.
+HOST WITH STEAM: open MULTIPLAYER MOD > HOST WITH STEAM. The mod opens a Steam lobby (friends only,
+up to 8 players) and the Steam invite dialog: pick your friends there. The panel then says
+"Steam: lobby open, N players" and has an INVITE FRIENDS button that opens the dialog again.
+There is no password: whoever you invite and who accepts the invite can join. Nothing listens on
+your network for this; the mod carries the multiplayer connection over Steam.
+JOIN THROUGH STEAM: just accept the Steam invite your friend sends you (in the Steam chat or the
+overlay) while the game is running on the start menu. The panel shows what is happening (joining
+the lobby, connecting) and then the players. You do not type anything.
+Everybody needs the same mod version (21), and Steam running with the overlay on for this game
+(the invite dialog is the overlay). If the Steam overlay is off, the panel says so.
+If you accept a Steam invite that is NOT for a mod session (the game's own 2-player co-op
+invite), the mod does not touch it: it reaches the game like before (it can take up to 3 seconds).
+steam = 0 in zar.ini switches the Steam mode off completely.
 
 
 HOST A GAME  (the person who starts the session)
@@ -88,6 +107,9 @@ It only watches: it does not change what the game or Steam do. It contains no St
 (only per-run labels like user#1), no names (only their length), no addresses, no
 passwords. Old logs are deleted automatically (at most 12 files / 40 MB of each kind).
 To stop it: set  steamlog = 0  in mods\zar-multiplayer\zar.ini and start the game again.
+Everything the Steam mode does is also written to zar-multiplayer-<number>.log as lines that start
+with STEAMNET (lobby created, who joined, streams opened and closed, send problems, why a Steam session
+failed). They contain the same kind of per-run labels, never a name, an ID or the session key.
 
 
 SWITCH THE MOD OFF

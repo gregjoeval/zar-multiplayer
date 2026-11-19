@@ -47,7 +47,10 @@ typedef enum ZarFail {
     ZF_INTERNAL,            // the mod could not set itself up (see its log)
     ZF_ENDED_IN_GAME,       // the session was ended from the game's own menu (host side)
     ZF_INCOMPATIBLE,        // stage 21: what answers on that port is not a compatible host (an older mod version, or another service)
-    ZF_HOST_VERSION         // stage 21: the host runs another mod protocol version ("host uses a different mod version")
+    ZF_HOST_VERSION,        // stage 21: the host runs another mod protocol version ("host uses a different mod version")
+    ZF_STEAM_UNAVAILABLE,   // stage 24 (mod 21.0): the Steam mode is not available (Steam not ready, a Steam function missing, steam = 0); err says which
+    ZF_STEAM_LOBBY,         // stage 24: Steam could not create the lobby for hosting (err says why)
+    ZF_STEAM_JOIN           // stage 24: joining through a Steam invite failed: Steam refused the lobby, the host did not answer, ... (err says why)
 } ZarFail;
 
 #define ZAR_MAX_PLAYERS 8
@@ -73,6 +76,14 @@ typedef struct ZarSnapshot {
     int ready;                          // 1 = the API works (role menu, game version verified, main-thread hook installed)
     int saved_has_key; char saved_last_host[64];   // zar.ini values for prefilling the panel (the key itself: zar_saved_key)
     int frame_gap_max_ms;               // diagnostics: longest gap between two game frames since the last zar_stall_reset (-1 = none yet)
+    // stage 24 (mod 21.0): the Steam mode
+    int steam_avail;                    // 1 = "Host with Steam" can be used now (all Steam functions verified); steam_why says why not otherwise
+    char steam_why[120];
+    int steam_mode;                     // 0 = a direct session (or none), 1 = hosting with Steam, 2 = joined through Steam
+    int steam_overlay;                  // 1 = the Steam overlay is available (the invite dialog can open)
+    int steam_members;                  // hosting with Steam: members of the lobby, host included
+    int steam_streams;                  // tunnel streams open (diagnostics)
+    char steam_status[120];             // one line for the panel: what the Steam part is doing ("lobby open", "joining the lobby", ...)
 } ZarSnapshot;
 
 #ifdef __cplusplus
@@ -81,6 +92,8 @@ extern "C" {
 // Each returns ZF_NONE (0) = accepted (result arrives as a state change) or a ZarFail refusal code; the refusal text is also in zar_state().err.
 int zar_host(int game_port, int allow_other_pcs, const char *key /* NULL or "" = the mod makes one up */);
 int zar_join(const char *host_address /* "a.b.c.d", "name", "a.b.c.d:port" (default port 27015) */, const char *key);
+int zar_host_steam(void);       // stage 24: host through Steam: the mod's public listener stays on 127.0.0.1 (NO public port), a Steam lobby (max 8) is created and the Steam invite dialog opens; no password
+int zar_steam_invite(void);      // stage 24: hosting with Steam: open the Steam invite dialog again
 int zar_leave(void);          // hosting / joined / connecting (= cancel) -> back to idle; during a battle it is the game's own "leave co-op" (see runtime-role.md)
 int zar_cancel(void);         // only while ZS_CONNECTING; state becomes ZS_FAILED(ZF_CANCELLED)
 void zar_state(ZarSnapshot *out);

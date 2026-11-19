@@ -120,6 +120,10 @@ static void ovl_perform(const UiAct *a, int64_t now) {
         int rc = zar_host(ovl_host_port(), 1, key); memset(key, 0, sizeof key);
         if (rc) ui_msg(u, UC_ERR, now, "%s", ui_fail_text(rc)); else { zar_host_key(u->host_key, sizeof u->host_key); u->show_k = 0; }
         ovl_logf("panel: HOST clicked (%s) -> %s", "other PCs allowed", ap_fail_name(rc)); break; }
+    case UA_HOST_STEAM: {
+        int rc = zar_host_steam(); if (rc) { ZarSnapshot t2; zar_state(&t2); ui_msg(u, UC_ERR, now, "%s", t2.err[0] ? t2.err : ui_fail_text(rc)); }
+        ovl_logf("panel: HOST WITH STEAM clicked -> %s", ap_fail_name(rc)); break; }
+    case UA_STEAM_INVITE: { int rc = zar_steam_invite(); if (rc) ui_msg(u, UC_ERR, now, "%s", ui_fail_text(rc)); ovl_logf("panel: INVITE FRIENDS clicked -> %s", ap_fail_name(rc)); break; }
     case UA_JOIN: {
         int rc = zar_join(u->addr.t, u->pass.t); if (rc) ui_msg(u, UC_ERR, now, "%s", ui_fail_text(rc));
         ovl_logf("panel: JOIN clicked -> %s", ap_fail_name(rc)); break; }
@@ -215,7 +219,7 @@ static NOINLINE int ovl_frame_body(IDXGISwapChain *sc, int64_t mode, int shot_on
         if (!g_ovl.prefilled) { char sk[KEY_MAX + 1]; zar_saved_key(sk, sizeof sk); ui_prefill(u, s->saved_last_host, sk); memset(sk, 0, sizeof sk); g_ovl.prefilled = 1;
             if (!u->hpass_init) { char k[KEY_MAX + 1]; zar_saved_key(k, sizeof k); if (!k[0] || !zar_key_valid(k)) zar_generate_key(k, sizeof k); ui_set_hostpass(u, k); memset(k, 0, sizeof k); } }
     } else g_ovl.prefilled = 0;
-    if ((s->state == ZS_HOSTING || s->state == ZS_HOSTING_WAIT) && !u->host_key[0]) zar_host_key(u->host_key, sizeof u->host_key);
+    if ((s->state == ZS_HOSTING || s->state == ZS_HOSTING_WAIT) && !u->host_key[0] && s->steam_mode != 1) zar_host_key(u->host_key, sizeof u->host_key);
     // device / swap chain facts
     ID3D11Device *dev = NULL; if (FAILED(IDXGISwapChain_GetDevice(sc, &ovl_iid_device, (void **)&dev)) || !dev) { ovl_fault("the swap chain has no D3D11 device"); return 0; }
     HRESULT rr = ID3D11Device_GetDeviceRemovedReason(dev); if (rr != S_OK) { ID3D11Device_Release(dev); ovg_release(&g_ovl.gfx); { char b[80]; snprintf(b, sizeof b, "the device was removed (0x%08lx)", (unsigned long)rr); ovl_fault(b); } return 0; }

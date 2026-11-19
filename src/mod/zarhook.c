@@ -34,7 +34,7 @@
 
 #define DUMP_CAP 256
 #define LINK_SEND_RVA GA_FN_LINK_SEND
-#define MOD_VERSION "20.0"
+#define MOD_VERSION "21.0"
 #define NOINLINE __attribute__((noinline))   // SEH note (stage 14): with this toolchain a __try only catches faults raised inside CALLED functions, so a guard around direct memory access calls a NOINLINE body (analysis\seh-guards.md)
 // from stage1\functions.csv (link_send). "??" = wildcard.
 static const char *LINK_SEND_SIG = GA_FN_LINK_SEND_SIG;
@@ -168,6 +168,15 @@ static SOCKET (WSAAPI *o_accept)(SOCKET, struct sockaddr *, int *);
 static int (WSAAPI *o_bind)(SOCKET, const struct sockaddr *, int);
 static int (WSAAPI *o_listen)(SOCKET, int);
 static int (WSAAPI *o_closesocket)(SOCKET);
+#define SNS_socket socket                   // stage 24: the Steam tunnel's sockets use the UN-hooked originals (the Winsock wrappers of the multiplayer mod must not see them)
+#define SNS_connect o_connect
+#define SNS_bind o_bind
+#define SNS_listen o_listen
+#define SNS_accept o_accept
+#define SNS_recv o_recv
+#define SNS_send o_send
+#define SNS_close o_closesocket
+#include "steamnet_sock.h"
 
 #define SAVE_ERR int e_ = WSAGetLastError()
 #define REST_ERR WSASetLastError(e_)
@@ -451,6 +460,7 @@ static void note_connect(SOCKET s, const struct sockaddr *a, int l, int r, int e
 // stage 9: the game is about to connect to the host it was told to join (<host>:<game_port>). Ask for the slot (the control thread does the talking; this waits for its answer,
 // at most a few seconds): the host says whether this guest is guest 1 (the game's own port) or an extra guest (the DLL data port), and the connection is steered to that port.
 // Returns the link (1/2) and fills *to when the game's connect must be redirected, 0 = leave the connect as the game made it. -1 = refuse the connect (the host said no).
+static volatile LONG g_steam_sess;               // stage 24: 0 = a direct session (or none), 1 = hosting with Steam, 2 = joined through Steam (the game's connection must then stay on the local tunnel listener)
 static int steer_connect(const struct sockaddr *a, int l, struct sockaddr_in *to) {
     if (g_role != ROLE_GUEST || g_cfg.link || g_rxsock != INVALID_SOCKET || !a || l < (int)sizeof(struct sockaddr_in) || a->sa_family != AF_INET) return 0;
     int port = ntohs(((const struct sockaddr_in *)a)->sin_port);
@@ -461,6 +471,7 @@ static int steer_connect(const struct sockaddr *a, int l, struct sockaddr_in *to
     if (st == 4 || st == 5) { logf_("SLOT: %s: the game's connection is refused here (nothing of the game reaches that host)", st == 4 ? "not a compatible host (older mod version?)" : "the host uses a different mod version"); return -1; }
     if (st != 1) { logf_("SLOT: no authenticated control link to the host (state %ld): the game's connection is refused here (a game connection without one would be closed by the host anyway)", (long)st); return -1; }
     int link = (int)g_slot_link, p = (int)g_slot_port;
+    if (InterlockedCompareExchange(&g_steam_sess, 2, 2) == 2) p = host_port();       // stage 24 (Steam mode): the host announces ITS front-door port (a loopback port on the host's PC); this guest's game must stay on its OWN tunnel listener (the port it was told to join)
     *to = *(const struct sockaddr_in *)a; to->sin_port = htons((u_short)p);
     logf_("SLOT: the game's connection goes to port %d, host says: link %d (%s)", p, link, link == 1 ? "guest 1" : "extra guest");
     return link;
@@ -1823,7 +1834,9 @@ static void leaderboard_hook_install(void) {
     logf_("LEADERBOARD: upload guard installed (passes through to Steam unless the session is modified)");
 }
 
+#define SL_INSTALLED_AT_START 1
 static int g_sl_state; static char g_sl_why[300];    // stage 23: Steam logging inside role = menu: 0 = not requested / not running, 1 = installed (19 slots patched), 2 = refused (nothing patched; g_sl_why says why). Written once in DllMain, read later.
+#include "steamnet_win.h"           // stage 24: the Steam mode (verification of the Steam functions, the SnSteam table, the socket worker)
 #include "runtime.h"               // stage 18: role menu - run-time host / join / leave engine, the API (zarapi.h), settings persistence, the debug test-control pipe
 #include "ovlhook.h"               // stage 19: role menu - the in-game panel (event hook, swap chain Present patch, D3D11 drawing, clipboard)
 // ---- start-up: part 1 runs inside DllMain (loader lock: kernel32 only, nothing that waits), part 2 on a thread ----
@@ -1844,7 +1857,13 @@ static void so_file_sink(void *ud, const char *line, int n, int force) {       /
     WriteFile(g_so_file, line, (DWORD)n, &w, NULL); g_so_bytes += (uint64_t)n;
 }
 static FARPROC so_real_gp(void *ud, const char *name) { return GetProcAddress((HMODULE)ud, name); }
-static void so_observe_start(int in_menu) {      // in_menu = 1: stage 23, Steam logging inside role = menu (steamlog); 0: role = steam-observe (unchanged text)
+static void so_observe_start(int in_menu, int log_on) {      // in_menu = 1: stage 23, Steam logging inside role = menu (steamlog); 0: role = steam-observe (unchanged text). log_on = 0 (stage 24, Steam mode without steamlog): install the wrappers, write NO observer log
+    if (!log_on) {
+        HMODULE st64q = GetModuleHandleW(L"steam_api64.dll"); SoInstall rq; memset(&rq, 0, sizeof rq);
+        if (!st64q) snprintf(rq.why, sizeof rq.why, "steam_api64.dll is not loaded in this process");
+        else so_install((unsigned char *)GetModuleHandleW(NULL), "steam_api64.dll", so_real_gp, st64q, SO_SLOTS, SO_WRAP, g_so_orig, SO_NS, &rq);
+        g_sl_state = rq.ok ? 1 : 2; snprintf(g_sl_why, sizeof g_sl_why, "%s", rq.why); return;
+    }
     mkdirs(g_cfg.logdir); log_rotate(L"zar-steam-observe-");
     wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%ls\\zar-steam-observe-%lu.log", g_cfg.logdir, GetCurrentProcessId());
     g_so_file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -1873,7 +1892,7 @@ static void early_init(void) {
     wchar_t *sl = wcsrchr(g_dlldir, L'\\'); if (sl) *sl = 0;
     cfg_load(GetCommandLineW());                       // zar.ini (in this folder) + environment overrides
     g_role = g_cfg.role_id;
-    if (g_role == ROLE_STEAM_OBSERVE) { so_observe_start(0); InitializeCriticalSection(&g_title_cs); g_title_on = 1; title_update(); return; }       // stage 13: nothing but the observer (no log file of the other kinds, no hook); stage 14: plus the title tag " [OBSERVE]" (one thread, DllMain)
+    if (g_role == ROLE_STEAM_OBSERVE) { so_observe_start(0, 1); InitializeCriticalSection(&g_title_cs); g_title_on = 1; title_update(); return; }       // stage 13: nothing but the observer (no log file of the other kinds, no hook); stage 14: plus the title tag " [OBSERVE]" (one thread, DllMain)
     if (g_role == ROLE_OFF) { char x[80] = ""; if (!g_cfg.role_known) snprintf(x, sizeof x, " (role \"%.20s\" is not recognised: treated as off)", g_cfg.role); write_off_line(x); return; }
     g_debug = g_cfg.debug; g_log_cap = g_debug ? (64u << 20) : (8u << 20);
     mkdirs(g_cfg.logdir); log_rotate(L"zar-multiplayer-");
@@ -1890,13 +1909,14 @@ static void early_init(void) {
     logf_("cmdline=%s", cmd8);
     cfg_log();
     logf_("role=%s -> %s", g_cfg.role, g_role == ROLE_HOST ? "host (relay: DLL listeners for extra guests + control channel)" : g_role == ROLE_GUEST ? "guest (asks the host for a slot; the host decides guest 1 / extra guest)" : g_role == ROLE_MENU ? "menu (idle: no --coop-host / --coop-join argument, no session; hosting / joining / leaving is started at run time through the API of zarapi.h)" : "passive (hook and log only)");
-    g_nonce = rand64();
+    g_nonce = rand64(); g_sn_cfg = g_cfg.steam && g_role == ROLE_MENU; g_sn_lobby_type = g_cfg.steam_invite_only ? 0 : 1; sns_init(&g_sns);
     if (g_role == ROLE_MENU) {                          // stage 18: no start-time work at all (no event, no argument patching); rt_menu_init (init thread) does the rest. Stage 23: except the Steam logging wrappers (steamlog), installed here exactly as role steam-observe does
-        if (steamlog_active(&g_cfg)) {
-            so_observe_start(1);
-            if (g_sl_state == 1) logf_("STEAMLOG: Steam logging installed (steamlog = 1): all %d Steam import slots verified and patched with pass-through logging wrappers; own log file zar-steam-observe-%lu.log in the same folder", SO_NS, GetCurrentProcessId());
+        if (steamwrap_wanted(&g_cfg)) {
+            so_observe_start(1, steamlog_active(&g_cfg));
+            if (g_sl_state == 1) logf_("STEAMLOG: Steam import wrappers installed (%s%s): all %d Steam import slots verified and patched; %s%s", steamlog_active(&g_cfg) ? "steamlog = 1" : "steamlog = 0", g_cfg.steam ? ", steam = 1" : "", SO_NS,
+                steamlog_active(&g_cfg) ? "logging into zar-steam-observe-" : "no observer log is written", steamlog_active(&g_cfg) ? "<pid>.log in the same folder" : "");
             else logf_("STEAMLOG: REFUSED, no Steam wrapper installed and nothing patched: %s", g_sl_why);
-        } else logf_("STEAMLOG: off (steamlog = 0): no Steam logging wrappers, no zar-steam-observe log");
+        } else logf_("STEAMLOG: off (steamlog = 0, steam = 0): no Steam wrappers, no zar-steam-observe log");
         return;
     }
     if (g_cfg.steamlog) logf_("STEAMLOG: steamlog = 1 is only used with role = menu: ignored for role %s", g_cfg.role);
@@ -2111,6 +2131,6 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID res) {
         if (g_role == ROLE_STEAM_OBSERVE && g_title_on) { HANDLE lt = CreateThread(NULL, 0, label_thread, NULL, 0, NULL); if (lt) CloseHandle(lt); }      // stage 14: the observer's title tag only
         if (g_role != ROLE_OFF && g_role != ROLE_STEAM_OBSERVE) { HANDLE t = CreateThread(NULL, 0, init_thread, NULL, 0, NULL); if (t) CloseHandle(t); else if (g_hooks_ev) SetEvent(g_hooks_ev); }   // hooks + sockets on a thread: no work under loader lock
     }
-    else if (reason == DLL_PROCESS_DETACH && (g_role == ROLE_STEAM_OBSERVE || g_sl_state == 1)) so_stop();     // final statistics (never blocks)
+    else if (reason == DLL_PROCESS_DETACH && (g_role == ROLE_STEAM_OBSERVE || g_sl_state == 1)) { g_sn.enabled = 0; so_stop(); }     // final statistics (never blocks)
     return TRUE;
 }

@@ -12,6 +12,12 @@ role = menu
 ; It only watches (the Steam calls of the game are passed on unchanged). Useful when you play through the game's own Invite Friend. Environment: ZAR_STEAMLOG.
 ;steamlog = 1
 
+; steam (role = menu only): 1 = the Steam mode is available (HOST WITH STEAM in the panel, and Steam invites to a mod session are accepted); 0 = off: nothing is taken from the game's Steam callbacks
+; and the panel offers no Steam host. Default 1. NEW in version 21 and not yet tested between real PCs. Environment: ZAR_STEAM.
+;steam = 1
+; steam_lobby: friends (default) = every Steam friend of the host who gets hold of the invite can join; invite = the lobby is "private": only invited players. Environment: ZAR_STEAM_LOBBY.
+;steam_lobby = friends
+
 ; overlay (role = menu only): 1 = the in-game panel; 0 = no panel at all. Default 1. Environment: ZAR_OVERLAY.
 ;overlay = 1
 
@@ -24,7 +30,7 @@ role = menu
 ;key =
 
 ; port (TCP). Everybody in a session must use the same value. A session needs ONE port: the host PC must be reachable on game_port and on nothing else.
-; Everyone in a session needs the same mod version (version 20).
+; Everyone in a session needs the same mod version (version 21).
 ;game_port = 27015
 
 ; --- developer options (role = host / guest) ---

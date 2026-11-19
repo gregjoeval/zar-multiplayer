@@ -43,7 +43,7 @@ static const char *ap_state_name(int zs) {
 }
 static const char *ap_fail_name(int f) {
     static const char *n[] = { "none", "unreachable", "wrong-key", "full", "version-differs", "host-gone", "cancelled", "busy", "bad-address", "bad-key", "bad-port", "wrong-screen",
-                               "game-busy", "listen-failed", "rejected", "timeout", "wrong-state", "not-menu", "internal", "ended-in-game", "not-compatible", "host-version" };
+                               "game-busy", "listen-failed", "rejected", "timeout", "wrong-state", "not-menu", "internal", "ended-in-game", "not-compatible", "host-version", "steam-unavailable", "steam-lobby", "steam-join" };
     return f >= 0 && f < (int)(sizeof n / sizeof *n) ? n[f] : "?";
 }
 static const char *ap_fail_text(int f) {
@@ -67,8 +67,11 @@ static const char *ap_fail_text(int f) {
     case ZF_WRONG_STATE: return "Not possible in the current state.";
     case ZF_NOT_MENU: return "The multiplayer menu is not active (role = menu is not set in zar.ini).";
     case ZF_INTERNAL: return "The mod could not set itself up (see its log).";
-    case ZF_INCOMPATIBLE: return "Not a compatible host (older mod version?): whatever answers on that port does not speak this mod's protocol. The host and every guest need the same mod version (19).";
-    case ZF_HOST_VERSION: return "The host uses a different mod version. The host and every guest need the same mod version (19).";
+    case ZF_INCOMPATIBLE: return "Not a compatible host (older mod version?): whatever answers on that port does not speak this mod's protocol. The host and every guest need the same mod version (21).";
+    case ZF_HOST_VERSION: return "The host uses a different mod version. The host and every guest need the same mod version (21).";
+    case ZF_STEAM_UNAVAILABLE: return "The Steam mode is not available.";
+    case ZF_STEAM_LOBBY: return "Steam could not create the multiplayer lobby.";
+    case ZF_STEAM_JOIN: return "Joining through Steam did not work.";
     case ZF_ENDED_IN_GAME: return "The multiplayer session ended: the game itself ends it when its own partner (the first guest) leaves, or when it is ended from the game's own menu. Host again to continue.";
     default: return "";
     }
@@ -94,6 +97,7 @@ static int ap_ev_fail(ApiSm *s, int reason) {
     if (s->st == AS_LEAVING && s->pend_fail == ZF_NONE && reason != ZF_NONE && reason != ZF_ENDED_IN_GAME) { s->pend_fail = reason; s->seq++; }
     return 0;
 }
+static void ap_set_failed(ApiSm *s, int reason) { if (ap_idle(s)) { s->st = AS_FAILED; s->fail = reason; s->seq++; } }      // stage 24: a failure that happens while idle (a Steam invite for a mod of another version)
 static void ap_ev_left(ApiSm *s) {       // teardown finished
     if (s->st != AS_LEAVING) return;
     s->players = 0; s->my_index = -1; s->seq++;
@@ -223,7 +227,7 @@ static size_t ini_merge(const char *old, size_t oldn, const char *const *keys, c
     out[o] = 0; return o;
 }
 // ------------------------------------------------------------------ debug-only test-control commands (ZAR_TEST_CONTROL=1): one text line per command
-enum { TC_ERR = 0, TC_HOST, TC_JOIN, TC_LEAVE, TC_CANCEL, TC_STATE, TC_STALL, TC_PING, TC_OVL };      // TC_OVL (stage 19): "ovl ..." lines go to the overlay's own debug commands (ovlhook.h), the text is kept in addr
+enum { TC_ERR = 0, TC_HOST, TC_JOIN, TC_LEAVE, TC_CANCEL, TC_STATE, TC_STALL, TC_PING, TC_OVL, TC_HOST_STEAM, TC_STEAM_INVITE, TC_STEAM_STATE };      // stage 24: "hoststeam", "steaminvite", "steamstate"      // TC_OVL (stage 19): "ovl ..." lines go to the overlay's own debug commands (ovlhook.h), the text is kept in addr
 typedef struct { int cmd; int port; int lan; char addr[128]; char key[KEY_MAX + 1]; int reset; } TcCmd;
 // "host [port] [lan] [key=K]" | "join <addr> [key]" | "leave" | "cancel" | "state" | "stall [reset]" | "ping". Returns 1 and fills c, or 0 with why.
 static int tc_parse(const char *line, TcCmd *c, char *why, size_t wn) {
@@ -252,6 +256,9 @@ static int tc_parse(const char *line, TcCmd *c, char *why, size_t wn) {
         c->cmd = TC_JOIN; return 1;
     }
     if (nt == 1 && !_stricmp(tok[0], "leave")) { c->cmd = TC_LEAVE; return 1; }
+    if (nt == 1 && !_stricmp(tok[0], "hoststeam")) { c->cmd = TC_HOST_STEAM; return 1; }
+    if (nt == 1 && !_stricmp(tok[0], "steaminvite")) { c->cmd = TC_STEAM_INVITE; return 1; }
+    if (nt == 1 && !_stricmp(tok[0], "steamstate")) { c->cmd = TC_STEAM_STATE; return 1; }
     if (nt == 1 && !_stricmp(tok[0], "cancel")) { c->cmd = TC_CANCEL; return 1; }
     if (nt == 1 && !_stricmp(tok[0], "state")) { c->cmd = TC_STATE; return 1; }
     if (nt == 1 && !_stricmp(tok[0], "ping")) { c->cmd = TC_PING; return 1; }

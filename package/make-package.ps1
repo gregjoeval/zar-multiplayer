@@ -1,5 +1,5 @@
-# make-package.ps1 (stage 23, mod 20.0) - builds THE package (one zip) laid out exactly like the game folder:
-#     dist\zar-multiplayer-v20.zip  (also copied to <repo>\zar-multiplayer-v20.zip)   role = menu: the in-game MULTIPLAYER MOD panel (Ctrl+Shift+O)
+# make-package.ps1 (stage 24, mod 21.0) - builds THE package (one zip) laid out exactly like the game folder:
+#     dist\zar-multiplayer-v21.zip  (also copied to <repo>\zar-multiplayer-v21.zip)   role = menu: the in-game MULTIPLAYER MOD panel (Ctrl+Shift+O)
 #   Top level of the zip:  dbghelp.dll (the loader), zar-multiplayer-READ-ME-FIRST.txt (short note), mods\zar-multiplayer\... (mod DLL, zar.ini, docs, Remove.cmd, version.txt, dist-manifest.txt, source).
 # Reproducible: the DLLs are built twice (once from the repository sources, once from the SHIPPED src folder) and compared; zip entries are sorted, have fixed time stamps and forward-slash names.
 # Also runs the privacy grep over everything that goes into the zip (ASCII + UTF-16, inside the DLLs too): the user's name, user-profile paths, repository folder name -> must be 0 hits.
@@ -14,8 +14,8 @@ $src = Join-Path $stage 'src'
 $dist = Join-Path $stage 'dist'
 $tmp = Join-Path $dist '_build'
 $tpl = Join-Path $here 'template'
-$modver = '20.0'
-$zipName = 'zar-multiplayer-v20.zip'
+$modver = '21.0'
+$zipName = 'zar-multiplayer-v21.zip'
 $ascii = New-Object Text.ASCIIEncoding
 
 $exeHash = (Get-FileHash -LiteralPath $GameExe -Algorithm SHA256).Hash.ToUpperInvariant()
@@ -54,7 +54,7 @@ function Build-Layout() {
     $eh = "Expected SHA-256 hashes (same as ..\version.txt)`r`nzombies-arent-real.exe (the game version this mod was built for): $exeHash`r`ndbghelp.dll (the loader, in the game folder): $loaderHash`r`nzar-multiplayer.dll: $modHash`r`n`r`nBuilt with llvm-mingw (clang x86_64-w64-mingw32, ucrt, -O2, static); build.ps1 in this folder rebuilds both DLLs.`r`n"
     [IO.File]::WriteAllText((Join-Path $mod 'src\EXPECTED-HASHES.txt'), $eh, $ascii)
     # zar.ini, ready to use
-    $ini = "; zar.ini - settings of the multiplayer mod (read when the game starts). All options with their defaults: zar.ini.example. Edit with Notepad, save, start the game again.`r`nrole = menu`r`n; role = menu: the in-game panel. Start the game, click MULTIPLAYER MOD (top-left of the start menu) or press Ctrl+Shift+O.`r`n; role = off switches the whole mod off (an empty file named DISABLED in this folder does the same). steamlog = 0 stops the Steam log. overlay = 0 switches the panel off.`r`n"
+    $ini = "; zar.ini - settings of the multiplayer mod (read when the game starts). All options with their defaults: zar.ini.example. Edit with Notepad, save, start the game again.`r`nrole = menu`r`n; role = menu: the in-game panel. Start the game, click MULTIPLAYER MOD (top-left of the start menu) or press Ctrl+Shift+O.`r`n; role = off switches the whole mod off (an empty file named DISABLED in this folder does the same). steamlog = 0 stops the Steam log. steam = 0 switches the Steam mode off. overlay = 0 switches the panel off.`r`n"
     [IO.File]::WriteAllText((Join-Path $mod 'zar.ini'), $ini, $ascii)
     # the list of what the zip contains (everything except zar.ini and this list itself)
     $rels = Get-ChildItem -LiteralPath $mod -File -Recurse | ForEach-Object { $_.FullName.Substring($mod.Length + 1) } | Where-Object { @('zar.ini', 'dist-manifest.txt') -notcontains $_ } | Sort-Object { $_ } -CaseSensitive

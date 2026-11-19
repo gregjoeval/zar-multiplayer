@@ -19,20 +19,38 @@ mods\zar-multiplayer\zar-multiplayer.dll if it exists and mods\zar-multiplayer\D
 THE MOD, BY SETTING  (role in zar.ini; the zip ships role = menu)
 role = off: the mod reads zar.ini, writes ONE line to logs\zar-multiplayer-off.txt and does nothing else: no hooks, no sockets, no threads, no import-table changes, no log of any other kind.
 role = menu (normal mode): the mod starts idle: no session, no listener, no socket, no network thread. After checking the game's code byte for byte it installs one hook on the game's
-  per-frame routine (runs the queued host / join / leave calls on the game's main thread), the in-game panel (below) and - unless steamlog = 0 - the Steam log (next section). Hosting or joining
+  per-frame routine (runs the queued host / join / leave calls on the game's main thread), the in-game panel (below), the Steam import wrappers (next two sections; unless steamlog = 0 and steam = 0). Hosting or joining
   from the panel then installs the session machinery (Winsock wrappers, lockstep and feature hooks, the leaderboard guard) and keeps it installed, inert between sessions.
 role = steam-observe (development / test): ONLY the Steam log, nothing else (no panel, no session), plus the tag " [OBSERVE]" on the window title.
 role = host / guest (settings-file mode, for developers and scripts): like a session started from the panel, but fixed at start-up by zar.ini.
 
 THE STEAM LOG  (role = menu unless steamlog = 0; role = steam-observe always)
-OBSERVE ONLY. The mod replaces 19 entries of the exe's own import table for steam_api64.dll (data only; the exe and the DLL files are not modified) with small pass-through wrappers: Steam lobby calls
+OBSERVE ONLY (the Steam MODE below uses the same wrappers; the log itself never changes anything). The mod replaces 19 entries of the exe's own import table for steam_api64.dll (data only; the exe and the DLL files are not modified) with small pass-through wrappers: Steam lobby calls
 (CreateLobby, JoinLobby, LeaveLobby, GetLobbyOwner, GetNumLobbyMembers, GetLobbyMemberByIndex, the invite dialog), the callback pump (Init, RunFrame, GetNextCallback, FreeLastCallback,
 GetAPICallResult), the four networking-messages calls (SendMessageToUser, ReceiveMessagesOnChannel, AcceptSessionWithUser, CloseSessionWithUser), SetGlobalConfigValueInt32, GetSteamID and InitFlat.
 Each wrapper calls the real function with the same arguments, returns exactly its result, reads (never writes) the few bytes it wants to log, calls no Steam function itself and never waits for anything
 (if another thread is writing the log at that moment the event is only counted). Before patching, the mod checks that every entry is where it expects it, still holds the real Steam function and is reached
 only through the usual jump thunk; if anything differs it patches nothing and says why in the log. The leaderboard guard (below) uses a different import entry, so the two never share a slot.
 It writes logs\zar-steam-observe-<number>.log next to zar-multiplayer-<number>.log. Steam IDs appear only as per-file tokens (user#1, lobby#1), player names never (only the name length), IP addresses never,
-text never; game messages are logged as kind, size and at most the first 24 bytes. steamlog = 0 (or ZAR_STEAMLOG=0) switches it off in role = menu and gives exactly the behaviour without it.
+text never; game messages are logged as kind, size and at most the first 24 bytes. steamlog = 0 (or ZAR_STEAMLOG=0) switches the log off in role = menu (the wrappers stay if steam = 1).
+
+THE STEAM MODE  (version 21, role = menu, steam = 1 which is the default; NEW and not yet tested between two real PCs)
+Idea: the game keeps using its own direct connection on 127.0.0.1; the mod carries that connection over Steam instead of over a router port.
+  HOST WITH STEAM: the mod starts the normal host session, but its listener is on 127.0.0.1 only (no public port), creates a Steam lobby (friends only, 8 members, lobby data "zmpl" = "21" marks it as this mod's),
+  and opens the Steam invite dialog for it. Every lobby member that contacts the host is served like a direct guest: the mod connects ordinary local TCP connections to its own listener (from 127.77.0.x, so that
+  the listener's per-source limits treat each Steam guest separately) and passes the bytes both ways. The listener's normal checks still run (the session key, slots, version).
+  JOIN THROUGH STEAM: when you accept a Steam invite (or start the game with +connect_lobby <id>), the mod holds it for up to 2.5 s and asks Steam for the lobby's data. If the data has "zmpl" = "21" it joins the
+  lobby, sends a hello to the lobby owner, receives a per-session key over the tunnel, opens a listener on 127.0.0.1 (a free port) and runs the ordinary join against it. If the lobby is not a mod lobby the invite
+  is handed to the game unchanged (late by at most 2.5 s) so the game's own Steam co-op works as before; a mod lobby of another version is refused with a message and is not passed to the game.
+  Tunnel: ISteamNetworkingMessages, channel 21 (the game uses only channel 0), reliable sends, small frames (open / data / close / credit / ping, at most 16 KiB of data each, flow control per connection, checked sequence
+  numbers). The mod accepts Steam sessions only from members of its own lobby, drops frames it does not understand and drops a member that keeps sending them.
+  The game never sees the mod's Steam traffic: inside the game's own callback loop (the exe's import slots for GetNextCallback / FreeLastCallback) the mod takes out only the callbacks of ITS lobby and tunnel
+  (lobby events, session requests of lobby members, results of its own calls) and passes every other callback on unchanged and in order. The mod's own Steam calls go straight to steam_api64.dll (functions the
+  game does not import are found there by name; if one is missing, only the Steam mode is switched off and the panel says why). All Steam calls run on the game's main thread. The game cannot close a session with
+  a tunnel member (the mod blocks that one call). The lobby, the tunnel and everything else are torn down when you stop hosting / leave.
+  Logging: lines starting with STEAMNET in zar-multiplayer-<number>.log (labels like user#1, never IDs, names or the key). steam = 0 removes the whole Steam mode.
+  Development switches (environment variables only, never read from zar.ini, not for normal play): ZAR_STEAM_NO_OVERLAY=1 skips the invite-dialog call; ZAR_STEAM_FAKE=<port>:<number> sends the Steam mode's calls to a local test program
+  instead of Steam (used to test with several game windows on one PC); without the variable that code does nothing.
 
 THE IN-GAME PANEL  (role = menu; overlay = 0 switches just this part off)
   - ONE hook on the game's input callback (sokol's event callback). While the panel is open the mod keeps mouse, keyboard and character events away from the game; while it is closed every event passes through
@@ -61,14 +79,14 @@ DURING A SESSION  (started from the panel, or by role = host / guest)
   - Each player has their own battle-ability pool and extra guests take part in planning and battles (pool3 / plan3 / barfix): the same settings on every PC; they fall back together when someone differs.
 
 NETWORK
-Only TCP connections between the players' PCs, on ONE port: game_port (27015). The host's mod owns the only public listener, <bind>:27015 (the panel binds 0.0.0.0, so other PCs may connect; the key is
+Only TCP connections between the players' PCs, on ONE port: game_port (27015); in the Steam mode no port at all (see above). The host's mod owns the only public listener, <bind>:27015 (the panel binds 0.0.0.0, so other PCs may connect; the key is
 required). The game's own listener is moved by the mod to 127.0.0.1 on an internal port: other computers cannot reach it. Every connection to the public port must begin with a short mod introduction
 (8 bytes: "ZMPL", the mod protocol number (20), the kind): a CONTROL connection (the guest's mod: key check, slot assignment, roster, feature agreement, state hashes, cursors, latency table) or, 16 bytes, a DATA
 connection (a guest's game stream, bound to an already authenticated control connection by a random number). The key is checked on the control connection for EVERY guest, the first included; a connection with
 no valid introduction, no matching authenticated control connection, or a stalled one (3 seconds) is closed without a single byte reaching the game. Hardening: at most 32 unfinished connections, 4 per source
 address, a source with 10 failed handshakes within 20 s is refused for a while, length caps everywhere, a constant-time key compare, no key in any log. A guest connects to the host only. The mod contacts no
 other server and sends no telemetry. The key is sent in plain text: it keeps strangers out, it is not encryption.
-Compatibility: the protocol number is 20 and the introduction tag is "ZMPL" (versions 19 and older used "ZCOP" and 19): version 20 does NOT work together with older versions. A host closes a connection that starts with the old tag and logs it; a guest then reports a host that is not compatible.
+Compatibility: the protocol number is 20 and the introduction tag is "ZMPL" (versions 19 and older used "ZCOP" and 19): versions 20 and 21 do NOT work together with 19 or older. The direct mode of version 21 has the same wire format as version 20 (nothing on the direct connection changed); everybody in one session should still use the same version, and the Steam mode needs 21 on every PC (tunnel protocol 21). A host closes a connection that starts with the old tag and logs it; a guest then reports a host that is not compatible.
 
 FILES WRITTEN: only inside mods\zar-multiplayer: logs\ (zar-multiplayer-<number>.log, zar-steam-observe-<number>.log; each kind is rotated: at most 12 files / 40 MB; short event lines unless debug = 1), zar.ini (the panel
 remembers the last address and password there), version-notice.txt. The mod never reads or writes saves. It works inside the game's own process only.

@@ -14,6 +14,9 @@
 #define STEAMOBS_WIN_H
 #include <windows.h>
 #include "steamobs.h"
+#include "steamnet.h"                // stage 24 (mod 21.0): the Steam MODE shares these wrappers: the manual-dispatch ones consume the mod's own callbacks (one coherent layer with the observer)
+static SnCore g_sn;                  // the mod's Steam-mode core (steamnet.h); g_sn.enabled = 0 until steamnet_win.h verified everything: then every wrapper below behaves exactly as in version 20
+static void sw_note_game_iface(void *mm);
 
 #include "gameaddr.h"
 typedef struct { const char *name; uint32_t rva; } SoExpect;
@@ -73,9 +76,9 @@ static size_t so_peek(void *dst, const void *src, size_t n) {
 static int32_t so_w_InitFlat(void *errmsg) { SO_PRE int32_t r = SO_ORIG(int32_t (*)(void *), SOS_INIT)(errmsg); _le = GetLastError(); SO_BEGIN so_ev_init(&g_so, _n, _t, (int)r); SO_END SO_POST return r; }
 static void so_w_MdInit(void) { SO_PRE SO_ORIG(void (*)(void), SOS_MD_INIT)(); _le = GetLastError(); SO_BEGIN so_ev_pump(&g_so, _n, _t, 0, 0); SO_END SO_POST }
 static void so_w_RunFrame(int32_t pipe) { SO_PRE SO_ORIG(void (*)(int32_t), SOS_RUNFRAME)(pipe); _le = GetLastError(); SO_BEGIN so_ev_pump(&g_so, _n, _t, 1, 0); SO_END SO_POST }
-static void so_w_FreeLast(int32_t pipe) { SO_PRE SO_ORIG(void (*)(int32_t), SOS_FREELAST)(pipe); _le = GetLastError(); SO_BEGIN so_ev_pump(&g_so, _n, _t, 3, 0); SO_END SO_POST }
-static uint8_t so_w_GetNext(int32_t pipe, void *msg) {      // CallbackMsg_t { i32 user; i32 callback; u8 *param; i32 cub } (24 bytes) [recalled layout; the game reads the same fields]
-    SO_PRE uint8_t r = SO_ORIG(uint8_t (*)(int32_t, void *), SOS_GETNEXT)(pipe, msg); _le = GetLastError();
+static void so_w_FreeLast(int32_t pipe) { if (g_sn.enabled && sn_wrap_free(&g_sn)) return; SO_PRE SO_ORIG(void (*)(int32_t), SOS_FREELAST)(pipe); _le = GetLastError(); SO_BEGIN so_ev_pump(&g_so, _n, _t, 3, 0); SO_END SO_POST }
+static uint8_t so_getnext_obs(void *ud, int32_t pipe, void *msg) {      // (stage 24: the observer part; called through sn_wrap_next when the Steam mode is on)  CallbackMsg_t { i32 user; i32 callback; u8 *param; i32 cub } (24 bytes) [recalled layout; the game reads the same fields]
+    (void)ud; SO_PRE uint8_t r = SO_ORIG(uint8_t (*)(int32_t, void *), SOS_GETNEXT)(pipe, msg); _le = GetLastError();
     uint8_t m[24]; uint8_t pb[SO_CB_COPY]; size_t pn = 0; int32_t id = 0, cub = 0, usr = 0; int have = 0;
     if (r && msg && InterlockedCompareExchange(&g_so_on, 1, 1)) {
         if (so_peek(m, msg, sizeof m) == sizeof m) { usr = (int32_t)so_rd32(m); id = (int32_t)so_rd32(m + 4); cub = (int32_t)so_rd32(m + 16); have = 1;
@@ -88,6 +91,11 @@ static uint8_t so_w_GetNext(int32_t pipe, void *msg) {      // CallbackMsg_t { i
     SO_END
     SO_POST return r;
 }
+static void so_free_raw(void *ud, int32_t pipe) { (void)ud; SO_ORIG(void (*)(int32_t), SOS_FREELAST)(pipe); }
+static uint8_t so_w_GetNext(int32_t pipe, void *msg) {
+    if (!g_sn.enabled) return so_getnext_obs(NULL, pipe, msg);
+    DWORD le; uint8_t r = sn_wrap_next(&g_sn, pipe, msg, so_getnext_obs, so_free_raw, NULL, (int64_t)GetTickCount64()); le = GetLastError(); SetLastError(le); return r;
+}
 static uint8_t so_w_ApiRes(int32_t pipe, uint64_t call, void *cb, int32_t cub, int32_t expected, uint8_t *failed) {
     SO_PRE uint8_t r = SO_ORIG(uint8_t (*)(int32_t, uint64_t, void *, int32_t, int32_t, uint8_t *), SOS_APIRES)(pipe, call, cb, cub, expected, failed); _le = GetLastError();
     uint8_t buf[64]; size_t bn = 0; uint8_t fl = 0; int flk = 0;
@@ -95,12 +103,12 @@ static uint8_t so_w_ApiRes(int32_t pipe, uint64_t call, void *cb, int32_t cub, i
     SO_BEGIN so_ev_apicallresult(&g_so, _n, _t, call, expected, cub, r ? 1 : 0, flk, fl, buf, bn); SO_END
     SO_POST return r;
 }
-static uint64_t so_w_Create(void *mm, int32_t type, int32_t max) { SO_PRE uint64_t r = SO_ORIG(uint64_t (*)(void *, int32_t, int32_t), SOS_CREATE)(mm, type, max); _le = GetLastError(); SO_BEGIN so_ev_createlobby(&g_so, _n, _t, type, max, r); SO_END SO_POST return r; }
+static uint64_t so_w_Create(void *mm, int32_t type, int32_t max) { sw_note_game_iface(mm); SO_PRE uint64_t r = SO_ORIG(uint64_t (*)(void *, int32_t, int32_t), SOS_CREATE)(mm, type, max); _le = GetLastError(); SO_BEGIN so_ev_createlobby(&g_so, _n, _t, type, max, r); SO_END SO_POST return r; }
 static uint64_t so_w_Join(void *mm, uint64_t lobby) { SO_PRE uint64_t r = SO_ORIG(uint64_t (*)(void *, uint64_t), SOS_JOIN)(mm, lobby); _le = GetLastError(); SO_BEGIN so_ev_joinlobby(&g_so, _n, _t, lobby, r); SO_END SO_POST return r; }
 static void so_w_Leave(void *mm, uint64_t lobby) { SO_PRE SO_ORIG(void (*)(void *, uint64_t), SOS_LEAVE)(mm, lobby); _le = GetLastError(); SO_BEGIN so_ev_leavelobby(&g_so, _n, _t, lobby); SO_END SO_POST }
-static int32_t so_w_NumMem(void *mm, uint64_t lobby) { SO_PRE int32_t r = SO_ORIG(int32_t (*)(void *, uint64_t), SOS_NUMEM)(mm, lobby); _le = GetLastError(); SO_BEGIN so_ev_numembers(&g_so, _n, _t, lobby, (int)r); SO_END SO_POST return r; }
+static int32_t so_w_NumMem(void *mm, uint64_t lobby) { sw_note_game_iface(mm); SO_PRE int32_t r = SO_ORIG(int32_t (*)(void *, uint64_t), SOS_NUMEM)(mm, lobby); _le = GetLastError(); SO_BEGIN so_ev_numembers(&g_so, _n, _t, lobby, (int)r); SO_END SO_POST return r; }
 static uint64_t so_w_MemIdx(void *mm, uint64_t lobby, int32_t idx) { SO_PRE uint64_t r = SO_ORIG(uint64_t (*)(void *, uint64_t, int32_t), SOS_MEMIDX)(mm, lobby, idx); _le = GetLastError(); SO_BEGIN so_ev_memberbyidx(&g_so, _n, _t, lobby, idx, r); SO_END SO_POST return r; }
-static uint64_t so_w_Owner(void *mm, uint64_t lobby) { SO_PRE uint64_t r = SO_ORIG(uint64_t (*)(void *, uint64_t), SOS_OWNER)(mm, lobby); _le = GetLastError(); SO_BEGIN so_ev_getowner(&g_so, _n, _t, lobby, r); SO_END SO_POST return r; }
+static uint64_t so_w_Owner(void *mm, uint64_t lobby) { sw_note_game_iface(mm); SO_PRE uint64_t r = SO_ORIG(uint64_t (*)(void *, uint64_t), SOS_OWNER)(mm, lobby); _le = GetLastError(); SO_BEGIN so_ev_getowner(&g_so, _n, _t, lobby, r); SO_END SO_POST return r; }
 static void so_w_Invite(void *friends, uint64_t lobby) { SO_PRE SO_ORIG(void (*)(void *, uint64_t), SOS_INVITE)(friends, lobby); _le = GetLastError(); SO_BEGIN so_ev_invite(&g_so, _n, _t, lobby); SO_END SO_POST }
 static uint64_t so_w_GetId(void *user) { SO_PRE uint64_t r = SO_ORIG(uint64_t (*)(void *), SOS_GETID)(user); _le = GetLastError(); SO_BEGIN so_ev_self(&g_so, _n, _t, r); SO_END SO_POST return r; }
 static int32_t so_w_Send(void *self, const void *ident, const void *data, uint32_t cub, int32_t flags, int32_t ch) {
@@ -132,6 +140,7 @@ static uint8_t so_w_Accept(void *self, const void *ident) {
     SO_BEGIN SoIdent in; so_ident(id, idn, &in); so_ev_accept(&g_so, _n, _t, &in, idn >= 16, r ? 1 : 0); SO_END SO_POST return r;
 }
 static uint8_t so_w_Close(void *self, const void *ident) {
+    if (g_sn.enabled) { uint8_t gi[16]; if (so_peek(gi, ident, sizeof gi) == sizeof gi) { SoIdent q; so_ident(gi, sizeof gi, &q); if (q.ok && sn_guard_close(&g_sn, q.id)) return 1; } }      // stage 24: the game must never close a session with a tunnel peer
     SO_PRE uint8_t id[16]; size_t idn = InterlockedCompareExchange(&g_so_on, 1, 1) ? so_peek(id, ident, sizeof id) : 0;
     uint8_t r = SO_ORIG(uint8_t (*)(void *, const void *), SOS_CLOSE)(self, ident); _le = GetLastError();
     SO_BEGIN SoIdent in; so_ident(id, idn, &in); so_ev_close(&g_so, _n, _t, &in, idn >= 16, r ? 1 : 0); SO_END SO_POST return r;

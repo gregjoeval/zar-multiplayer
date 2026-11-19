@@ -24,7 +24,7 @@ enum { UE_NONE = 0, UE_KEYDOWN, UE_KEYUP, UE_CHAR, UE_MDOWN, UE_MUP, UE_MMOVE, U
 typedef struct { int type, key, mods, ch, btn, x, y, rep; } UiEv;          // btn: 0 left, 1 right, 2 middle
 
 // ---- actions the model asks the glue to perform ----
-enum { UA_NONE = 0, UA_HOST, UA_JOIN, UA_LEAVE, UA_CANCEL, UA_COPY_KEY, UA_PASTE, UA_COPY_FIELD, UA_NEWKEY, UA_CLOSED };
+enum { UA_NONE = 0, UA_HOST, UA_JOIN, UA_LEAVE, UA_CANCEL, UA_COPY_KEY, UA_PASTE, UA_COPY_FIELD, UA_NEWKEY, UA_CLOSED, UA_HOST_STEAM, UA_STEAM_INVITE };
 typedef struct { int kind; int arg; } UiAct;
 
 // ---- colours 0xAARRGGBB ----
@@ -58,7 +58,7 @@ typedef struct { void *u; int (*tw)(void *u, int style, const char *s, int n); i
 
 enum { WK_BTN = 1, WK_FIELD, WK_CHECK };
 enum { W_NONE = 0, W_LAUNCH, W_CLOSE, W_HOST, W_JOIN, W_BACK, W_ADDR, W_PASS, W_SHOW, W_PASTE_A, W_PASTE_P, W_DOJOIN, W_CANCEL, W_LEAVE, W_STOP, W_LAN0, W_LAN1, W_HPASS, W_HSHOW, W_NEWKEY, W_START,
-       W_COPYKEY, W_SHOWKEY };
+       W_COPYKEY, W_SHOWKEY, W_HOSTSTEAM, W_INVITE };
 typedef struct { int id, kind, x, y, w, h, enabled; int checked; } UiW;
 typedef struct { char t[72]; int len, cur, sel, max, scroll, mode; } UiField;             // mode 0 address (A-Z a-z 0-9 . : _ -), 1 password (visible ASCII, no quote)
 enum { PG_HOME = 0, PG_JOIN, PG_HOST };
@@ -293,8 +293,11 @@ static const char *ui_fail_text(int f) {          // plain words for the player
     case ZF_WRONG_STATE: return "That is not possible right now.";
     case ZF_NOT_MENU: return "The multiplayer panel is not active.";
     case ZF_INTERNAL: return "The mod could not set itself up. See its log file.";
-    case ZF_INCOMPATIBLE: return "Not a compatible host (older mod version?). The host and every guest need mod version 19.";
-    case ZF_HOST_VERSION: return "The host uses a different mod version. The host and every guest need mod version 19.";
+    case ZF_INCOMPATIBLE: return "Not a compatible host (older mod version?). The host and every guest need mod version 21.";
+    case ZF_HOST_VERSION: return "The host uses a different mod version. The host and every guest need mod version 21.";
+    case ZF_STEAM_UNAVAILABLE: return "The Steam mode is not available (is Steam running, and is the game started through Steam?).";
+    case ZF_STEAM_LOBBY: return "Steam could not create the multiplayer lobby. Try again; if it keeps failing, check that Steam is online.";
+    case ZF_STEAM_JOIN: return "Joining through Steam did not work. Ask the host to send the invite again.";
     case ZF_ENDED_IN_GAME: return "The session ended. The game ends it when its own partner (the first guest) leaves. Host again to continue.";
     default: return "Something went wrong.";
     }
@@ -420,7 +423,11 @@ static void ui_build(Ui *u, const ZarSnapshot *s, const UiMetrics *m, int fbw, i
             L_button(L, W_HOST, L->cx, L->cy, bw, bhh, "HOST A GAME", UC_GREEN, UC_GREEN_B, ok, 2); L->cy += bhh + SC(4);
             L_text(L, 1, UC_MUTED, "Start a session on this PC. Friends join with your address and password."); L_gap(L, 10);
             L_button(L, W_JOIN, L->cx, L->cy, bw, bhh, "JOIN A GAME", UC_BLUE, UC_BLUE_B, ok, 2); L->cy += bhh + SC(4);
-            L_text(L, 1, UC_MUTED, "Join a friend's session. You need their address and password."); break; }
+            L_text(L, 1, UC_MUTED, "Join a friend's session. You need their address and password."); L_gap(L, 10);
+            L_button(L, W_HOSTSTEAM, L->cx, L->cy, bw, bhh, "HOST WITH STEAM", UC_GREEN, UC_GREEN_B, ok && s->steam_avail, 2); L->cy += bhh + SC(4);
+            if (s->steam_avail) { L_text(L, 1, UC_MUTED, "No port forwarding: invite your Steam friends. New, not yet tested between real PCs."); L_wrap(L, 1, UC_MUTED, "To join a Steam host, just accept the Steam invite you receive.", 2); }
+            else L_wrap(L, 1, UC_WARN, s->steam_why[0] ? s->steam_why : "Steam is not available.", 3);
+            break; }
         case V_JOIN: {
             const char *why = ui_block_reason(s); int ok = !why[0];
             d_text(dd, 2, L->cx, L->cy, UC_TEXT, "JOIN A GAME"); L->cy += L_lh(L, 2) + SC(8);
@@ -453,19 +460,28 @@ static void ui_build(Ui *u, const ZarSnapshot *s, const UiMetrics *m, int fbw, i
             L_button(L, W_START, L->cx, by, w2, bh, "START HOSTING", UC_GREEN, UC_GREEN_B, ok, 0); L_button(L, W_BACK, L->cx + w2 + SC(10), by, L->cw - w2 - SC(10), bh, "BACK", UC_OFF, UC_OFF_B, 1, 0); L->cy += bh + SC(4);
             break; }
         case V_CONNECTING: {
-            char t[120]; snprintf(t, sizeof t, "Connecting to %s%s", s->peer[0] ? s->peer : "the host", ui_dots(now)); d_text(dd, 0, L->cx, L->cy, UC_TEXT, t); L->cy += L_lh(L, 0) + SC(8);
-            L_wrap(L, 1, UC_MUTED, "Checking the address and password, then joining the game. This can take a few seconds.", 3); L_gap(L, 10);
+            char t[120]; if (s->steam_mode == 2) snprintf(t, sizeof t, "Joining through Steam%s", ui_dots(now)); else snprintf(t, sizeof t, "Connecting to %s%s", s->peer[0] ? s->peer : "the host", ui_dots(now)); d_text(dd, 0, L->cx, L->cy, UC_TEXT, t); L->cy += L_lh(L, 0) + SC(8);
+            if (s->steam_mode == 2) { if (s->steam_status[0]) { char st2[130]; snprintf(st2, sizeof st2, "Steam: %s", s->steam_status); L_wrap(L, 0, UC_MUTED, st2, 2); L_gap(L, 4); } L_wrap(L, 1, UC_MUTED, "Joining the host's Steam lobby, then the multiplayer connection. This can take a few seconds.", 3); }
+            else L_wrap(L, 1, UC_MUTED, "Checking the address and password, then joining the game. This can take a few seconds.", 3); L_gap(L, 10);
             L_button(L, W_CANCEL, L->cx, L->cy, bw, bh, "CANCEL", UC_RED, UC_RED_B, 1, 0); L->cy += bh + SC(4); break; }
         case V_LEAVING: L_text(L, 0, UC_TEXT, "Leaving the session..."); break;
         case V_HOSTING: case V_JOINED: {
             int hosting = u->view == V_HOSTING;
             char t[96];
-            if (s->state == ZS_STARTING_HOST) snprintf(t, sizeof t, "Starting to host%s", ui_dots(now));
+            int st_host = hosting && s->steam_mode == 1;
+            if (s->state == ZS_STARTING_HOST) snprintf(t, sizeof t, st_host ? "Starting to host with Steam%s" : "Starting to host%s", ui_dots(now));
+            else if (st_host) snprintf(t, sizeof t, "Steam: lobby open, %d player%s", s->players, s->players == 1 ? "" : "s");
             else if (hosting) snprintf(t, sizeof t, s->players >= 2 ? "HOSTING   %d players" : "HOSTING   waiting for players", s->players);
-            else snprintf(t, sizeof t, "CONNECTED   %d players", s->players);
+            else snprintf(t, sizeof t, s->steam_mode == 2 ? "CONNECTED THROUGH STEAM   %d players" : "CONNECTED   %d players", s->players);
             d_text(dd, 2, L->cx, L->cy, UC_OK, t); L->cy += L_lh(L, 2) + SC(8);
-            if (!hosting) { snprintf(t, sizeof t, "You are player %d. Host: %s", s->my_index, s->peer[0] ? s->peer : "?"); L_text(L, 0, UC_MUTED, t); L_gap(L, 4); }
-            if (hosting && s->state != ZS_STARTING_HOST) {
+            if (!hosting) { if (s->steam_mode == 2) snprintf(t, sizeof t, "You are player %d. Connected through Steam.", s->my_index); else snprintf(t, sizeof t, "You are player %d. Host: %s", s->my_index, s->peer[0] ? s->peer : "?"); L_text(L, 0, UC_MUTED, t); L_gap(L, 4); }
+            if (st_host && s->state != ZS_STARTING_HOST) {
+                if (s->steam_status[0] && strcmp(s->steam_status, "lobby open")) { L_wrap(L, 0, UC_WARN, s->steam_status, 2); L_gap(L, 4); }
+                int bhh = bh; L_button(L, W_INVITE, L->cx, L->cy, bw, bhh, "INVITE FRIENDS", UC_BLUE, UC_BLUE_B, s->steam_overlay, 0); L->cy += bhh + SC(4);
+                if (!s->steam_overlay) { L_wrap(L, 1, UC_WARN, "The Steam overlay is not available, so the invite dialog cannot open. Turn the Steam overlay on for this game in Steam, restart the game and host again.", 4); L_gap(L, 4); }
+                else { L_wrap(L, 1, UC_MUTED, "Friends you invite join by accepting the Steam invite. No password, no port forwarding.", 2); L_gap(L, 4); }
+            }
+            if (hosting && !st_host && s->state != ZS_STARTING_HOST) {
                 L_text(L, 1, UC_MUTED, "Password");
                 int sb = L_tw(L, 1, "SHOW") + SC(24), cb = L_tw(L, 1, "COPY") + SC(24), fw = L->cw - sb - cb - SC(16), fy = L->cy; UiField kf; memset(&kf, 0, sizeof kf); kf.mode = 1; kf.max = KEY_MAX_UI;
                 uf_set(&kf, u->host_key); kf.cur = 0; L_field(L, 0, L->cx, fy, fw, &kf, 1, u->show_k);     // display only: id 0 = not a widget
@@ -516,6 +532,8 @@ static void ui_activate(Ui *u, int id, int64_t now) {
     case W_DOJOIN: u->msg[0] = 0; u->addr_touched = 1; ui_act(u, UA_JOIN, 0); break;
     case W_START: u->msg[0] = 0; ui_act(u, UA_HOST, 1); break;      // the panel always hosts for other PCs (a window on the same PC joins 127.0.0.1)
     case W_CANCEL: ui_act(u, UA_CANCEL, 0); break;
+    case W_HOSTSTEAM: u->msg[0] = 0; ui_act(u, UA_HOST_STEAM, 0); break;
+    case W_INVITE: ui_act(u, UA_STEAM_INVITE, 0); break;
     case W_LEAVE: case W_STOP: ui_act(u, UA_LEAVE, 0); break;
     case W_COPYKEY: ui_act(u, UA_COPY_KEY, 0); break;
     default: break;

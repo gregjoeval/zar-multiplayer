@@ -14,6 +14,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "../mod/steamobs_win.h"
+static void sw_note_game_iface(void *mm) { (void)mm; }     // stage 24: defined by steamnet_win.h in the DLL; not needed here (g_sn.enabled stays 0: every wrapper behaves exactly as before)
 #include "../mod/iat.h"
 
 static int fails, nchecks;
@@ -37,12 +38,16 @@ static void *g_slotp[SO_NS];                     // patched slots (the "game's" 
 static uint8_t tl_apires_snapshot[16];
 #define SLOTCALL(T, i) ((T)(*(void **)g_slotp[i]))
 
+static int n_free_calls;
 static int32_t f_init(void *e) { rec.called++; rec.p[0] = e; if (tl_set_err) SetLastError(tl_set_err); return (int32_t)mix((uint64_t)(uintptr_t)e, 1, 0); }
 static void f_mdinit(void) { rec.called++; }
 static void f_runframe(int32_t pipe) { rec.called++; rec.v[0] = (uint64_t)(uint32_t)pipe; }
-static void f_freelast(int32_t pipe) { rec.called++; rec.v[0] = (uint64_t)(uint32_t)pipe; }
+static void f_freelast(int32_t pipe) { rec.called++; n_free_calls++; rec.v[0] = (uint64_t)(uint32_t)pipe; }
+static struct { int32_t id, cub; uint8_t *param; } tl_q[8]; static int tl_qn, tl_qr;      // stage 24: a queue of callbacks for the Steam-mode wrapper test
 static uint8_t f_getnext(int32_t pipe, void *msg) {
-    rec.called++; rec.v[0] = (uint64_t)(uint32_t)pipe; rec.p[0] = msg; if (!tl_cb) return 0;
+    rec.called++; rec.v[0] = (uint64_t)(uint32_t)pipe; rec.p[0] = msg;
+    if (tl_qr < tl_qn) { uint8_t *m = (uint8_t *)msg; memset(m, 0, 24); memcpy(m + 0, &(int32_t){ 77 }, 4); memcpy(m + 4, &tl_q[tl_qr].id, 4); memcpy(m + 8, &tl_q[tl_qr].param, 8); memcpy(m + 16, &tl_q[tl_qr].cub, 4); tl_qr++; return 1; }
+    if (!tl_cb) return 0;
     uint8_t *m = (uint8_t *)msg; memset(m, 0, 24); memcpy(m + 0, &(int32_t){ 77 }, 4); memcpy(m + 4, &tl_cb_id, 4); memcpy(m + 8, &tl_cb_param, 8); memcpy(m + 16, &tl_cb_cub, 4); return 1;
 }
 static uint8_t f_apires(int32_t pipe, uint64_t call, void *cb, int32_t cub, int32_t exp, uint8_t *failed) {
@@ -296,7 +301,43 @@ static int guard_install(Img *im) {        // the production lookup + patch of l
     if (!sl || *sl != (void *)f_upload) return 0;
     void *old; if (!iat_patch(sl, (void *)lb_guard, &old)) return 0; lb_old = (uint64_t (*)(void *, uint64_t, int, int32_t, const int32_t *, int))old; return 1;
 }
-static void h9_chain(void) {
+// ------------------------------------------------------------------ H10 (stage 24): the Steam-mode layer inside the SAME wrappers: callbacks of the mod's lobby are freed and never returned, others pass unchanged and in order,
+// an injected (held) invite is returned and its FreeLastCallback is NOT forwarded, the game's CloseSessionWithUser on a tunnel peer is blocked. With g_sn.enabled = 0 every other test above ran against the unchanged behaviour.
+static uint64_t t_self(void *u) { (void)u; return S_ME; }
+static int t_nmem(void *u, uint64_t l) { (void)u; (void)l; return 2; }
+static uint64_t t_member(void *u, uint64_t l, int i) { (void)u; (void)l; return i == 0 ? S_ME : S_FR; }
+static int t_getdata(void *u, uint64_t l, const char *k, char *o, int cap) { (void)u; (void)l; (void)k; if (cap > 3) { strcpy(o, "21"); return 2; } return 0; }
+static int t_accept(void *u, uint64_t p) { (void)u; (void)p; return 1; }
+static size_t t_peek(void *u, void *d, const void *s, size_t n) { (void)u; return so_peek(d, s, n); }
+static void h10_steam_mode(Img *im) {
+    (void)im; SnSteam st; memset(&st, 0, sizeof st); st.self_id = t_self; st.num_members = t_nmem; st.member_by_index = t_member; st.get_lobby_data = t_getdata; st.accept = t_accept; st.peek = t_peek;
+    SnSock sk; memset(&sk, 0, sizeof sk); sn_init(&g_sn, &st, &sk, NULL, NULL, NULL, NULL, NULL); g_sn.enabled = 1; g_sn.self = S_ME; g_sn.mode = SNM_HOST; g_sn.st = SNST_H_OPEN; g_sn.lobby = S_LOB;
+    g_sn.peer[0].state = SP_READY; g_sn.peer[0].id = S_FR; g_sn.peer[0].next_sid = 1;
+    uint8_t chat[32]; memset(chat, 0, sizeof chat); memcpy(chat, &S_LOB, 8); memcpy(chat + 8, &S_FR2, 8); memcpy(chat + 16, &S_FR2, 8); *(uint32_t *)(chat + 24) = 1;      // LobbyChatUpdate: a member of OUR lobby entered
+    uint8_t other[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 }; uint8_t foreign_lobby[32]; memset(foreign_lobby, 0, 32); uint64_t fl = 0x0186000000009999ull; memcpy(foreign_lobby, &fl, 8); memcpy(foreign_lobby + 8, &S_FR2, 8); memcpy(foreign_lobby + 16, &S_FR2, 8); *(uint32_t *)(foreign_lobby + 24) = 2;
+    uint8_t *pc = (uint8_t *)ro_page(chat, 32), *po = (uint8_t *)ro_page(other, 16), *pf = (uint8_t *)ro_page(foreign_lobby, 32);
+    // queue: foreign 1281, OUR 506, foreign 506 (another lobby), OUR 506, foreign 336
+    tl_qn = 5; tl_qr = 0; tl_q[0].id = 1281; tl_q[0].cub = 16; tl_q[0].param = po; tl_q[1].id = 506; tl_q[1].cub = 32; tl_q[1].param = pc; tl_q[2].id = 506; tl_q[2].cub = 32; tl_q[2].param = pf; tl_q[3].id = 506; tl_q[3].cub = 32; tl_q[3].param = pc; tl_q[4].id = 336; tl_q[4].cub = 16; tl_q[4].param = po;
+    int32_t seen[8]; int ns = 0; uint8_t msg[24]; n_free_calls = 0; tl_cb = 0;
+    for (int guard = 0; guard < 20; guard++) { memset(msg, 0, sizeof msg); uint8_t r = SLOTCALL(uint8_t (*)(int32_t, void *), SOS_GETNEXT)(9, msg); if (!r) break; seen[ns++] = *(int32_t *)(msg + 4); CHECK(*(uint8_t **)(msg + 8) != NULL, "a returned callback keeps its parameter pointer"); SLOTCALL(void (*)(int32_t), SOS_FREELAST)(9); }
+    CHECK(ns == 3 && seen[0] == 1281 && seen[1] == 506 && seen[2] == 336, "H10 the game sees only the foreign callbacks, unchanged and in order (%d: %d %d %d)", ns, ns > 0 ? seen[0] : 0, ns > 1 ? seen[1] : 0, ns > 2 ? seen[2] : 0);
+    CHECK(n_free_calls == 5, "H10 every callback was freed exactly once at Steam's side: 2 by the wrapper (the mod's), 3 by the game (%d)", n_free_calls);
+    CHECK(g_sn.n_cb_consumed == 2 && g_sn.n_cb_passed == 3, "H10 consumed 2, passed 3 (%llu / %llu)", (unsigned long long)g_sn.n_cb_consumed, (unsigned long long)g_sn.n_cb_passed);
+    // an injected callback: returned once, its FreeLastCallback is swallowed
+    SnInv iv; memset(&iv, 0, sizeof iv); iv.lobby = fl; iv.friend_ = S_FR2; iv.user = 5; sn_inj_push(&g_sn, &iv); tl_qn = tl_qr = 0; n_free_calls = 0;
+    memset(msg, 0, sizeof msg); uint8_t r = SLOTCALL(uint8_t (*)(int32_t, void *), SOS_GETNEXT)(9, msg);
+    CHECK(r == 1 && *(int32_t *)(msg + 4) == 333 && *(int32_t *)(msg + 16) == 16 && *(int32_t *)msg == 5, "H10 the held invite is handed to the game as callback 333 (16 bytes, original user)");
+    { uint64_t a = 0, b = 0; const uint8_t *pp = *(uint8_t **)(msg + 8); memcpy(&a, pp, 8); memcpy(&b, pp + 8, 8); CHECK(a == fl && b == S_FR2, "H10 ...with the original lobby and friend"); }
+    SLOTCALL(void (*)(int32_t), SOS_FREELAST)(9); CHECK(n_free_calls == 0 && g_sn.inj_n == 0 && !g_sn.inj_active, "H10 the game's FreeLastCallback for it is NOT forwarded to Steam (%d)", n_free_calls);
+    r = SLOTCALL(uint8_t (*)(int32_t, void *), SOS_GETNEXT)(9, msg); CHECK(r == 0, "H10 nothing left afterwards");
+    // the game's CloseSessionWithUser: blocked for a tunnel peer, forwarded for anybody else
+    uint8_t idb[136]; mkident(idb, S_FR); const void *idr = ro_page(idb, 136); memset(&rec, 0, sizeof rec);
+    uint8_t cr = SLOTCALL(uint8_t (*)(void *, const void *), SOS_CLOSE)((void *)0x1000, idr); CHECK(cr == 1 && rec.called == 0, "H10 CloseSessionWithUser on a tunnel peer is blocked (original not called)");
+    mkident(idb, S_FR2); idr = ro_page(idb, 136); memset(&rec, 0, sizeof rec); cr = SLOTCALL(uint8_t (*)(void *, const void *), SOS_CLOSE)((void *)0x1000, idr); CHECK(rec.called == 1 && rec.p[1] == idr, "H10 CloseSessionWithUser on anybody else is forwarded unchanged");
+    // disabled again: the same wrappers behave exactly as before (a callback 506 of our lobby now reaches the game)
+    g_sn.enabled = 0; tl_q[0].id = 506; tl_q[0].cub = 32; tl_q[0].param = pc; tl_qn = 1; tl_qr = 0; memset(msg, 0, sizeof msg); r = SLOTCALL(uint8_t (*)(int32_t, void *), SOS_GETNEXT)(9, msg); CHECK(r == 1 && *(int32_t *)(msg + 4) == 506, "H10 with the Steam mode off nothing is consumed");
+    tl_qn = tl_qr = 0;
+}static void h9_chain(void) {
     // static facts about the production tables
     for (int i = 0; i < SO_NS; i++) { CHECK(strcmp(SO_SLOTS[i].name, "SteamAPI_ISteamUserStats_UploadLeaderboardScore") != 0, "H9 observer slot %d is not the leaderboard slot", i);
         CHECK(SO_SLOTS[i].rva != GA_IMP_UploadLeaderboardScore && SO_SLOTS[i].rva != GA_IMP_GetCommandLineA && SO_SLOTS[i].rva != GA_IMP_GetCommandLineW, "H9 observer slot %d (rva 0x%x) is disjoint from the leaderboard / GetCommandLine slots", i, (unsigned)SO_SLOTS[i].rva); }
@@ -339,6 +380,7 @@ int main(void) {
     fprintf(stderr, "[h6_reentry_threads]\n"); h6_reentry_threads();
     fprintf(stderr, "[h7_off]\n"); h7_off();
     fprintf(stderr, "[h8_privacy]\n"); h8_privacy();
+    fprintf(stderr, "[h10_steam_mode]\n"); h10_steam_mode(&im);
     fprintf(stderr, "[h9_chain]\n"); h9_chain();
     // the synthetic table of the production wrapper list is complete: every slot has a distinct wrapper
     for (int i = 0; i < SO_NS; i++) for (int j = i + 1; j < SO_NS; j++) CHECK(SO_WRAP[i] != SO_WRAP[j], "wrappers %d and %d distinct", i, j);
