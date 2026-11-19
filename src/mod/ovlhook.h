@@ -64,12 +64,10 @@ static DWORD WINAPI ovl_fallback_thread(LPVOID unused) {
         int mods_ok = ((GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0) == need_c && ((GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0) == need_s && !(GetAsyncKeyState(VK_MENU) & 0x8000);
         if (down && mods_ok && !was) {
             wchar_t msg[1400]; wchar_t why[200]; MultiByteToWideChar(CP_UTF8, 0, g_ovl.why, -1, why, 200);
-            swprintf(msg, 1400, L"The in-game co-op panel is not available in this session.\n(Reason: %ls)\n\n"
-                     L"You can still play co-op without it:\n\n"
-                     L"TO HOST: open the folder  mods\\zar-coop  inside the game folder and double-click \"Host a session.cmd\". It prepares a zip file for your friends and the settings for you (README.txt, section HOSTING THE OLD WAY).\n\n"
-                     L"TO JOIN: ask the host for the guest zip, drag everything in it into the game folder and start the game.\n\n"
-                     L"The settings file is mods\\zar-coop\\zar.ini (role = host or guest, host = address, key = password). More: mods\\zar-coop\\README.txt", why);
-            MessageBoxW(NULL, msg, L"Zombies Aren't Real - co-op panel not available", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+            swprintf(msg, 1400, L"The in-game multiplayer panel is not available in this session.\n(Reason: %ls)\n\n"
+                     L"The game itself is not affected, and neither is any other part of the mod.\n\n"
+                     L"The settings file is mods\\zar-multiplayer\\zar.ini (to switch the mod off: role = off, or create an empty file named DISABLED in the folder mods\\zar-multiplayer). More: mods\\zar-multiplayer\\README.txt", why);
+            MessageBoxW(NULL, msg, L"Zombies Aren't Real - multiplayer panel not available", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
         }
         was = down && mods_ok;
     }
@@ -83,7 +81,7 @@ static void ovl_start_fallback(void) {
 static void ovl_fault(const char *why) {
     if (InterlockedExchange(&g_ovl.state, OS_FAILED) == OS_FAILED) return;
     snprintf(g_ovl.why, sizeof g_ovl.why, "%s", why);
-    ovl_logf("DISABLED for this session: %s. The game itself is unaffected; the co-op API (zar.ini / debug pipe) still works. The hotkey now opens a message box that explains the ini / guest-zip route.", why);
+    ovl_logf("DISABLED for this session: %s. The game itself is unaffected; the multiplayer API (zar.ini / debug pipe) still works. The hotkey now opens a message box that explains this.", why);
     g_ovl.ui.open = 0; ovl_start_fallback();
 }
 
@@ -337,10 +335,10 @@ static void ovl_pump(void) { if (!g_ovl.state) return; __try { ovl_pump_body(); 
 // ---------------------------------------------------------------- start-up (init thread of role menu, after the main-thread hook is installed and MH_Initialize succeeded)
 static void ovl_setup(void) {
     char e[32]; memset(&g_ovl, 0, sizeof g_ovl); InitializeCriticalSection(&g_ovl.cs); InterlockedExchange(&g_ovl_cs_ready, 1);
-    ui_init(&g_ovl.ui, "19.0"); int k = 0, m = 0; const char *hk = g_cfg.menu_key[0] ? g_cfg.menu_key : "ctrl+shift+o";
+    ui_init(&g_ovl.ui, "20.0"); int k = 0, m = 0; const char *hk = g_cfg.menu_key[0] ? g_cfg.menu_key : "ctrl+shift+o";
     if (!ui_hotkey_parse(hk, &k, &m)) { ovl_logf("menu_key \"%s\" is not usable (examples: Ctrl+Shift+O, F9, Insert, off): using Ctrl+Shift+O", hk); ui_hotkey_parse("ctrl+shift+o", &k, &m); }
     g_ovl.ui.hotkey = k; g_ovl.ui.hotmods = m;
-    if (!g_cfg.overlay) { ovl_logf("overlay = 0 (%s): the in-game panel is OFF: no event hook, no Present hook, nothing is drawn; the co-op API still works (debug pipe / future callers)", g_cfg.src[20]); return; }
+    if (!g_cfg.overlay) { ovl_logf("overlay = 0 (%s): the in-game panel is OFF: no event hook, no Present hook, nothing is drawn; the multiplayer API still works (debug pipe / future callers)", g_cfg.src[20]); return; }
     char ff[32] = ""; env_get("ZAR_FORCE_OVERLAY_FAIL", ff, sizeof ff);          // development switch (environment only): "verify" = pretend the code verification failed, "shader" = pretend the shaders do not compile
     g_ovl.force_fail = !strcmp(ff, "shader");
     char why[240];

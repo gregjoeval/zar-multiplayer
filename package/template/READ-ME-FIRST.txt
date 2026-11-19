@@ -1,0 +1,29 @@
+ZOMBIES AREN'T REAL - MULTIPLAYER MOD (version @@MODVER@@) - READ ME FIRST
+=================================================================
+This is an unofficial fan mod. You put two things into the game folder:
+  dbghelp.dll        a tiny loader (the game loads a file with this name at start-up)
+  mods\zar-multiplayer\     the mod, its settings (zar.ini), its documents and its source code
+
+TO PLAY
+  1. Start the game from Steam.
+  2. On the start menu a button called  MULTIPLAYER MOD  appears in the top-left corner
+     of the window (or press Ctrl+Shift+O).
+  3. Click HOST A GAME to start a session, or JOIN A GAME and type in the host's
+     address and password. You do not have to edit any file.
+
+If you HOST for friends on the internet: forward ONE TCP port, 27015, on your
+router to your PC. Nothing else is needed.
+
+The mod also writes a log of what the game and Steam do when you play through the
+game's own "Invite Friend" (mods\zar-multiplayer\logs\zar-steam-observe-<number>.log).
+It contains no Steam IDs and no names. Set steamlog = 0 in zar.ini to stop it.
+
+SWITCH IT OFF  (the game then behaves as if the mod were not there)
+  - open mods\zar-multiplayer\zar.ini and change the first line to   role = off
+    or create an empty file named   DISABLED   in the folder mods\zar-multiplayer
+REMOVE IT
+  - double-click mods\zar-multiplayer\Remove.cmd, then delete the folder mods\zar-multiplayer.
+
+More: mods\zar-multiplayer\README.txt (plain language), WHAT-IT-DOES.txt (technical).
+If Windows asked to replace a dbghelp.dll and you said yes by accident: tell the
+person who gave you this.

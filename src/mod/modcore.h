@@ -1,4 +1,4 @@
-// modcore.h (stage 9) - pure (no Windows API) helpers of zar-coop.dll, unit-tested offline (test\tests_s9.inc):
+// modcore.h (stage 9) - pure (no Windows API) helpers of zar-multiplayer.dll, unit-tested offline (test\tests_s9.inc):
 //   * settings: zar.ini parsing + environment overrides + defaults (role off unless the file says otherwise)
 //   * synthesis of the game's --coop-host / --coop-join arguments from the settings
 //   * what goes into the log file (verbose per-packet traffic only with debug = 1) and log-file rotation planning
@@ -20,7 +20,7 @@ enum { ROLE_PASSIVE = 0, ROLE_HOST = 1, ROLE_GUEST = 2, ROLE_OFF = 3, ROLE_STEAM
 typedef struct {
     char role[16], host[128], bind[64], label[64], key[KEY_MAX + 1], logdir_s[520], last_host[128];
     int solo_fallback, role_id, role_known, legacy_ports, game_port, pool3, strict, plan3, barfix, no_merge, debug, link, cursors, cursor_selftest, messages;   // link: 0 = auto (host assigns), 1 / 2 = forced (development)
-    int overlay; char menu_key[32];                   // stage 19: the in-game panel (role menu): overlay on/off, hotkey text
+    int overlay, steamlog; char menu_key[32];                   // stage 19: the in-game panel (role menu): overlay on/off, hotkey text
     int bind_loopback; unsigned long bind_addr;       // network order (set by the Windows glue)
     wchar_t logdir[260]; char logdir8[780];
     char join_host[128]; int join_port;              // --coop-join <addr>:<port> given by the player on the command line, if any
@@ -67,6 +67,7 @@ static int role_parse(const char *s, int *known) {      // unknown text = off (n
     if (!_stricmp(s, "steam-observe") || !_stricmp(s, "steam_observe")) return ROLE_STEAM_OBSERVE;
     *known = 0; return ROLE_OFF;
 }
+static int steamlog_active(const Cfg *c) { return c->role_id == ROLE_MENU && c->steamlog; }      // the observer runs inside role = menu only (role steam-observe always runs it; every other role never)
 static int flag_on(const char *b, int def_on) { return def_on ? b[0] != '0' : b[0] == '1'; }
 // Fills c from the ini text (may be NULL) and the environment. Defaults: role off; with role host/guest pool3, plan3 and barfix are ON, debug OFF.
 // Keys / environment: role ZAR_ROLE, host ZAR_HOST, bind ZAR_BIND, game_port ZAR_GAME_PORT (the ONE port of a session since mod 19.0; data_port / control_port are ignored: legacy_ports tells the caller to log it), label ZAR_LABEL, key ZAR_KEY,
@@ -96,8 +97,9 @@ static void modcfg_load(Cfg *c, const char *ini, EnvFn envf, const char *cmdline
     mc_str(c, envf, ini, 17, "ZAR_SOLO_FALLBACK", "solo_fallback", "1", b, sizeof b); c->solo_fallback = flag_on(b, 1);     // stage 14: guest only - if the host's control port does not answer at start, the game starts solo (no --coop-join)
     mc_str(c, envf, ini, 18, "ZAR_MESSAGES", "messages", "1", b, sizeof b); c->messages = flag_on(b, 1);     // stage 16: join / leave / failure notices and the roster in the status lines, through the game's own message system (needs role host/guest)
     mc_str(c, envf, ini, 19, "ZAR_LAST_HOST", "last_host", "", c->last_host, sizeof c->last_host);     // stage 18 (role menu): the join address used last (remembered by the menu to prefill the panel)
-    mc_str(c, envf, ini, 20, "ZAR_OVERLAY", "overlay", "1", b, sizeof b); c->overlay = flag_on(b, 1);          // stage 19: the in-game co-op panel (role menu only); 0 = no hook, nothing drawn
+    mc_str(c, envf, ini, 20, "ZAR_OVERLAY", "overlay", "1", b, sizeof b); c->overlay = flag_on(b, 1);          // stage 19: the in-game multiplayer panel (role menu only); 0 = no hook, nothing drawn
     mc_str(c, envf, ini, 21, "ZAR_MENU_KEY", "menu_key", "ctrl+shift+o", c->menu_key, sizeof c->menu_key);      // stage 19: hotkey that opens / closes the panel (examples: Ctrl+Shift+O, F9, Insert, off)
+    mc_str(c, envf, ini, 22, "ZAR_STEAMLOG", "steamlog", c->role_id == ROLE_MENU ? "1" : "0", b, sizeof b); c->steamlog = flag_on(b, c->role_id == ROLE_MENU);   // stage 23 (mod 20.0): Steam logging wrappers (steamobs_win.h) inside the normal mode; default ON with role menu, OFF otherwise
     c->cursor_selftest = envf && envf("ZAR_CURSOR_SELFTEST", b, sizeof b) && b[0] == '1';                  // development only (environment only, never read from the ini): synthetic cursors through the private path
 }
 
@@ -142,7 +144,7 @@ static int has_prefix_any(const char *m, const char *const *w) { for (; *w; w++)
 static int log_class(const char *m) {
     static const char *const kw[] = { "MISMATCH", "VIOLATION", "EXCEPTION", "WARN", "FAIL", "REFUSED", "refused", "DISABLED", "disabled", "NOT active", "NOT installed", "NOT SENT",
         "FALLBACK", "cannot", "error", "dropped", "STALL", "rejected", "LEADERBOARD", "SKIPPED", "NOT queued", "desync", "bypassed", "lost", NULL };
-    static const char *const pre[] = { "SESSION", "ROSTER", "SUMMARY", "CONFIG", "role=", "zarhook", "ARGS", "SLOT", "LOG ", "POOL3 enabled", "POOL3 INIT", "POOL3 runtime", "POOL3 strict", "POOL3 CTL", "POOL3 swap self-test",
+    static const char *const pre[] = { "SESSION", "STEAMLOG", "ROSTER", "SUMMARY", "CONFIG", "role=", "zarhook", "ARGS", "SLOT", "LOG ", "POOL3 enabled", "POOL3 INIT", "POOL3 runtime", "POOL3 strict", "POOL3 CTL", "POOL3 swap self-test",
         "POOL3 hooks", "CURSORS", "POOL3 HASH", "PLAN3 flag", "PLAN3 loadouts", "PLAN3 G2 loadout at Start", "PLAN3 P_g2", "PLAN3: planning paths", "PLAN3 LOADOUT frame NOT", "RX path", "TX path", "RELAY: S1",
         "DLL data listener", "DLL control listener", "DLL public listener", "FRONT", "relay worker", "hook ", "MH_", "host:", "control channel", "GRX: game socket", "GRX: join preamble", "GRX: connection closed", "window label", "NAME ", "cmdline", "image base",
         "BAR ", "G1 relay", "G2 relay", "G3 relay", "G4 relay", "G5 relay", "G6 relay", "G7 relay", "guest:", "lockstep_", "link_send", "scan:", "multi", "MENU_OFF_FIXUP", "REACH", "SOLO", "VERSION", "DEBUG:", "MSG", "LAT ", "API", "MENU", "OVL", "MT ", "MT:", "SETTINGS", "TESTCTL", "RT ", NULL };

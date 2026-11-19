@@ -65,11 +65,11 @@ static const char *ap_fail_text(int f) {
     case ZF_REJECTED: return "The host's game closed the connection at once (most likely a different game version).";
     case ZF_TIMEOUT: return "The host did not complete the connection in time.";
     case ZF_WRONG_STATE: return "Not possible in the current state.";
-    case ZF_NOT_MENU: return "The co-op menu is not active (role = menu is not set in zar.ini).";
+    case ZF_NOT_MENU: return "The multiplayer menu is not active (role = menu is not set in zar.ini).";
     case ZF_INTERNAL: return "The mod could not set itself up (see its log).";
     case ZF_INCOMPATIBLE: return "Not a compatible host (older mod version?): whatever answers on that port does not speak this mod's protocol. The host and every guest need the same mod version (19).";
     case ZF_HOST_VERSION: return "The host uses a different mod version. The host and every guest need the same mod version (19).";
-    case ZF_ENDED_IN_GAME: return "The co-op session ended: the game itself ends it when its own partner (the first guest) leaves, or when it is ended from the game's own menu. Host again to continue.";
+    case ZF_ENDED_IN_GAME: return "The multiplayer session ended: the game itself ends it when its own partner (the first guest) leaves, or when it is ended from the game's own menu. Host again to continue.";
     default: return "";
     }
 }

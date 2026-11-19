@@ -1,4 +1,4 @@
-// ui.h (stage 21, mod 19.0) - the PURE model of the in-game co-op panel: layout, hit testing, focus, one-line text fields, view selection from a ZarSnapshot, the draw list.
+// ui.h (stage 21, mod 19.0) - the PURE model of the in-game multiplayer panel: layout, hit testing, focus, one-line text fields, view selection from a ZarSnapshot, the draw list.
 // No Windows API, no D3D, no game memory: the renderer (ovlgfx.h) turns the draw list (rectangles + text runs) into quads, the glue (ovlhook.h) feeds events and performs the actions
 // (API calls, clipboard) that this model only RECORDS. Unit-tested offline (test\tests_s19.inc); the render harness (test\ovl-harness.c) draws every view of it through the real renderer.
 //
@@ -278,7 +278,7 @@ static const char *ui_fail_text(int f) {          // plain words for the player
     case ZF_UNREACHABLE: return "Could not reach the host. Check the address, that the host has started hosting, and that the host's PC allows the connection (firewall / router).";
     case ZF_WRONG_KEY: return "Wrong password. Ask the host to read it out or send it again.";
     case ZF_FULL: return "The host's game is full (8 players).";
-    case ZF_VERSION: return "This game version is not the one the mod was built for: the co-op mod is switched off.";
+    case ZF_VERSION: return "This game version is not the one the mod was built for: the multiplayer mod is switched off.";
     case ZF_HOST_GONE: return "The host left or the connection was lost.";
     case ZF_CANCELLED: return "";
     case ZF_BUSY: return "The host is letting another player in. Try again in a few seconds.";
@@ -291,7 +291,7 @@ static const char *ui_fail_text(int f) {          // plain words for the player
     case ZF_REJECTED: return "The host's game refused the connection (probably a different game version).";
     case ZF_TIMEOUT: return "The host did not answer in time. Try again.";
     case ZF_WRONG_STATE: return "That is not possible right now.";
-    case ZF_NOT_MENU: return "The co-op panel is not active.";
+    case ZF_NOT_MENU: return "The multiplayer panel is not active.";
     case ZF_INTERNAL: return "The mod could not set itself up. See its log file.";
     case ZF_INCOMPATIBLE: return "Not a compatible host (older mod version?). The host and every guest need mod version 19.";
     case ZF_HOST_VERSION: return "The host uses a different mod version. The host and every guest need mod version 19.";
@@ -301,7 +301,7 @@ static const char *ui_fail_text(int f) {          // plain words for the player
 }
 // why Host / Join are not available right now ("" = they are)
 static const char *ui_block_reason(const ZarSnapshot *s) {
-    if (!s->ready) return "The co-op mod is not active in this game build.";
+    if (!s->ready) return "The multiplayer mod is not active in this game build.";
     if (s->screen_mode != 0 && s->screen_mode != 4) return "Host and Join only work on the start menu or the globe. Finish or leave the battle first.";
     if (s->game_phase > 0 && s->state != ZS_IDLE && s->state != ZS_FAILED) return "";
     if (s->game_phase > 0) return "The game is already in a co-op session of its own. Leave it in the game first.";
@@ -368,16 +368,16 @@ static void ui_build(Ui *u, const ZarSnapshot *s, const UiMetrics *m, int fbw, i
     if (!u->open && ui_launcher_ok(s)) {
         char b[48]; uint32_t dot = UC_OFF_B; const char *st = NULL;
         switch (s->state) {
-        case ZS_HOSTING_WAIT: case ZS_STARTING_HOST: snprintf(b, sizeof b, "CO-OP: HOSTING"); dot = UC_GREEN_B; break;
-        case ZS_HOSTING: snprintf(b, sizeof b, "CO-OP: HOSTING %d", s->players); dot = UC_GREEN_B; break;
-        case ZS_CONNECTING: snprintf(b, sizeof b, "CO-OP: JOINING%s", ui_dots(now)); dot = UC_WARN; break;
-        case ZS_JOINED: snprintf(b, sizeof b, "CO-OP: JOINED %d", s->players); dot = UC_GREEN_B; break;
-        case ZS_FAILED: snprintf(b, sizeof b, "CO-OP MOD !"); dot = UC_ERR; break;
-        default: snprintf(b, sizeof b, "CO-OP MOD"); break;
+        case ZS_HOSTING_WAIT: case ZS_STARTING_HOST: snprintf(b, sizeof b, "MULTIPLAYER: HOSTING"); dot = UC_GREEN_B; break;
+        case ZS_HOSTING: snprintf(b, sizeof b, "MULTIPLAYER: HOSTING %d", s->players); dot = UC_GREEN_B; break;
+        case ZS_CONNECTING: snprintf(b, sizeof b, "MULTIPLAYER: JOINING%s", ui_dots(now)); dot = UC_WARN; break;
+        case ZS_JOINED: snprintf(b, sizeof b, "MULTIPLAYER: JOINED %d", s->players); dot = UC_GREEN_B; break;
+        case ZS_FAILED: snprintf(b, sizeof b, "MULTIPLAYER MOD !"); dot = UC_ERR; break;
+        default: snprintf(b, sizeof b, "MULTIPLAYER MOD"); break;
         }
         (void)st;
         int lh = L_lh(L, 0), tw = L_tw(L, 0, b), w = tw + SC(38), h = lh + SC(14);
-        if (s->state == ZS_CONNECTING) w = L_tw(L, 0, "CO-OP: JOINING...") + SC(38);
+        if (s->state == ZS_CONNECTING) w = L_tw(L, 0, "MULTIPLAYER: JOINING...") + SC(38);
         u->lx = margin; u->ly = margin; u->lw = w; u->lh = h; u->launcher_visible = 1;
         ui_addw(u, W_LAUNCH, WK_BTN, u->lx, u->ly, w, h, 1);
         uint32_t f = u->pressed == W_LAUNCH && u->hover == W_LAUNCH ? 0xFF1B2D4Bu : u->hover == W_LAUNCH ? 0xFF3A5E94u : 0xE02C4A78u;
@@ -402,19 +402,19 @@ static void ui_build(Ui *u, const ZarSnapshot *s, const UiMetrics *m, int fbw, i
         if (pass == 1) { u->px = px; u->py = py; u->pw = pw; u->ph = ph; d_rect(dd, px, py, pw, ph, UC_PANEL); d_frame(dd, px, py, pw, ph, ui_imax(1, SC(1)), UC_BORDER); }
         L->pad = SC(18); L->cx = px + L->pad; L->cw = pw - 2 * L->pad; L->cy = py + SC(14); L->bottom = py + ph - SC(10);
         // title bar
-        { int lh = L_lh(L, 2); d_text(dd, 2, L->cx, L->cy, UC_TEXT, "CO-OP");
+        { int lh = L_lh(L, 2); d_text(dd, 2, L->cx, L->cy, UC_TEXT, "MULTIPLAYER");
           char hk[40], t[80]; ui_hotkey_name(u, hk, sizeof hk); if (u->hotkey) snprintf(t, sizeof t, "mod %s   [%s]", u->version ? u->version : "", hk); else snprintf(t, sizeof t, "mod %s", u->version ? u->version : "");
-          d_text(dd, 1, L->cx + L_tw(L, 2, "CO-OP") + SC(12), L->cy + lh - L_lh(L, 1) - SC(2), UC_MUTED, t);
+          d_text(dd, 1, L->cx + L_tw(L, 2, "MULTIPLAYER") + SC(12), L->cy + lh - L_lh(L, 1) - SC(2), UC_MUTED, t);
           int cb = lh + SC(4); L_button(L, W_CLOSE, L->cx + L->cw - cb, L->cy - SC(2), cb, cb, "X", UC_OFF, UC_OFF_B, 1, 0);
           L->cy += lh + SC(10); d_rect(dd, L->cx, L->cy - SC(5), L->cw, ui_imax(1, SC(1)), UC_BORDER); }
         int bw = L->cw, bh = L_lh(L, 0) + SC(16);
         switch (u->view) {
-        case V_INACTIVE: L_wrap(L, 0, UC_WARN, s->err[0] ? s->err : "The co-op mod is not active.", 4); L_gap(L, 6);
-            L_wrap(L, 1, UC_MUTED, "Check that mods\\zar-coop\\zar.ini contains the line: role = menu. See README.txt.", 3); break;
+        case V_INACTIVE: L_wrap(L, 0, UC_WARN, s->err[0] ? s->err : "The multiplayer mod is not active.", 4); L_gap(L, 6);
+            L_wrap(L, 1, UC_MUTED, "Check that mods\\zar-multiplayer\\zar.ini contains the line: role = menu. See README.txt.", 3); break;
         case V_HOME: {
             const char *why = ui_block_reason(s); int ok = !why[0];
             if (s->state == ZS_FAILED && s->fail != ZF_CANCELLED) { L_wrap(L, 0, UC_ERR, ui_fail_text(s->fail), 4); L_gap(L, 4); }
-            else if (s->state == ZS_IDLE || s->state == ZS_FAILED) { L_text(L, 0, UC_MUTED, "You are not in a co-op session."); L_gap(L, 4); }
+            else if (s->state == ZS_IDLE || s->state == ZS_FAILED) { L_text(L, 0, UC_MUTED, "You are not in a multiplayer session."); L_gap(L, 4); }
             if (!ok) { L_wrap(L, 1, UC_WARN, why, 3); L_gap(L, 4); }
             int bhh = bh + SC(8);
             L_button(L, W_HOST, L->cx, L->cy, bw, bhh, "HOST A GAME", UC_GREEN, UC_GREEN_B, ok, 2); L->cy += bhh + SC(4);
@@ -477,7 +477,7 @@ static void ui_build(Ui *u, const ZarSnapshot *s, const UiMetrics *m, int fbw, i
             }
             if (u->msg[0]) L_wrap(L, 0, u->msg_col, u->msg, 2);
             if (s->players > 0) ui_players(L, s);
-            if (s->modified) { L_wrap(L, 1, UC_WARN, "This run of the game was played with a co-op session: its scores are not uploaded to the leaderboards until the game is restarted.", 3); L_gap(L, 4); }
+            if (s->modified) { L_wrap(L, 1, UC_WARN, "This run of the game was played with a multiplayer session: its scores are not uploaded to the leaderboards until the game is restarted.", 3); L_gap(L, 4); }
             L_button(L, hosting ? W_STOP : W_LEAVE, L->cx, L->cy, bw, bh, hosting ? "STOP HOSTING" : "LEAVE", UC_RED, UC_RED_B, 1, 0); L->cy += bh + SC(4);
             break; }
         default: break;

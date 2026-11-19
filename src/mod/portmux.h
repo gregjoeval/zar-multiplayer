@@ -15,7 +15,7 @@
 #define PORTMUX_H
 #include "session.h"
 
-#define DOOR_PROTO 19                   // the mod protocol number = the mod's major version
+#define DOOR_PROTO 20                   // the mod protocol number = the mod's major version. Mod 20.0 renamed the preamble tag (ZCOP -> ZMPL) together with the mod, so 20 does NOT interoperate with 19: a 19 peer is refused cleanly (see door_is_legacy)
 #define DOOR_T_CTL 1
 #define DOOR_T_DATA 2
 #define DOOR_CTL_LEN 8
@@ -23,7 +23,9 @@
 #define DOOR_ACK_LEN 8
 enum { DOOR_ACK_OK = 0, DOOR_ACK_VERSION = 1, DOOR_ACK_BUSY = 2 };
 enum { DOOR_MORE = 0, DOOR_OK = 1, DOOR_BAD = -1, DOOR_VERSION = -2 };
-static const uint8_t DOOR_MAGIC[4] = { 'Z', 'C', 'O', 'P' };
+static const uint8_t DOOR_MAGIC[4] = { 'Z', 'M', 'P', 'L' };                // mod 20.0 (the tag was renamed together with the mod); mod 19.0 and older used 'Z','C','O','P'
+static const uint8_t DOOR_MAGIC_LEGACY[4] = { 'Z', 'C', 'O', 'P' };         // the old tag: only used to recognise (and log) a peer that runs mod 19.0 or older; such a connection is closed without an answer
+static int door_is_legacy(const uint8_t *b, size_t n) { return n >= 4 && !memcmp(b, DOOR_MAGIC_LEGACY, 4); }
 
 #define DOOR_PEND_MAX 32                // unauthenticated connections held at once (preamble stage + control connections that have not yet sent a valid hello)
 #define DOOR_SRC_MAX 48                 // per-source records (failure counters); the oldest quiet one is recycled

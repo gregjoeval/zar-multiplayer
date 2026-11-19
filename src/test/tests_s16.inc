@@ -52,14 +52,14 @@ static void t_s16_host_notices(void) {
     r = s16_n(7); ntc_roster(&E, 0, &r, t += 3000);               // guest 2 joins -> 3 players
     CHECK(E.qn == 1, "guest 2 joins: one notice queued (%d)", E.qn);
     CHECK(s16_drain(&E, t, t + 500, 50, -1, 0, out, 8) == 0, "the notice waits for the player's name (settle time)");
-    int n = s16_drain(&E, t, t + 3000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "CO-OP: Dan joined - 3 players"), "join notice: '%s'", n ? out[0] : "-");
-    CHECK(!strcmp(E.sum, "CO-OP: 3 players - Carol (host), Bob, Dan"), "host's roster summary lists everybody, host first: '%s'", E.sum);
-    r = s16_n(1 | 2 | 4 | 8); ntc_roster(&E, 0, &r, t += 10000); CHECK(!strcmp(E.sum, "CO-OP: 4 players - Carol (host), Bob, Dan, Eve"), "4 players: '%s'", E.sum);
-    n = s16_drain(&E, t, t + 3000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "CO-OP: Eve joined - 4 players"), "'%s'", n ? out[0] : "-");
+    int n = s16_drain(&E, t, t + 3000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "MULTIPLAYER: Dan joined - 3 players"), "join notice: '%s'", n ? out[0] : "-");
+    CHECK(!strcmp(E.sum, "MULTIPLAYER: 3 players - Carol (host), Bob, Dan"), "host's roster summary lists everybody, host first: '%s'", E.sum);
+    r = s16_n(1 | 2 | 4 | 8); ntc_roster(&E, 0, &r, t += 10000); CHECK(!strcmp(E.sum, "MULTIPLAYER: 4 players - Carol (host), Bob, Dan, Eve"), "4 players: '%s'", E.sum);
+    n = s16_drain(&E, t, t + 3000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "MULTIPLAYER: Eve joined - 4 players"), "'%s'", n ? out[0] : "-");
     r = s16_n(1 | 2 | 8); ntc_roster(&E, 0, &r, t += 10000);                                   // guest 2 (Dan) leaves: 4 -> 3
-    n = s16_drain(&E, t, t + 3000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "CO-OP: Dan left - 3 players"), "leave notice: '%s'", n ? out[0] : "-");
+    n = s16_drain(&E, t, t + 3000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "MULTIPLAYER: Dan left - 3 players"), "leave notice: '%s'", n ? out[0] : "-");
     r = s16_n(1 | 2); ntc_roster(&E, 0, &r, t += 10000);                                       // 3 -> 2
-    n = s16_drain(&E, t, t + 3000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "CO-OP: Eve left - 2 players"), "3 -> 2 still announced (a 3+ session ended): '%s'", n ? out[0] : "-");
+    n = s16_drain(&E, t, t + 3000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "MULTIPLAYER: Eve left - 2 players"), "3 -> 2 still announced (a 3+ session ended): '%s'", n ? out[0] : "-");
     CHECK(E.sum[0] == 0, "back to a plain 2-player session: roster summary gone");
     r = s16_n(1); ntc_roster(&E, 0, &r, t += 10000); CHECK(E.qn == 0, "2 -> 1: nothing (the game says it)");
     // every text ASCII, below the limit, never the key
@@ -70,18 +70,18 @@ static void t_s16_guest_notices(void) {
     r = s16_n(1 | 2 | 4 | 8); ntc_roster(&E, 2, &r, t);                // first roster: this guest (index 2) joins a session of 4
     CHECK(E.qn == 1 && E.q[0].kind == NK_SELF, "self join: ONE notice, the other players are not announced one by one");
     CHECK(s16_drain(&E, t, t + 2000, 50, -1, 0, out, 8) == 0, "the own-join notice waits so that the game's own partner message comes first");
-    int n = s16_drain(&E, t, t + 4000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "CO-OP: joined as Guest 2 - host Carol, 4 players"), "'%s'", n ? out[0] : "-");
-    CHECK(!strcmp(E.sum, "CO-OP: 4 players - Carol (host), Bob, Dan, Eve"), "guest 2's roster summary: '%s'", E.sum);
+    int n = s16_drain(&E, t, t + 4000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "MULTIPLAYER: joined as Guest 2 - host Carol, 4 players"), "'%s'", n ? out[0] : "-");
+    CHECK(!strcmp(E.sum, "MULTIPLAYER: 4 players - Carol (host), Bob, Dan, Eve"), "guest 2's roster summary: '%s'", E.sum);
     r = s16_n(1 | 2 | 4 | 8 | 16); ntc_roster(&E, 2, &r, t += 10000);
-    n = s16_drain(&E, t, t + 3000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "CO-OP: Fay joined - 5 players"), "'%s'", n ? out[0] : "-");
+    n = s16_drain(&E, t, t + 3000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "MULTIPLAYER: Fay joined - 5 players"), "'%s'", n ? out[0] : "-");
     r = s16_n(1 | 2 | 4 | 16); ntc_roster(&E, 2, &r, t += 10000);
-    n = s16_drain(&E, t, t + 3000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "CO-OP: Eve left - 4 players"), "'%s'", n ? out[0] : "-");
+    n = s16_drain(&E, t, t + 3000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "MULTIPLAYER: Eve left - 4 players"), "'%s'", n ? out[0] : "-");
     // guest 1 in a 3-player session
     Ntc G; ntc_init(&G, ROLE_GUEST, ""); r = s16_n(1 | 2 | 4); ntc_roster(&G, 1, &r, 0); n = s16_drain(&G, 0, 4000, 50, -1, 0, out, 8);
-    CHECK(n == 1 && !strcmp(out[0], "CO-OP: joined as Guest 1 - host Carol, 3 players"), "guest 1 in a 3-player session: '%s'", n ? out[0] : "-");
+    CHECK(n == 1 && !strcmp(out[0], "MULTIPLAYER: joined as Guest 1 - host Carol, 3 players"), "guest 1 in a 3-player session: '%s'", n ? out[0] : "-");
     // host gone after a 3+ session: one notice, roster text cleared; a later re-join announces itself again
     ntc_state(&G, ST_G_JOINED, 3000); ntc_state(&G, ST_G_LEFT, 20000);
-    n = s16_drain(&G, 20000, 30000, 100, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "CO-OP: lost the host - the session has ended"), "host gone: '%s'", n ? out[0] : "-");
+    n = s16_drain(&G, 20000, 30000, 100, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "MULTIPLAYER: lost the host - the session has ended"), "host gone: '%s'", n ? out[0] : "-");
     CHECK(G.sum[0] == 0, "roster summary cleared when the host is gone");
     ntc_state(&G, ST_G_LOOKING, 31000); ntc_state(&G, ST_G_LEFT, 32000); CHECK(G.qn == 0, "no second 'host gone' without a session in between");
     r = s16_n(1 | 2 | 4); ntc_roster(&G, 1, &r, 40000); n = s16_drain(&G, 40000, 44000, 50, -1, 0, out, 8); CHECK(n == 1 && strstr(out[0], "joined as Guest 1"), "re-join announced again");
@@ -89,12 +89,12 @@ static void t_s16_guest_notices(void) {
 static void t_s16_failures(void) {
     Ntc E; ntc_init(&E, ROLE_GUEST, "pw"); char out[8][NTC_TXT]; int n;
     ntc_state(&E, ST_G_LOOKING, 0); CHECK(E.qn == 0, "looking: nothing");
-    ntc_state(&E, ST_G_SOLO, 100); n = s16_drain(&E, 100, 200, 10, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "CO-OP: host not reachable - playing solo"), "solo: '%s'", n ? out[0] : "-");
+    ntc_state(&E, ST_G_SOLO, 100); n = s16_drain(&E, 100, 200, 10, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "MULTIPLAYER: host not reachable - playing solo"), "solo: '%s'", n ? out[0] : "-");
     ntc_state(&E, ST_G_SOLO, 300); ntc_state(&E, ST_G_SOLO, 400); CHECK(E.qn == 0, "the same state polled again: no repeat (a notice per state ENTRY)");
     Ntc B; ntc_init(&B, ROLE_GUEST, "pw"); ntc_state(&B, ST_G_LOOKING, 0); ntc_state(&B, ST_G_BADKEY, 100); n = s16_drain(&B, 100, 200, 10, -1, 0, out, 8);
-    CHECK(n == 1 && !strcmp(out[0], "CO-OP: host refused - wrong password"), "bad key: '%s'", n ? out[0] : "-");
+    CHECK(n == 1 && !strcmp(out[0], "MULTIPLAYER: host refused - wrong password"), "bad key: '%s'", n ? out[0] : "-");
     Ntc F; ntc_init(&F, ROLE_GUEST, ""); ntc_state(&F, ST_G_LOOKING, 0); ntc_state(&F, ST_G_FULL, 100); n = s16_drain(&F, 100, 200, 10, -1, 0, out, 8);
-    CHECK(n == 1 && !strcmp(out[0], "CO-OP: host is full - will keep trying"), "full: '%s'", n ? out[0] : "-");
+    CHECK(n == 1 && !strcmp(out[0], "MULTIPLAYER: host is full - will keep trying"), "full: '%s'", n ? out[0] : "-");
     ntc_state(&F, ST_G_LOOKING, 20000); ntc_state(&F, ST_G_FULL, 30000); n = s16_drain(&F, 30000, 30100, 10, -1, 0, out, 8); CHECK(n == 1, "a retry that is refused again (state left and entered again) is announced again");
     // while disabled nothing is remembered: once enabled, the current failure state is announced
     Ntc D; ntc_init(&D, ROLE_GUEST, ""); D.enabled = 0; ntc_state(&D, ST_G_SOLO, 0); D.enabled = 1; ntc_state(&D, ST_G_SOLO, 10); CHECK(D.qn == 1, "state seen while disabled still produces its notice once enabled");
@@ -105,11 +105,11 @@ static void t_s16_coalesce(void) {
     r = s16_n(1 | 2); ntc_roster(&E, 0, &r, 0);
     r = s16_n(1 | 2 | 4); ntc_roster(&E, 0, &r, t); r = s16_n(1 | 2 | 4 | 8); ntc_roster(&E, 0, &r, t + 200);
     CHECK(E.qn == 1 && E.q[0].n == 2, "two joins in a burst: one queued notice");
-    n = s16_drain(&E, t, t + 5000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "CO-OP: Dan, Eve joined - 4 players"), "two names: '%s'", n ? out[0] : "-");
+    n = s16_drain(&E, t, t + 5000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "MULTIPLAYER: Dan, Eve joined - 4 players"), "two names: '%s'", n ? out[0] : "-");
     t += 20000; r = s16_n(1 | 2 | 4 | 8 | 16 | 32 | 64); ntc_roster(&E, 0, &r, t);   // three more at once
-    n = s16_drain(&E, t, t + 5000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "CO-OP: 3 players joined - 7 players"), "three or more: a count: '%s'", n ? out[0] : "-");
+    n = s16_drain(&E, t, t + 5000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "MULTIPLAYER: 3 players joined - 7 players"), "three or more: a count: '%s'", n ? out[0] : "-");
     t += 20000; r = s16_n(1 | 2); ntc_roster(&E, 0, &r, t);                              // five leave
-    n = s16_drain(&E, t, t + 5000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "CO-OP: 5 players left - 2 players"), "leave burst: '%s'", n ? out[0] : "-");
+    n = s16_drain(&E, t, t + 5000, 50, -1, 0, out, 8); CHECK(n == 1 && !strcmp(out[0], "MULTIPLAYER: 5 players left - 2 players"), "leave burst: '%s'", n ? out[0] : "-");
     // joined and left again before anything was shown: both cancel
     Ntc C; ntc_init(&C, ROLE_HOST, ""); r = s16_n(3); ntc_roster(&C, 0, &r, 0); r = s16_n(7); ntc_roster(&C, 0, &r, 100); r = s16_n(3); ntc_roster(&C, 0, &r, 400);
     CHECK(C.qn == 0, "join + leave of the same player before display cancel out (%d queued)", C.qn);
@@ -119,7 +119,7 @@ static void t_s16_coalesce(void) {
     // the name is refreshed at display time (the Hello name arrives after the slot is taken)
     Ntc N; ntc_init(&N, ROLE_HOST, ""); r = s16_n(3); ntc_roster(&N, 0, &r, 0); r = s16_ro(7, "Carol", "Bob", "Guest 2", 0, 0, 0, 0, 0); ntc_roster(&N, 0, &r, 100);
     r = s16_ro(7, "Carol", "Bob", "Zed", 0, 0, 0, 0, 0); ntc_roster(&N, 0, &r, 600); n = s16_drain(&N, 100, 4000, 50, -1, 0, out, 8);
-    CHECK(n == 1 && !strcmp(out[0], "CO-OP: Zed joined - 3 players"), "the name that arrived during the settle time is used: '%s'", n ? out[0] : "-");
+    CHECK(n == 1 && !strcmp(out[0], "MULTIPLAYER: Zed joined - 3 players"), "the name that arrived during the settle time is used: '%s'", n ? out[0] : "-");
     // capacity: the queue never exceeds NQ_CAP; failure notices survive; counters say what was dropped
     Ntc Q; ntc_init(&Q, ROLE_GUEST, ""); ntc_state(&Q, ST_G_BADKEY, 0);
     for (int i = 0; i < 40; i++) { r = s16_n(1 | 2 | 4); ntc_roster(&Q, 1, &r, 10 + i * 10); r = s16_n(1 | 2 | 4 | 8); ntc_roster(&Q, 1, &r, 15 + i * 10); r = s16_n(1 | 2 | 4); ntc_roster(&Q, 1, &r, 18 + i * 10); }
@@ -155,16 +155,16 @@ static void t_s16_timing(void) {
 static void t_s16_sl(void) {
     Ntc E; ntc_init(&E, ROLE_HOST, ""); Roster r;
     r = s16_n(1 | 2); ntc_roster(&E, 0, &r, 0); CHECK(E.sum[0] == 0, "2 players: no summary");
-    r = s16_n(1 | 2 | 4); ntc_roster(&E, 0, &r, 0); CHECK(!strcmp(E.sum, "CO-OP: 3 players - Carol (host), Bob, Dan"), "3 players: '%s'", E.sum);
+    r = s16_n(1 | 2 | 4); ntc_roster(&E, 0, &r, 0); CHECK(!strcmp(E.sum, "MULTIPLAYER: 3 players - Carol (host), Bob, Dan"), "3 players: '%s'", E.sum);
     unsigned v = E.sum_ver; ntc_roster(&E, 0, &r, 1); CHECK(E.sum_ver == v, "version only changes when the text changes");
     r = s16_ro(31, "Carol", "Bob", "Dan", "Eve", "Fay", 0, 0, 0); ntc_roster(&E, 0, &r, 0);
-    CHECK(!strcmp(E.sum, "CO-OP: 5 players - Carol (host), Bob, Dan, Eve, Fay"), "5 players: '%s'", E.sum);
+    CHECK(!strcmp(E.sum, "MULTIPLAYER: 5 players - Carol (host), Bob, Dan, Eve +1"), "5 players (the longer MULTIPLAYER: prefix leaves room for one name less within the 56 characters): '%s'", E.sum);
     r = s16_ro(255, "Carol", "Bartholomew Longname", "Cornelius Longname", "Ferdinand Longname", "Dan", "Eve", "Fay", "Gus"); ntc_roster(&E, 0, &r, 0);
-    CHECK(strlen(E.sum) <= SM_MAX && strstr(E.sum, "CO-OP: 8 players - Carol (host)") == E.sum && strstr(E.sum, " +"), "8 players with long names: truncated with +K: '%s' (%zu)", E.sum, strlen(E.sum));
+    CHECK(strlen(E.sum) <= SM_MAX && strstr(E.sum, "MULTIPLAYER: 8 players - Carol (host)") == E.sum && strstr(E.sum, " +"), "8 players with long names: truncated with +K: '%s' (%zu)", E.sum, strlen(E.sum));
     int added = 0; for (const char *p = E.sum; (p = strchr(p, ',')); p++) added++; int plus = 0; sscanf(strrchr(E.sum, '+') + 1, "%d", &plus);
     CHECK(added + 1 + plus == 8, "names listed (%d) + omitted (+%d) = all 8 players", added + 1, plus);
     r = s16_ro(31, "Carol", "Guest 1", "Guest 2", "Guest 3", "Guest 4", 0, 0, 0); ntc_roster(&E, 0, &r, 0);
-    CHECK(!strcmp(E.sum, "CO-OP: 5 players - Carol (host), Guest 1, Guest 2 +2"), "5 players, default names: cut at 56 characters: '%s'", E.sum);
+    CHECK(!strcmp(E.sum, "MULTIPLAYER: 5 players - Carol (host), Guest 1 +3"), "5 players, default names: cut at 56 characters: '%s'", E.sum);
     // fuzz: random rosters / names / roles: always within the limits, ASCII, never the key
     uint32_t sd = 777; const char *key = "sekrit-key"; Ntc F; ntc_init(&F, ROLE_GUEST, key); int64_t t = 0; char out[NTC_TXT];
     for (int it = 0; it < 20000; it++) {
@@ -184,7 +184,7 @@ static void t_s16_sl(void) {
     ntc_roster(&E, 0, &r, 0); r = s16_ro(15, "Carol", "Bob", "hunter2", "my-HUNTER2-name", 0, 0, 0, 0); ntc_roster(&E, 0, &r, 100);
     int n = s16_drain(&E, 100, 20000, 100, -1, 0, out, 8); CHECK(n >= 1, "notices produced");
     for (int i = 0; i < n; i++) CHECK(!ntc_stristr(out[i], key), "notice without the key: '%s'", out[i]);
-    CHECK(!ntc_stristr(E.sum, key) && strstr(E.sum, "Guest 2") && strstr(E.sum, "Guest 3"), "roster summary: key names replaced by default names: '%s'", E.sum);
+    CHECK(!ntc_stristr(E.sum, key) && strstr(E.sum, "Guest 2"), "roster summary: key names replaced by default names: '%s'", E.sum);
     CHECK(E.n_rejected_names >= 2, "masked names counted (%llu)", (unsigned long long)E.n_rejected_names);
     // the log scrubber
     char b[300]; const char *key2 = "livekey-12345"; snprintf(b, sizeof b, "SLOT: guest said hello with key %s and again %s end", key2, key2); size_t l = ntc_scrub(b, strlen(b), sizeof b, key2);
@@ -216,6 +216,6 @@ static void t_s16_cfg(void) {
     g_envtab[0][0] = "ZAR_MESSAGES"; g_envtab[0][1] = "0"; g_nenv = 1; modcfg_load(&c, "messages = 1\n", envstub, NULL, 0); CHECK(c.messages == 0 && !strcmp(c.src[18], "env"), "environment beats the file"); g_nenv = 0;
     modcfg_load(&c, "role = off\n", envstub, NULL, 0); CHECK(c.role_id == ROLE_OFF, "role off stays off (the switch does not change roles)");
     modcfg_load(&c, "role = steam-observe\n", envstub, NULL, 0); CHECK(c.role_id == ROLE_STEAM_OBSERVE, "steam-observe unchanged");
-    CHECK(log_class("MSG shown (HUD flash, mode 2, 1 so far): \"CO-OP: Dan joined - 3 players\"") == LC_KEEP && log_class("MSG main-thread hook: first frame in screen mode 0 (menu-type)") == LC_KEEP && log_class("MSG status line (globe): {name} replaced by x") == LC_KEEP, "MSG log lines are kept");
+    CHECK(log_class("MSG shown (HUD flash, mode 2, 1 so far): \"MULTIPLAYER: Dan joined - 3 players\"") == LC_KEEP && log_class("MSG main-thread hook: first frame in screen mode 0 (menu-type)") == LC_KEEP && log_class("MSG status line (globe): {name} replaced by x") == LC_KEEP, "MSG log lines are kept");
 }
 static void t_s16_all(void) { t_s16_names(); t_s16_plain_two(); t_s16_host_notices(); t_s16_guest_notices(); t_s16_failures(); t_s16_coalesce(); t_s16_timing(); t_s16_sl(); t_s16_key(); t_s16_tr(); t_s16_cfg(); printf("T-S16 notices/status text/names+key/scrubber/tr args/cfg done\n"); }

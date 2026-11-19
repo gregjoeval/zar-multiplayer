@@ -58,7 +58,7 @@ static void msg_tests(void) {
     CHECK(g_mst.tr_patched == 0 && g_mst.tr_hit == 1, "tr hook saw the call, patched nothing");
     // 2) a third player joins: after the settle time exactly one notice, called with THIS frame's Context, on the main thread
     msgt_roster(0, 7, "Carol", "Bob", "Dan", ""); msgt_frame(ctxbuf); CHECK(say_n == 0, "settle time: not yet");
-    Sleep(1400); msgt_frame(ctxbuf); CHECK(say_n == 1 && !strcmp(say_text[0], "CO-OP: Dan joined - 3 players") && say_ctx[0] == ctxbuf && !say_menu[0], "notice through coop_say with the frame's Context: '%s'", say_text[0]);
+    Sleep(1400); msgt_frame(ctxbuf); CHECK(say_n == 1 && !strcmp(say_text[0], "MULTIPLAYER: Dan joined - 3 players") && say_ctx[0] == ctxbuf && !say_menu[0], "notice through coop_say with the frame's Context: '%s'", say_text[0]);
     msgt_frame(ctxbuf); msgt_frame(ctxbuf); CHECK(say_n == 1, "no duplicate on the next frames");
     // 3) status lines: {name} replaced for exactly the two keys, restored right after, wording around it from the game's own template
     { int lt[NG_MAX + 1] = { -1, 12, 38, -1, -1, -1, -1, -1 }; EnterCriticalSection(&g_ntc_cs); ntc_lat_set(&g_ntc, lt, (int64_t)GetTickCount64()); LeaveCriticalSection(&g_ntc_cs); }
@@ -75,20 +75,20 @@ static void msg_tests(void) {
     { float f = 3.0f; memcpy(G + MSG_RVA_FLASH_REM, &f, 4); *(int64_t *)(G + MSG_RVA_FLASH_LEN) = 20; }          // the game starts a flash (timer jumps up)
     msgt_frame(ctxbuf); msgt_frame(ctxbuf); CHECK(say_n == 1 && g_mst.flash_game >= 1, "game flash on screen: the notice waits (%d shown, %llu game flashes seen)", say_n, (unsigned long long)g_mst.flash_game);
     { float f = 0.f; memcpy(G + MSG_RVA_FLASH_REM, &f, 4); } msgt_frame(ctxbuf);
-    CHECK(say_n == 2 && !strcmp(say_text[1], "CO-OP: Eve joined - 4 players"), "flash over: shown: '%s'", say_n > 1 ? say_text[1] : "-");
+    CHECK(say_n == 2 && !strcmp(say_text[1], "MULTIPLAYER: Eve joined - 4 players"), "flash over: shown: '%s'", say_n > 1 ? say_text[1] : "-");
     // 5) a notice of this mod (flash timer set by coop_say) is not mistaken for the game's flash: the next one is spaced by the minimum display time only
     Sleep(NTC_MIN_SHOW_MS + 200); msgt_roster(0, 7, "Carol", "Bob", "Dan", "Eve"); Sleep(100); msgt_frame(ctxbuf);
-    CHECK(say_n == 3 && !strcmp(say_text[2], "CO-OP: Eve left - 3 players"), "own flash is not 'the game's': leave notice shown after the minimum time: '%s'", say_n > 2 ? say_text[2] : "-");
+    CHECK(say_n == 3 && !strcmp(say_text[2], "MULTIPLAYER: Eve left - 3 players"), "own flash is not 'the game's': leave notice shown after the minimum time: '%s'", say_n > 2 ? say_text[2] : "-");
     // 6) menu-type screens (mode 0 / 4): the notice goes to coop_say as well (the game turns it into its persistent menu status line)
     Sleep(NTC_MIN_SHOW_MS + 200); *(int64_t *)(G + MSG_RVA_MODE) = 0; msgt_roster(0, 15, "Carol", "Bob", "Dan", "Eve"); Sleep(1400); msgt_frame(ctxbuf);
-    CHECK(say_n == 4 && say_menu[3] && !strcmp(menu_line, "CO-OP: Eve joined - 4 players"), "menu screen: '%s'", menu_line);
+    CHECK(say_n == 4 && say_menu[3] && !strcmp(menu_line, "MULTIPLAYER: Eve joined - 4 players"), "menu screen: '%s'", menu_line);
     *(int64_t *)(G + MSG_RVA_MODE) = 4; Sleep(NTC_MIN_SHOW_MS + 200); msgt_roster(0, 7, "Carol", "Bob", "Dan", "Eve"); Sleep(100); msgt_frame(ctxbuf); CHECK(say_n == 5 && say_menu[4], "mode 4 is menu-type too");
     // 6b) the persistent blue line settles on the roster summary once the notice has had its time - but never over a message the game wrote itself, and never in a HUD mode
     { int b = say_n; Sleep(NTC_SUM_DELAY_MS + 400); msgt_frame(ctxbuf);
-      CHECK(say_n == b + 1 && say_menu[b] && !strcmp(say_text[b], "CO-OP: 3 players - Carol (host), Bob, Dan") && !strcmp(menu_line, say_text[b]) && g_mst.summary == 1, "menu line: roster summary after the notice: '%s'", menu_line);
+      CHECK(say_n == b + 1 && say_menu[b] && !strcmp(say_text[b], "MULTIPLAYER: 3 players - Carol (host), Bob, Dan") && !strcmp(menu_line, say_text[b]) && g_mst.summary == 1, "menu line: roster summary after the notice: '%s'", menu_line);
       msgt_frame(ctxbuf); msgt_frame(ctxbuf); CHECK(say_n == b + 1, "written once, not every frame");
       Sleep(NTC_MIN_SHOW_MS + 200); msgt_roster(0, 15, "Carol", "Bob", "Dan", "Eve"); Sleep(1400); msgt_frame(ctxbuf); CHECK(say_n == b + 2 && strstr(say_text[b + 1], "Eve joined"), "next join: a notice again: '%s'", say_text[b + 1]);
-      char gm[] = "CO-OP: the game's own message"; *(int64_t *)(G + MSG_RVA_MENU_LINE) = (int64_t)(uintptr_t)gm; *(int64_t *)(G + MSG_RVA_MENU_LINE + 8) = (int64_t)strlen(gm);     // the game replaces the line itself
+      char gm[] = "MULTIPLAYER: the game's own message"; *(int64_t *)(G + MSG_RVA_MENU_LINE) = (int64_t)(uintptr_t)gm; *(int64_t *)(G + MSG_RVA_MENU_LINE + 8) = (int64_t)strlen(gm);     // the game replaces the line itself
       Sleep(NTC_SUM_DELAY_MS + 400); msgt_frame(ctxbuf); msgt_frame(ctxbuf); CHECK(say_n == b + 2 && g_mst.summary_blocked >= 1 && !strcmp((const char *)(uintptr_t)*(int64_t *)(G + MSG_RVA_MENU_LINE), gm), "the game's own message on the line: the summary waits, nothing is overwritten");
       *(int64_t *)(G + MSG_RVA_MENU_LINE + 8) = 0; msgt_frame(ctxbuf); CHECK(say_n == b + 3 && strstr(say_text[b + 2], "4 players - Carol (host), Bob, Dan, Eve"), "line empty again: the summary is written: '%s'", say_text[b + 2]);
       *(int64_t *)(G + MSG_RVA_MODE) = 2; Sleep(NTC_MIN_SHOW_MS + 200); msgt_roster(0, 7, "Carol", "Bob", "Dan", ""); Sleep(1400); msgt_frame(ctxbuf);       // HUD mode: the leave notice is a flash; no summary is ever written there
@@ -106,12 +106,12 @@ static void msg_tests(void) {
     // 9) the key as a player name: never in a notice or the status line, via the whole chain
     { Sleep(NTC_MIN_SHOW_MS + 200); msgt_roster(0, 3, "Carol", "Bob", "", ""); msgt_frame(ctxbuf);                         // back to 2 players ("Dan left")
       Sleep(NTC_MIN_SHOW_MS + 200); msgt_roster(0, 7, "Carol", "Bob", "hunter2", ""); Sleep(1400); int b = say_n; msgt_frame(ctxbuf);
-      CHECK(say_n == b + 1 && !strstr(say_text[b], "hunter2") && !strcmp(say_text[b], "CO-OP: Guest 2 joined - 3 players"), "key-as-name masked in the notice: '%s'", say_text[b]);
+      CHECK(say_n == b + 1 && !strstr(say_text[b], "hunter2") && !strcmp(say_text[b], "MULTIPLAYER: Guest 2 joined - 3 players"), "key-as-name masked in the notice: '%s'", say_text[b]);
       MSGT_ARGS(); msgt_call_tr(g_msg_key[0], &sl, res, sizeof res); CHECK(!strstr(res, "hunter2") && strstr(res, "Guest 2"), "and in the status line: '%s'", res); }
     // 9b) free_all called from any OTHER place (7 other callers), or on a screen mode that cannot show the message: nothing is shown, the game's call still runs
     { msgt_roster(0, 15, "Carol", "Bob", "Dan", "Eve"); Sleep(NTC_MIN_SHOW_MS + 1400); int b = say_n, c = fl_calls; msgt_other_caller(ctxbuf); CHECK(say_n == b && fl_calls == c + 1 && g_mst.other_site == 1, "another caller of the hooked function: ignored (%llu)", (unsigned long long)g_mst.other_site);
       *(int64_t *)(G + MSG_RVA_MODE) = 3; msgt_frame(ctxbuf); msgt_frame(ctxbuf); CHECK(say_n == b && g_mst.held_mode == 2, "mode 3 (not known to draw the message): the notice waits (%llu)", (unsigned long long)g_mst.held_mode);
-      *(int64_t *)(G + MSG_RVA_MODE) = 2; msgt_frame(ctxbuf); CHECK(say_n == b + 1 && !strcmp(say_text[b], "CO-OP: Eve joined - 4 players"), "back on a HUD screen: shown: '%s'", say_text[b]); msgt_roster(0, 7, "Carol", "Bob", "Dan", ""); Sleep(NTC_MIN_SHOW_MS + 200); msgt_frame(ctxbuf); }
+      *(int64_t *)(G + MSG_RVA_MODE) = 2; msgt_frame(ctxbuf); CHECK(say_n == b + 1 && !strcmp(say_text[b], "MULTIPLAYER: Eve joined - 4 players"), "back on a HUD screen: shown: '%s'", say_text[b]); msgt_roster(0, 7, "Carol", "Bob", "Dan", ""); Sleep(NTC_MIN_SHOW_MS + 200); msgt_frame(ctxbuf); }
     // 10) an exception inside the game routine: the feature switches itself off with one log line, the game's own layer keeps running, status lines pass through
     { Sleep(NTC_MIN_SHOW_MS + 200); msgt_roster(0, 3, "Carol", "Bob", "", ""); say_fault = 1; int calls = fl_calls, nl = g_nlog; msgt_frame(ctxbuf);
       CHECK(g_msg_state == 2 && fl_calls == calls + 1 && g_nlog > nl, "fault in coop_say: disabled (%ld), game layer still ran", (long)g_msg_state);

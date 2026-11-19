@@ -1,4 +1,4 @@
-// status.h (stage 14) - pure (no Windows API) helpers of zar-coop.dll, unit-tested offline (test\tests_s14.inc):
+// status.h (stage 14) - pure (no Windows API) helpers of zar-multiplayer.dll, unit-tested offline (test\tests_s14.inc):
 //   * the window-title status state machine (role host / guest: what the title tag says), derived from a snapshot of the mod's state, so a state change REPLACES the previous tag
 //   * the guest's reachability probe policy (bounded host check before the join argument is supplied; solo fallback)
 //   * the "game version differs" notice marker (at most one message box per distinct game exe fingerprint)

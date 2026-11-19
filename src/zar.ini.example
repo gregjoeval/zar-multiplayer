@@ -1,67 +1,58 @@
-; zar.ini - settings of the co-op mod. This file lives in <game folder>\mods\zar-coop\ (it comes ready-made in the zip; Setup.cmd / Host a session.cmd can also write it). Lines starting with ';' or '#' are comments.
-; Everything not listed in your zar.ini has the default shown here. Change a setting, save, start the game again.
+; zar.ini - settings of the multiplayer mod. This file lives in <game folder>\mods\zar-multiplayer\ (it comes ready-made in the zip). Lines starting with ';' or '#' are comments.
+; Everything not listed in your zar.ini has the default shown here. Change a setting, save the file with Notepad, start the game again.
 
-; role: off | menu | host | guest | steam-observe.   menu = the in-game CO-OP MOD panel (version 17; since 18 hosting from the panel always accepts other PCs and the host only sets the password; 19: ONE port, and the password now protects every seat, the first guest included): choose HOST or JOIN inside the game. off = the mod does NOTHING (the game runs exactly as if it were not installed).  (default: off)
-;   host  = you host the co-op game; guests connect to your PC.
-;   guest = you join a host: set host = (and key =) below.
-;   steam-observe = test mode (version 12): the game runs exactly as normal (use its own Invite Friend / Steam co-op); the mod only writes a log of what the game and Steam do
-;                   (logs\zar-steam-observe-<number>.log: no Steam IDs, no names). It opens no ports, supplies no arguments and changes nothing. See README.txt, HELPING TEST.
-;   passive = developer option: only logs network traffic.
-role = off
+; role: menu | off | host | guest | steam-observe.   (default when the file or the line is missing: off)
+;   menu  = normal use: the in-game MULTIPLAYER MOD panel (button top-left of the start menu, hotkey below). Choose HOST or JOIN inside the game.
+;   off   = the mod does NOTHING (the game runs exactly as if it were not installed).
+;   host / guest = developer options: the session is started from this file instead of the panel (guest needs host = and key =).
+;   steam-observe = test option: only the Steam log (see steamlog), no panel, no sessions.
+role = menu
 
-; guest only: the address of the host PC (IP address or name, without a port). Default: 127.0.0.1 (this PC)
-;host = 192.168.1.20
+; steamlog: 1 = also write a log of what the game and Steam do (logs\zar-steam-observe-<number>.log, no Steam IDs, no names), 0 = do not. Only used with role = menu; default 1.
+; It only watches (the Steam calls of the game are passed on unchanged). Useful when you play through the game's own Invite Friend. Environment: ZAR_STEAMLOG.
+;steamlog = 1
 
-; host only: who may connect to the mod's ONE public port (game_port). 127.0.0.1 = this PC only (nobody on the network). 0.0.0.0 = other PCs may connect: then set a key. (The game's own listener always stays on 127.0.0.1, on an internal port.)
-;bind = 127.0.0.1
+; overlay (role = menu only): 1 = the in-game panel; 0 = no panel at all. Default 1. Environment: ZAR_OVERLAY.
+;overlay = 1
 
-; shared key (max 64 characters, no spaces). If the host sets one, every guest needs the same; since version 19 EVERY guest is checked against it, the first one included, before anything reaches the game. It is a door lock, NOT encryption (it is sent as plain text).
-;key = my-secret
+; menu_key: the hotkey that opens / closes the panel, also during a battle (to leave). Examples: Ctrl+Shift+O (default), Ctrl+Shift+K, F9, Insert, off. A bare letter is refused;
+; Alt combinations are refused. Environment: ZAR_MENU_KEY.
+;menu_key = ctrl+shift+o
 
-; port (TCP). Everybody must use the same value. Since version 19 a session needs ONE port: the host PC must be reachable on game_port and on nothing else (data_port and control_port of version 18 and
-; earlier no longer exist: if they are still in your zar.ini they are ignored, with one line in the log). Everyone in a session needs version 19: older versions cannot join, and cannot be joined.
+; the panel remembers the last address you joined (and the password) here, to fill in the boxes next time:
+;last_host =
+;key =
+
+; port (TCP). Everybody in a session must use the same value. A session needs ONE port: the host PC must be reachable on game_port and on nothing else.
+; Everyone in a session needs the same mod version (version 20).
 ;game_port = 27015
 
-; guest only: before joining, the mod makes ONE short check (at most 1.5 seconds) whether something answers on game_port that speaks this mod's protocol. If not (nothing there, or an older mod version), the game starts as a normal solo game (no join attempt;
-; the window title says "host not reachable - playing solo"). Restart the game once the host is up. solo_fallback = 0 turns the check off (always try to join, as version 12 did).
+; --- developer options (role = host / guest) ---
+; guest only: the address of the host PC (IP address or name, without a port). Default: 127.0.0.1 (this PC)
+;host = 192.168.1.20
+; host only: who may connect to the mod's ONE public port. 127.0.0.1 = this PC only. 0.0.0.0 = other PCs may connect: then set a key.
+;bind = 127.0.0.1
+; shared key (max 64 characters, no spaces): every guest, the first included, needs the same one. It is a door lock, NOT encryption (sent as plain text).
+;key = my-secret
+; guest only: before joining, ONE short check (at most 1.5 seconds) whether something answers on game_port that speaks this mod's protocol. If not, the game starts as a normal solo game. 0 = no check.
 ;solo_fallback = 1
-
 ; window title label (default: HOST / GUEST)
 ;label =
-
-; features, all ON by default when role is host or guest. Every player must have the same values (they fall back together when someone differs).
-; pool3: every player has their own battle-ability pool.  plan3: extra guests take part in planning (needed for more than 2 guests).
-; barfix: the battle bar shows the local player's own abilities.  pool3_strict = 0: log a failed state check and continue instead of switching pool3 off.
-; no_merge = 1: extra guests can only watch.
+; features, all ON by default in a session. Every player must have the same values (they fall back together when someone differs).
+; pool3: every player has their own battle-ability pool. plan3: extra guests take part in planning. barfix: the battle bar shows the local player's own abilities.
+; pool3_strict = 0: log a failed state check and continue. no_merge = 1: extra guests can only watch.
 ;pool3 = 1
 ;plan3 = 1
 ;barfix = 1
 ;pool3_strict = 1
 ;no_merge = 0
-
-; cursors: every player sees every other player's mouse cursor, name plate and right-click pings (drawing only; default on with role host / guest). cursors = 0 = only the one partner cursor the game itself shows.
+; cursors: every player sees every other player's mouse cursor, name plate and right-click pings (drawing only). 0 = only the one partner cursor the game itself shows.
 ;cursors = 1
-
-; messages: join / leave / failure notices, a roster summary and every player's ping inside the game, in the game's own blue message text (presentation only; versions 14 / 15). They exist only for sessions with more than
-; one guest (3+ players) and for a guest's failure states; with a host and one guest nothing changes. The green CONNECTED box is never changed. In planning and battles the game's "CO-OP  with <name>  <ms> ms" line lists each player with his ping.
-; messages = 0 turns it all off (the window title still shows the status). Default on with role host / guest; each player decides for his own PC.
+; messages: join / leave / failure notices, a roster summary and every player's ping inside the game, in the game's own message text (presentation only). 0 = off.
 ;messages = 1
-
-; debug = 1 writes very detailed per-packet logs (large; only for bug hunting). Default 0: only short one-line events are logged.
+; debug = 1 writes very detailed per-packet logs (large; only for bug hunting). Default 0.
 ;debug = 0
-
-; where the logs go (relative to this folder). Default: logs. At most 12 log files / 40 MB are kept (oldest deleted at start).
+; where the logs go (relative to this folder). Default: logs. At most 12 files / 40 MB of each kind of log are kept (oldest deleted at start).
 ;log_dir = logs
-
-; developer override: link = 1 or 2 forces "guest 1" / "extra guest" instead of letting the host decide (default: auto). Not for normal use: both kinds of guest connect to the same one port.
+; developer override: link = 1 or 2 forces "guest 1" / "extra guest" instead of letting the host decide (default: auto). Not for normal use.
 ;link = auto
-
-; role = menu (version 16, for the in-game menu): the mod starts idle, with no session and no network use; hosting / joining / leaving is started at run time (internal API zarapi.h). Remembers last_host and key here.
-;last_host =
-
-; overlay (version 17, role = menu only): 1 = the in-game panel (a CO-OP MOD button on the start menu / globe, hotkey below); 0 = no hook, nothing drawn. Default 1. Environment: ZAR_OVERLAY.
-;overlay = 1
-
-; menu_key (version 17): the hotkey that opens / closes the panel, also during a battle (to leave). Examples: Ctrl+Shift+O (default), Ctrl+Shift+K, F9, Insert, off. A bare letter is refused;
-; Alt combinations are refused. Environment: ZAR_MENU_KEY.
-;menu_key = ctrl+shift+o

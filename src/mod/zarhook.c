@@ -1,7 +1,7 @@
-// zar-coop.dll (stage 9) - the co-op mod for zombies-arent-real: host + up to 7 guests. It is loaded by the tiny loader dbghelp.dll next to the game's exe
-// (loader\loader.c) and lives in <game>\mods\zar-coop\ together with its zar.ini and its logs.
+// zar-multiplayer.dll (stage 9) - the multiplayer mod for zombies-arent-real: host + up to 7 guests. It is loaded by the tiny loader dbghelp.dll next to the game's exe
+// (loader\loader.c) and lives in <game>\mods\zar-multiplayer\ together with its zar.ini and its logs.
 // role (zar.ini / ZAR_ROLE):
-//   off     (default) = does NOTHING: no hooks, no sockets, no threads, one short line in logs\zar-coop-off.txt; the game behaves as unmodified
+//   off     (default) = does NOTHING: no hooks, no sockets, no threads, one short line in logs\zar-multiplayer-off.txt; the game behaves as unmodified
 //   passive = hook-and-log only (debug option; every hook calls the original unchanged)
 //   host    = relay: ONE public listener on <bind>:<game_port> owned by the mod (control + data connections told apart by a preamble, every guest incl. the first passes the key check there), the game's own listener is moved to 127.0.0.1; merges extra guests into the host game's streams; supplies --coop-host <game_port> if the player gave no argument
 //   steam-observe = (stage 13) observe-only: pass-through logging wrappers on the game's Steam imports, no other hook, no socket, no command-line argument (steamobs.h / steamobs_win.h)
@@ -30,10 +30,11 @@
 #include <iphlpapi.h>
 #include <sddl.h>
 #include "gameaddr.h"
+#include "iat.h"                      // stage 23: iat_slot / iat_patch (moved out of this file unchanged)
 
 #define DUMP_CAP 256
 #define LINK_SEND_RVA GA_FN_LINK_SEND
-#define MOD_VERSION "19.0"
+#define MOD_VERSION "20.0"
 #define NOINLINE __attribute__((noinline))   // SEH note (stage 14): with this toolchain a __try only catches faults raised inside CALLED functions, so a guard around direct memory access calls a NOINLINE body (analysis\seh-guards.md)
 // from stage1\functions.csv (link_send). "??" = wildcard.
 static const char *LINK_SEND_SIG = GA_FN_LINK_SEND_SIG;
@@ -172,7 +173,7 @@ static int (WSAAPI *o_closesocket)(SOCKET);
 #define REST_ERR WSASetLastError(e_)
 
 // =====================================================================================
-// configuration (stage 9): zar.ini in the mod's own folder (<game>\mods\zar-coop\), environment variables (ZAR_*) override it. Parsing, defaults and the
+// configuration (stage 9): zar.ini in the mod's own folder (<game>\mods\zar-multiplayer\), environment variables (ZAR_*) override it. Parsing, defaults and the
 // meaning of every key are in modcore.h (unit-tested); zar.ini.example explains them for players.
 // =====================================================================================
 static Cfg g_cfg;
@@ -209,8 +210,9 @@ static void cfg_log(void) {
           g_cfg.key[0] ? "set" : "not set", g_cfg.pool3, g_cfg.src[8], g_cfg.strict, g_cfg.plan3, g_cfg.src[10], g_cfg.barfix, g_cfg.no_merge, g_debug, g_cfg.logdir8);
     if (g_cfg.join_port) logf_("CONFIG --coop-join on the command line: %s:%d", g_cfg.join_host, g_cfg.join_port);
     if (g_cfg.legacy_ports) logf_("CONFIG data_port / control_port are ignored since mod 19.0: a session uses ONE port (game_port, default 27015) for everything; remove them from zar.ini");
+    logf_("CONFIG steamlog=%d(%s) (stage 23: pass-through Steam logging wrappers + the log zar-steam-observe-<pid>.log; default on with role = menu, otherwise off; only used with role = menu)", g_cfg.steamlog, g_cfg.src[22]);
     logf_("CONFIG cursors=%d(%s) (stage 10: every player sees every other player's cursor, name plate and pings)", g_cfg.cursors, g_cfg.src[16]);
-    logf_("CONFIG overlay=%d(%s) menu_key=%s(%s) (stage 19: the in-game co-op panel; only used with role = menu)", g_cfg.overlay, g_cfg.src[20], g_cfg.menu_key, g_cfg.src[21]);
+    logf_("CONFIG overlay=%d(%s) menu_key=%s(%s) (stage 19: the in-game multiplayer panel; only used with role = menu)", g_cfg.overlay, g_cfg.src[20], g_cfg.menu_key, g_cfg.src[21]);
     logf_("CONFIG messages=%d(%s) (join / leave / failure notices, roster summary on the menu line and each player's ping in the in-game status text, through the game's own message system; the green box is not touched; needs role host or guest)", g_cfg.messages, g_cfg.src[18]);
 }
 
@@ -851,7 +853,7 @@ static void title_update(void) {
     tx.state = st_state(&in); tx.label = lab; tx.idx = in.idx; tx.own = (in.idx > 0 && in.idx <= NG_MAX && g_snap_pr[in.idx]) ? g_snap_nm[in.idx] : ""; tx.host = g_snap_host; tx.players = g_snap_players; tx.names = g_snap_names;
     int stv = tx.state; int k = st_title(u8, sizeof u8, &tx);
     if (!k && lab[0]) snprintf(u8, sizeof u8, " [%s]", lab);       // passive role with a label: the label only
-    if (g_ovl_note[0]) { size_t l = strlen(u8); snprintf(u8 + l, sizeof u8 - l, " [co-op panel: %s - press the hotkey for help]", g_ovl_note); }
+    if (g_ovl_note[0]) { size_t l = strlen(u8); snprintf(u8 + l, sizeof u8 - l, " [multiplayer panel: %s - press the hotkey for help]", g_ovl_note); }
     wchar_t w[320]; if (MultiByteToWideChar(CP_UTF8, 0, u8, -1, w, 320) <= 0) { w[0] = 0; }
     wcsncpy(g_suffix, w, 319); g_suffix[319] = 0; LeaveCriticalSection(&g_title_cs);
     if (g_role == ROLE_HOST || g_role == ROLE_GUEST) { EnterCriticalSection(&g_ntc_cs); ntc_state(&g_ntc, stv, (int64_t)GetTickCount64()); LeaveCriticalSection(&g_ntc_cs); }       // stage 16: one in-game notice per failure state entered
@@ -1439,7 +1441,7 @@ static DWORD WINAPI front_thread(LPVOID lp) {
             DoorHdr h; int res = door_feed(&g_door, i, b, (size_t)r, &h);
             if (res == DOOR_MORE) continue;
             uint32_t ip = g_door.c[i].ip; char ab[24]; { const unsigned char *q = (const unsigned char *)&ip; snprintf(ab, sizeof ab, "%u.%u.%u.%u", q[0], q[1], q[2], q[3]); }
-            if (res == DOOR_BAD) { door_fail(&g_door, ip, now); if (g_door.n_bad <= 5 || g_door.n_bad % 200 == 0) logf_("FRONT: connection from %s is not a mod connection (bad preamble): closed (%llu so far)", ab, (unsigned long long)g_door.n_bad); front_close(i, 1); door_free(&g_door, i); continue; }
+            if (res == DOOR_BAD) { door_fail(&g_door, ip, now); if (g_door.n_bad <= 5 || g_door.n_bad % 200 == 0) { if (door_is_legacy(b, (size_t)r)) logf_("FRONT: connection from %s uses the OLD mod preamble (mod 19.0 or older; this host runs mod %s, protocol %d): refused and closed (%llu so far). Everyone in a session needs the same mod version.", ab, MOD_VERSION, DOOR_PROTO, (unsigned long long)g_door.n_bad); else logf_("FRONT: connection from %s is not a mod connection (bad preamble): closed (%llu so far)", ab, (unsigned long long)g_door.n_bad); } front_close(i, 1); door_free(&g_door, i); continue; }
             if (res == DOOR_VERSION) { SOCKET vs = g_door_sock[i]; g_door_sock[i] = INVALID_SOCKET; front_ack_close(vs, DOOR_ACK_VERSION); logf_("FRONT: connection from %s uses mod protocol %u (this host: %d): told 'different mod version' and closed", ab, h.proto, DOOR_PROTO); door_free(&g_door, i); continue; }
             DoorAct a; EnterCriticalSection(&g_rcs);
             door_dispatch(&g_door, &g_S, i, &h, now, ++g_ctl_tag, &a);
@@ -1756,10 +1758,10 @@ static void mkdirs(const wchar_t *p) {
     CreateDirectoryW(t, NULL);
 }
 
-// ---- log files: at most 12 files / 40 MB in the log folder (oldest deleted first, at start; a file another running instance still has open cannot be deleted and stays) ----
-static void log_rotate(void) {
+// ---- log files: at most 12 files / 40 MB per log family in the log folder (oldest deleted first, at start; a file another running instance still has open cannot be deleted and stays) ----
+static void log_rotate(const wchar_t *prefix) {
     static LogFile lf[512]; static wchar_t nm[512][64]; static unsigned char del[512]; int n = 0;
-    wchar_t pat[MAX_PATH]; swprintf(pat, MAX_PATH, g_role == ROLE_STEAM_OBSERVE ? L"%ls\\zar-steam-observe-*.log" : L"%ls\\zar-coop-*.log", g_cfg.logdir);   // same limits (12 files / 40 MB) for the observer's own log files
+    wchar_t pat[MAX_PATH]; swprintf(pat, MAX_PATH, L"%ls\\%ls*.log", g_cfg.logdir, prefix);   // prefix = L"zar-multiplayer-" or L"zar-steam-observe-": each of the two log families is limited on its own (12 files / 40 MB each; stage 23), so the Steam logs of a run never push out the mod logs
     WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW(pat, &fd);
     if (h == INVALID_HANDLE_VALUE) return;
     do { if (n < 512 && !(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && wcslen(fd.cFileName) < 64) { wcscpy(nm[n], fd.cFileName); lf[n].mtime = (int64_t)(((uint64_t)fd.ftLastWriteTime.dwHighDateTime << 32) | fd.ftLastWriteTime.dwLowDateTime); lf[n].size = ((uint64_t)fd.nFileSizeHigh << 32) | fd.nFileSizeLow; n++; } } while (FindNextFileW(h, &fd));
@@ -1769,26 +1771,6 @@ static void log_rotate(void) {
 }
 
 // ---- in-process import-table patching: the EXE's own import table (data), never code. Used for (1) the command line the game's startup code reads, (2) the Steam leaderboard upload. ----
-static void **iat_slot(HMODULE mod, const char *dll, const char *func) {
-    unsigned char *b = (unsigned char *)mod; IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)b; IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(b + dos->e_lfanew);
-    IMAGE_DATA_DIRECTORY *d = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    if (!d->VirtualAddress) return NULL;
-    for (IMAGE_IMPORT_DESCRIPTOR *id = (IMAGE_IMPORT_DESCRIPTOR *)(b + d->VirtualAddress); id->Name; id++) {
-        if (_stricmp((const char *)(b + id->Name), dll)) continue;
-        IMAGE_THUNK_DATA64 *ot = (IMAGE_THUNK_DATA64 *)(b + (id->OriginalFirstThunk ? id->OriginalFirstThunk : id->FirstThunk)), *ft = (IMAGE_THUNK_DATA64 *)(b + id->FirstThunk);
-        for (; ot->u1.AddressOfData; ot++, ft++) {
-            if (IMAGE_SNAP_BY_ORDINAL64(ot->u1.Ordinal)) continue;
-            IMAGE_IMPORT_BY_NAME *nm = (IMAGE_IMPORT_BY_NAME *)(b + ot->u1.AddressOfData);
-            if (!strcmp((const char *)nm->Name, func)) return (void **)&ft->u1.Function;
-        }
-    }
-    return NULL;
-}
-static int iat_patch(void **slot, void *newf, void **old) {
-    DWORD op; if (!VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &op)) return 0;
-    *old = *slot; *slot = newf; VirtualProtect(slot, sizeof *slot, op, &op); return 1;
-}
-
 // (1) command line. The game's startup code (the CRT in the exe, before main) calls GetCommandLineA / GetCommandLineW once and caches the result; its --coop-host / --coop-join
 // handling reads that. Our DLL is loaded while the exe's imports are resolved, i.e. before any of that runs: the exe's two import slots are pointed at functions returning the
 // original command line plus the arguments from zar.ini. The wait below makes sure the socket hooks (init thread) are live before the game can use the arguments.
@@ -1828,7 +1810,7 @@ static void args_install(void) {
 // pointed at a function that returns 0 instead of calling Steam. Sessions that were not modified go straight to Steam's function. Nothing else about Steam is touched.
 static uint64_t (*o_upload)(void *, uint64_t, int, int32_t, const int32_t *, int);
 static uint64_t h_upload(void *iface, uint64_t lb, int method, int32_t score, const int32_t *det, int ndet) {
-    if (InterlockedCompareExchange(&g_modified, 1, 1)) { logf_("LEADERBOARD: score upload BLOCKED (leaderboard %llu, score %d): this session was modified by the co-op mod; returned 0 (the game treats it as a failed upload)", (unsigned long long)lb, (int)score); return 0; }
+    if (InterlockedCompareExchange(&g_modified, 1, 1)) { logf_("LEADERBOARD: score upload BLOCKED (leaderboard %llu, score %d): this session was modified by the multiplayer mod; returned 0 (the game treats it as a failed upload)", (unsigned long long)lb, (int)score); return 0; }
     return o_upload(iface, lb, method, score, det, ndet);
 }
 static void leaderboard_hook_install(void) {
@@ -1841,15 +1823,16 @@ static void leaderboard_hook_install(void) {
     logf_("LEADERBOARD: upload guard installed (passes through to Steam unless the session is modified)");
 }
 
+static int g_sl_state; static char g_sl_why[300];    // stage 23: Steam logging inside role = menu: 0 = not requested / not running, 1 = installed (19 slots patched), 2 = refused (nothing patched; g_sl_why says why). Written once in DllMain, read later.
 #include "runtime.h"               // stage 18: role menu - run-time host / join / leave engine, the API (zarapi.h), settings persistence, the debug test-control pipe
 #include "ovlhook.h"               // stage 19: role menu - the in-game panel (event hook, swap chain Present patch, D3D11 drawing, clipboard)
 // ---- start-up: part 1 runs inside DllMain (loader lock: kernel32 only, nothing that waits), part 2 on a thread ----
 static void write_off_line(const char *extra) {       // role off: at most one short line, overwritten at every start (the file never grows)
     mkdirs(g_cfg.logdir);
-    wchar_t p[MAX_PATH]; swprintf(p, MAX_PATH, L"%ls\\zar-coop-off.txt", g_cfg.logdir);
+    wchar_t p[MAX_PATH]; swprintf(p, MAX_PATH, L"%ls\\zar-multiplayer-off.txt", g_cfg.logdir);
     HANDLE h = CreateFileW(p, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return;
-    char b[300]; int n = snprintf(b, sizeof b, "zar-coop %s: role = off%s - nothing is hooked, no sockets are opened, the game runs as if the mod were not there. Set role = host or guest in zar.ini to use it.\r\n", MOD_VERSION, extra);
+    char b[300]; int n = snprintf(b, sizeof b, "zar-multiplayer %s: role = off%s - nothing is hooked, no sockets are opened, the game runs as if the mod were not there. Set role = host or guest in zar.ini to use it.\r\n", MOD_VERSION, extra);
     DWORD w; WriteFile(h, b, (DWORD)n, &w, NULL); CloseHandle(h);
 }
 // ---- role = steam-observe (stage 13): own log file, then verify + patch the Steam import slots with the pass-through wrappers of steamobs_win.h. Nothing else is hooked. ----
@@ -1861,8 +1844,8 @@ static void so_file_sink(void *ud, const char *line, int n, int force) {       /
     WriteFile(g_so_file, line, (DWORD)n, &w, NULL); g_so_bytes += (uint64_t)n;
 }
 static FARPROC so_real_gp(void *ud, const char *name) { return GetProcAddress((HMODULE)ud, name); }
-static void so_observe_start(void) {
-    mkdirs(g_cfg.logdir); log_rotate();
+static void so_observe_start(int in_menu) {      // in_menu = 1: stage 23, Steam logging inside role = menu (steamlog); 0: role = steam-observe (unchanged text)
+    mkdirs(g_cfg.logdir); log_rotate(L"zar-steam-observe-");
     wchar_t path[MAX_PATH]; swprintf(path, MAX_PATH, L"%ls\\zar-steam-observe-%lu.log", g_cfg.logdir, GetCurrentProcessId());
     g_so_file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     so_start(so_file_sink, NULL);
@@ -1870,16 +1853,18 @@ static void so_observe_start(void) {
     wchar_t exe[MAX_PATH]; GetModuleFileNameW(NULL, exe, MAX_PATH); const wchar_t *bn = wcsrchr(exe, L'\\'); bn = bn ? bn + 1 : exe;      // file name only: no folders in the log
     char exe8[MAX_PATH * 3]; WideCharToMultiByte(CP_UTF8, 0, bn, -1, exe8, sizeof exe8, NULL, NULL);
     SYSTEMTIME st; GetSystemTime(&st);
-    so_emit(&g_so, now, tid, 1, "OBSERVE zar-coop %s role=steam-observe pid=%lu exe=%s start_utc=%04d-%02d-%02d %02d:%02d:%02d (time stamps in this file: milliseconds since this line, then the thread id)", MOD_VERSION, GetCurrentProcessId(), exe8, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-    so_emit(&g_so, now, tid, 1, "OBSERVE Stage 0: observe only. The wrappers call the original Steam function with the same arguments and return exactly what it returned; they read memory and write this file, nothing else. No Winsock hook, no command line argument, no relay, no listener, no leaderboard guard.");
+    so_emit(&g_so, now, tid, 1, "OBSERVE zar-multiplayer %s role=%s pid=%lu exe=%s start_utc=%04d-%02d-%02d %02d:%02d:%02d (time stamps in this file: milliseconds since this line, then the thread id)", MOD_VERSION, in_menu ? "menu (steamlog = 1)" : "steam-observe", GetCurrentProcessId(), exe8, st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    if (in_menu) so_emit(&g_so, now, tid, 1, "OBSERVE Steam logging inside the normal mode (role = menu): observe only. The wrappers call the original Steam function with the same arguments and return exactly what it returned; they read memory and write this file, nothing else. They are installed at start-up; the multiplayer mod's own hooks, sockets and the leaderboard guard (a different import slot) are separate and are described in the zar-multiplayer-<pid>.log of the same run.");
+    else so_emit(&g_so, now, tid, 1, "OBSERVE Stage 0: observe only. The wrappers call the original Steam function with the same arguments and return exactly what it returned; they read memory and write this file, nothing else. No Winsock hook, no command line argument, no relay, no listener, no leaderboard guard.");
     so_emit(&g_so, now, tid, 1, "OBSERVE privacy: Steam IDs are written as per-run tokens (user#N, lobby#N; self / lobby-owner marked), persona names only as byte lengths, game messages as kind, size and at most the first 24 bytes (a Hello's name and a Note's text are withheld).");
     so_emit(&g_so, now, tid, 1, "OBSERVE command line has +connect_lobby: %s (its value is not logged)", wcsstr(GetCommandLineW(), L"+connect_lobby") ? "yes" : "no");
     HMODULE st64 = GetModuleHandleW(L"steam_api64.dll"); SoInstall res; memset(&res, 0, sizeof res);
     if (!st64) snprintf(res.why, sizeof res.why, "steam_api64.dll is not loaded in this process");
     else so_install((unsigned char *)GetModuleHandleW(NULL), "steam_api64.dll", so_real_gp, st64, SO_SLOTS, SO_WRAP, g_so_orig, SO_NS, &res);
-    so_emit(&g_so, now, tid, 1, "INSTALL %s: %s", res.ok ? "OK" : "REFUSED (nothing was patched, the game runs completely unmodified and this log stays empty of Steam events)", res.why);
+    so_emit(&g_so, now, tid, 1, "INSTALL %s: %s", res.ok ? "OK" : (in_menu ? "REFUSED (nothing was patched: no Steam wrapper is installed, the game's Steam calls are untouched and this log stays empty of Steam events)" : "REFUSED (nothing was patched, the game runs completely unmodified and this log stays empty of Steam events)"), res.why);
     if (res.ok) for (int i = 0; i < SO_NS; i++) so_emit(&g_so, now, tid, 1, "INSTALL slot rva=0x%x %s", (unsigned)SO_SLOTS[i].rva, SO_SLOTS[i].name);
     if (!res.ok) InterlockedExchange(&g_so_on, 0);
+    g_sl_state = res.ok ? 1 : 2; snprintf(g_sl_why, sizeof g_sl_why, "%s", res.why);
 }
 static void early_init(void) {
     wchar_t dll[MAX_PATH];
@@ -1888,12 +1873,12 @@ static void early_init(void) {
     wchar_t *sl = wcsrchr(g_dlldir, L'\\'); if (sl) *sl = 0;
     cfg_load(GetCommandLineW());                       // zar.ini (in this folder) + environment overrides
     g_role = g_cfg.role_id;
-    if (g_role == ROLE_STEAM_OBSERVE) { so_observe_start(); InitializeCriticalSection(&g_title_cs); g_title_on = 1; title_update(); return; }       // stage 13: nothing but the observer (no log file of the other kinds, no hook); stage 14: plus the title tag " [OBSERVE]" (one thread, DllMain)
+    if (g_role == ROLE_STEAM_OBSERVE) { so_observe_start(0); InitializeCriticalSection(&g_title_cs); g_title_on = 1; title_update(); return; }       // stage 13: nothing but the observer (no log file of the other kinds, no hook); stage 14: plus the title tag " [OBSERVE]" (one thread, DllMain)
     if (g_role == ROLE_OFF) { char x[80] = ""; if (!g_cfg.role_known) snprintf(x, sizeof x, " (role \"%.20s\" is not recognised: treated as off)", g_cfg.role); write_off_line(x); return; }
     g_debug = g_cfg.debug; g_log_cap = g_debug ? (64u << 20) : (8u << 20);
-    mkdirs(g_cfg.logdir); log_rotate();
+    mkdirs(g_cfg.logdir); log_rotate(L"zar-multiplayer-");
     wchar_t path[MAX_PATH];
-    swprintf(path, MAX_PATH, L"%ls\\zar-coop-%lu.log", g_cfg.logdir, GetCurrentProcessId());
+    swprintf(path, MAX_PATH, L"%ls\\zar-multiplayer-%lu.log", g_cfg.logdir, GetCurrentProcessId());
     g_log = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     InitializeCriticalSection(&g_cs); InitializeCriticalSection(&g_ntc_cs); ntc_init(&g_ntc, g_role, g_cfg.key); g_ntc.enabled = 0; InitializeCriticalSection(&g_cur_cs); InitializeCriticalSection(&g_title_cs); InitializeCriticalSection(&g_rcs); InitializeCriticalSection(&g_hq_cs);
     InterlockedExchange(&g_ready, 1);
@@ -1901,12 +1886,20 @@ static void early_init(void) {
     GetModuleFileNameW(NULL, exe, MAX_PATH);
     WideCharToMultiByte(CP_UTF8, 0, exe, -1, exe8, sizeof exe8, NULL, NULL);
     WideCharToMultiByte(CP_UTF8, 0, GetCommandLineW(), -1, cmd8, sizeof cmd8, NULL, NULL);
-    logf_("zarhook zar-coop %s (host + up to %d guests; pool3 + plan3 capable) loaded pid=%lu exe=%s", MOD_VERSION, NG_MAX, GetCurrentProcessId(), exe8);
+    logf_("zarhook zar-multiplayer %s (host + up to %d guests; pool3 + plan3 capable) loaded pid=%lu exe=%s", MOD_VERSION, NG_MAX, GetCurrentProcessId(), exe8);
     logf_("cmdline=%s", cmd8);
     cfg_log();
-    logf_("role=%s -> %s", g_cfg.role, g_role == ROLE_HOST ? "host (relay: DLL listeners for extra guests + control channel)" : g_role == ROLE_GUEST ? "guest (asks the host for a slot; the host decides guest 1 / extra guest)" : g_role == ROLE_MENU ? "menu (idle: no co-op argument, no session; hosting / joining / leaving is started at run time through the API of zarapi.h)" : "passive (hook and log only)");
+    logf_("role=%s -> %s", g_cfg.role, g_role == ROLE_HOST ? "host (relay: DLL listeners for extra guests + control channel)" : g_role == ROLE_GUEST ? "guest (asks the host for a slot; the host decides guest 1 / extra guest)" : g_role == ROLE_MENU ? "menu (idle: no --coop-host / --coop-join argument, no session; hosting / joining / leaving is started at run time through the API of zarapi.h)" : "passive (hook and log only)");
     g_nonce = rand64();
-    if (g_role == ROLE_MENU) return;                    // stage 18: no start-time work at all (no event, no argument patching); rt_menu_init (init thread) does the rest
+    if (g_role == ROLE_MENU) {                          // stage 18: no start-time work at all (no event, no argument patching); rt_menu_init (init thread) does the rest. Stage 23: except the Steam logging wrappers (steamlog), installed here exactly as role steam-observe does
+        if (steamlog_active(&g_cfg)) {
+            so_observe_start(1);
+            if (g_sl_state == 1) logf_("STEAMLOG: Steam logging installed (steamlog = 1): all %d Steam import slots verified and patched with pass-through logging wrappers; own log file zar-steam-observe-%lu.log in the same folder", SO_NS, GetCurrentProcessId());
+            else logf_("STEAMLOG: REFUSED, no Steam wrapper installed and nothing patched: %s", g_sl_why);
+        } else logf_("STEAMLOG: off (steamlog = 0): no Steam logging wrappers, no zar-steam-observe log");
+        return;
+    }
+    if (g_cfg.steamlog) logf_("STEAMLOG: steamlog = 1 is only used with role = menu: ignored for role %s", g_cfg.role);
     g_hooks_ev = CreateEventW(NULL, TRUE, FALSE, NULL);
     args_install();
 }
@@ -1974,8 +1967,8 @@ static DWORD WINAPI notice_thread(LPVOID unused) {
     mh = CreateFileW(mp, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (mh != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(mh, nw, (DWORD)nl, &w, NULL); CloseHandle(mh); }
     logf_("VERSION notice: showing the message box once for game fingerprint %s", fp);
-    MessageBoxW(NULL, L"This version of Zombies Aren't Real is different from the one the co-op mod was built for.\n\nThe co-op mod has switched itself off for this session: the game starts as a normal solo game and nothing is shared with other players.\n\nTo play co-op, install an updated mod (ask the person who gave you the mod).\n\nThis message is shown only once per game version.",
-                L"Zombies Aren't Real - co-op mod inactive", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
+    MessageBoxW(NULL, L"This version of Zombies Aren't Real is different from the one the multiplayer mod was built for.\n\nThe multiplayer mod has switched itself off for this session: the game starts as a normal solo game and nothing is shared with other players.\n\nTo play multiplayer, install an updated mod (ask the person who gave you the mod).\n\nThis message is shown only once per game version.",
+                L"Zombies Aren't Real - multiplayer mod inactive", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND);
     logf_("VERSION notice: message box closed");
     return 0;
 }
@@ -2003,7 +1996,7 @@ static DWORD WINAPI init_thread2(LPVOID unused) {
         char fb[8]; if (env_get("ZAR_FORCE_VERSION_FAIL", fb, sizeof fb) && fb[0] == '1') { logf_("DEBUG: ZAR_FORCE_VERSION_FAIL=1 (development switch): pretending the code verification failed"); sig_cmd = 0; }
         if (!sig_cmd || (g_role == ROLE_GUEST && !sig_stamp)) {
             InterlockedExchange(&g_dormant, 1); InterlockedExchange(&g_args_go, 0);
-            logf_("VERSION: the game's code differs from the build this mod was written for: the mod is INACTIVE (no co-op argument supplied, no hook installed, no socket opened); the game starts as a normal solo game. An updated mod is needed.");
+            logf_("VERSION: the game's code differs from the build this mod was written for: the mod is INACTIVE (no --coop-host / --coop-join argument supplied, no hook installed, no socket opened); the game starts as a normal solo game. An updated mod is needed.");
             title_update();
             HANDLE nt = CreateThread(NULL, 0, notice_thread, NULL, 0, NULL); if (nt) CloseHandle(nt);
             return 0;
@@ -2118,6 +2111,6 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID res) {
         if (g_role == ROLE_STEAM_OBSERVE && g_title_on) { HANDLE lt = CreateThread(NULL, 0, label_thread, NULL, 0, NULL); if (lt) CloseHandle(lt); }      // stage 14: the observer's title tag only
         if (g_role != ROLE_OFF && g_role != ROLE_STEAM_OBSERVE) { HANDLE t = CreateThread(NULL, 0, init_thread, NULL, 0, NULL); if (t) CloseHandle(t); else if (g_hooks_ev) SetEvent(g_hooks_ev); }   // hooks + sockets on a thread: no work under loader lock
     }
-    else if (reason == DLL_PROCESS_DETACH && g_role == ROLE_STEAM_OBSERVE) so_stop();     // final statistics (never blocks)
+    else if (reason == DLL_PROCESS_DETACH && (g_role == ROLE_STEAM_OBSERVE || g_sl_state == 1)) so_stop();     // final statistics (never blocks)
     return TRUE;
 }

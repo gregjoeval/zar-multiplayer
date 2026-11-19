@@ -528,7 +528,7 @@ void zar_state(ZarSnapshot *o) {
     { int f = (int)(g_mt_gap_max_us / 1000); o->frame_gap_max_ms = InterlockedCompareExchange(&g_mt_frames, 0, 0) > 1 ? f : -1; }
 }
 
-// ------------------------------------------------------------------ debug-only test control (ZAR_TEST_CONTROL=1): a named pipe \\.\pipe\zar-coop-test-<pid>, this user only, no remote clients
+// ------------------------------------------------------------------ debug-only test control (ZAR_TEST_CONTROL=1): a named pipe \\.\pipe\zar-multiplayer-test-<pid>, this user only, no remote clients
 static int tc_state_text(char *b, size_t n) {
     ZarSnapshot s; zar_state(&s); int k = 0;
     k += snprintf(b + k, n - k, "state=%s fail=%s players=%d my_index=%d ready=%d screen_ok=%d mode=%lld phase=%d port=%d lan=%d has_key=%d modified=%d frames_gap_max_ms=%d seq=%u\n",
@@ -557,7 +557,7 @@ static void tc_handle(const char *line, char *out, size_t n) {
     tc_state_text(out + k, n - k);
 }
 static DWORD WINAPI tc_thread(LPVOID unused) {
-    (void)unused; char name[80]; snprintf(name, sizeof name, "\\\\.\\pipe\\zar-coop-test-%lu", GetCurrentProcessId());
+    (void)unused; char name[80]; snprintf(name, sizeof name, "\\\\.\\pipe\\zar-multiplayer-test-%lu", GetCurrentProcessId());
     SECURITY_ATTRIBUTES sa; memset(&sa, 0, sizeof sa); sa.nLength = sizeof sa; PSECURITY_DESCRIPTOR sd = NULL;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorA("D:P(A;;GA;;;OW)(A;;GA;;;SY)", SDDL_REVISION_1, &sd, NULL)) { logf_("TESTCTL: could not build the pipe's access list: the test pipe is NOT created"); return 1; }
     sa.lpSecurityDescriptor = sd;
@@ -596,9 +596,12 @@ static void rt_menu_init(void) {
         MH_STATUS ms = MH_Initialize(); logf_("MH_Initialize=%s", MH_StatusToString(ms));
         if (ms == MH_OK && msg_layer_only()) {
             g_mt_hook = mt_pump; g_msg_tid = 0; InterlockedExchange(&g_api_ready, 1);
+            char slx[360]; if (g_sl_state == 1) snprintf(slx, sizeof slx, "; PLUS, in the exe's import table only (data, no code patched), %d pass-through Steam logging wrappers (steamlog = 1, all slots verified before patching; they only read and log, into zar-steam-observe-%lu.log)", SO_NS, GetCurrentProcessId());
+            else if (g_sl_state == 2) snprintf(slx, sizeof slx, "; Steam logging (steamlog = 1) was REFUSED, so no Steam wrapper is installed (%.200s)", g_sl_why);
+            else snprintf(slx, sizeof slx, "; no Steam logging wrappers (steamlog = 0)");
             ovl_setup();      // stage 19: the in-game panel (event hook now, Present patch once the swap chain exists); logs its own line, switched off by overlay = 0
-            logf_("MENU idle: role = menu, game code verified (4 routine windows of the host / join / leave code + lockstep signatures + free_all / coop_say / tr_format windows). INSTALLED: exactly one hook, the game's per-frame free_all at rva 0x%x (acts only for the frame function's call at rva 0x%x, once per frame, on the main thread). "
-                  "NOT installed: no Winsock hook, no lockstep / pool / bar / cursor / status-line hook, no leaderboard guard, no command-line argument. No listener, no socket, no network thread, no control channel exists. The game behaves as unmodified until the in-game menu calls zar_host / zar_join.", MSG_RVA_LAYER, MSG_RVA_SITE);
+            logf_("MENU idle: role = menu, game code verified (4 routine windows of the host / join / leave code + lockstep signatures + free_all / coop_say / tr_format windows). INSTALLED: exactly one code hook, the game's per-frame free_all at rva 0x%x (acts only for the frame function's call at rva 0x%x, once per frame, on the main thread)%s. "
+                  "NOT installed: no Winsock hook, no lockstep / pool / bar / cursor / status-line hook, no leaderboard guard, no command-line argument. No listener, no socket, no network thread, no control channel exists. The game behaves as unmodified until the in-game menu calls zar_host / zar_join (the Steam logging wrappers, when installed, only log).", MSG_RVA_LAYER, MSG_RVA_SITE, slx);
         } else { InterlockedExchange(&g_dormant, 1); logf_("MENU: could not install the main-thread hook: the API is refused"); }
     }
     if (tc) { HANDLE t = CreateThread(NULL, 0, tc_thread, NULL, 0, NULL); if (t) CloseHandle(t); }

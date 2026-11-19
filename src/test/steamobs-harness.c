@@ -7,12 +7,14 @@
 //   H5 hostile / odd inputs: NULL and unmapped pointers, partly readable structs, absurd sizes: no crash, same return value, the observer is not disabled by them (with this toolchain a __try does not catch a faulting load in its own body, so the wrappers read caller memory only through ReadProcessMemory; this test is what proves that)
 //   H6 re-entrancy (an original that calls the wrapper again, also a different one) and 8 threads x 20000 calls: results identical to the reference, no deadlock, no fault
 //   H7 before start / after stop: pass-through only
+//   H9 (stage 23) the observer next to the leaderboard upload guard (iat.h): disjoint slots, either install order, both work, nothing double-wrapped
 //   H8 privacy: a scripted two-player session with known ids / names flows through the wrappers: the log has none of them
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
 #include "../mod/steamobs_win.h"
+#include "../mod/iat.h"
 
 static int fails, nchecks;
 #define CHECK(c, ...) do { nchecks++; if (!(c)) { fails++; printf("FAIL(line %d): ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
@@ -276,6 +278,52 @@ static void h8_privacy(void) {
     printf("   (privacy run log, %zu bytes)\n", lgn); if (getenv("SO_DUMP")) fputs(lg, stdout);
 }
 
+// ------------------------------------------------------------------ H9 (stage 23): the observer next to the other users of import slots (iat.h: leaderboard upload guard, GetCommandLine). Same synthetic image + one 20th import, the real UploadLeaderboardScore slot.
+static int g_lb_calls, g_lb_block; static void *g_lb_orig;
+static uint64_t f_upload(void *i, uint64_t lb, int m, int32_t sc, const int32_t *d, int n) { (void)i; (void)m; (void)d; (void)n; g_lb_calls++; return lb ^ (uint64_t)sc; }          // "Steam's" function
+static uint64_t (*lb_old)(void *, uint64_t, int, int32_t, const int32_t *, int);
+static uint64_t lb_guard(void *i, uint64_t lb, int m, int32_t sc, const int32_t *d, int n) { if (g_lb_block) return 0; return lb_old(i, lb, m, sc, d, n); }                          // same shape as h_upload in zarhook.c
+static FARPROC real_fn9(void *ud, const char *name) { if (!strcmp(name, "SteamAPI_ISteamUserStats_UploadLeaderboardScore")) return (FARPROC)f_upload; return real_fn(ud, name); }
+static Img build_image9(void) {
+    Img im = build_image("steam_api64.dll"); uint8_t *b = im.b; int i = SO_NS;          // 20th import of the same descriptor, right after the 19
+    const char *nm = "SteamAPI_ISteamUserStats_UploadLeaderboardScore"; uint32_t nr = 0x2400 + (uint32_t)i * 0x60; memcpy(b + nr + 2, nm, strlen(nm) + 1);
+    *(uint64_t *)(b + 0x800 + 8 * i) = nr; *(uint64_t *)(b + IAT_RVA + 8 * i) = (uint64_t)(uintptr_t)f_upload;
+    uint8_t *th = b + TEXT_RVA + 6 * i; th[0] = 0xFF; th[1] = 0x25; put32(th + 2, (uint32_t)((int32_t)(IAT_RVA + 8 * i) - (int32_t)(TEXT_RVA + 6 * i + 6)));
+    return im;
+}
+static int guard_install(Img *im) {        // the production lookup + patch of leaderboard_hook_install (zarhook.c), on the synthetic image
+    void **sl = iat_slot((HMODULE)im->b, "steam_api64.dll", "SteamAPI_ISteamUserStats_UploadLeaderboardScore");
+    if (!sl || *sl != (void *)f_upload) return 0;
+    void *old; if (!iat_patch(sl, (void *)lb_guard, &old)) return 0; lb_old = (uint64_t (*)(void *, uint64_t, int, int32_t, const int32_t *, int))old; return 1;
+}
+static void h9_chain(void) {
+    // static facts about the production tables
+    for (int i = 0; i < SO_NS; i++) { CHECK(strcmp(SO_SLOTS[i].name, "SteamAPI_ISteamUserStats_UploadLeaderboardScore") != 0, "H9 observer slot %d is not the leaderboard slot", i);
+        CHECK(SO_SLOTS[i].rva != GA_IMP_UploadLeaderboardScore && SO_SLOTS[i].rva != GA_IMP_GetCommandLineA && SO_SLOTS[i].rva != GA_IMP_GetCommandLineW, "H9 observer slot %d (rva 0x%x) is disjoint from the leaderboard / GetCommandLine slots", i, (unsigned)SO_SLOTS[i].rva); }
+    so_start(sink, NULL);                         // (h7 stopped the observer)
+    for (int order = 0; order < 2; order++) {       // order 0: observer first (menu start-up), then the guard (first session); order 1: the other way round
+        Img im = build_image9(); SoInstall r; reset_log(); g_lb_calls = 0; g_lb_block = 0; for (int i = 0; i < SO_NS; i++) g_slotp[i] = im.b + IAT_RVA + 8 * i;
+        void **lbslot = (void **)(im.b + IAT_RVA + 8 * SO_NS); memset(&r, 0, sizeof r);
+        if (order == 1) CHECK(guard_install(&im), "H9[%d] guard installed first", order);
+        so_install(im.b, "steam_api64.dll", real_fn9, NULL, g_tab, SO_WRAP, g_so_orig, SO_NS, &r);
+        CHECK(r.ok && r.patched == SO_NS && slots_patched(&im), "H9[%d] observer installs all %d slots %s: %s", order, SO_NS, order ? "after the guard" : "before the guard", r.why);
+        if (order == 0) CHECK(guard_install(&im), "H9[%d] guard installs after the observer (its slot still holds Steam's export)", order);
+        CHECK(slots_patched(&im) && *lbslot == (void *)lb_guard, "H9[%d] all 19 observer slots hold wrappers AND the leaderboard slot holds the guard", order);
+        // calls: the guard passes through to "Steam" and the result is unchanged; the observer's slots still work; blocked uploads never reach Steam
+        uint64_t (*up)(void *, uint64_t, int, int32_t, const int32_t *, int) = (uint64_t (*)(void *, uint64_t, int, int32_t, const int32_t *, int))*lbslot;
+        uint64_t v = up(NULL, 0x1234, 1, 77, NULL, 0); CHECK(v == (0x1234ull ^ 77) && g_lb_calls == 1, "H9[%d] unmodified session: upload passes through to Steam (%llx, %d call)", order, (unsigned long long)v, g_lb_calls);
+        g_lb_block = 1; v = up(NULL, 0x1234, 1, 77, NULL, 0); CHECK(v == 0 && g_lb_calls == 1, "H9[%d] modified session: upload blocked, Steam not called", order);
+        uint64_t (*cr)(void *, int32_t, int32_t) = (uint64_t (*)(void *, int32_t, int32_t))*(void **)g_slotp[SOS_CREATE]; rec.called = 0; uint64_t cv = cr((void *)0x10, 2, 4);
+        CHECK(rec.called == 1 && cv == mix(0x10, 2, 4), "H9[%d] an observed Steam call still reaches the original with the same result next to the guard", order);
+        CHECK(lg_has("LOBBY") || lg_has("lobby") || lg_has("Lobby"), "H9[%d] the observer logged it", order); if (getenv("SO_DUMP")) fputs(lg, stdout);
+        // nothing of the guard leaks into the observer's log and vice versa
+        CHECK(!lg_has("LEADERBOARD") && !lg_has("Upload"), "H9[%d] the observer log does not mention the leaderboard slot", order);
+        // a second observer install over a patched table is refused (the slots no longer hold the real exports): nothing is double-wrapped
+        SoInstall r2; so_install(im.b, "steam_api64.dll", real_fn9, NULL, g_tab, SO_WRAP, g_so_orig, SO_NS, &r2); CHECK(!r2.ok, "H9[%d] a second install over wrapped slots is refused: %s", order, r2.why);
+        free_image(&im);
+    }
+    // restore the harness' own state for the checks that follow
+}
 static LONG WINAPI crash_filter(EXCEPTION_POINTERS *e) { fprintf(stderr, "UNHANDLED exception %08lx at %p (module offset 0x%llx) accessing %p\n", e->ExceptionRecord->ExceptionCode, e->ExceptionRecord->ExceptionAddress, (unsigned long long)((uint8_t *)e->ExceptionRecord->ExceptionAddress - (uint8_t *)GetModuleHandleW(NULL)), e->ExceptionRecord->NumberParameters > 1 ? (void *)e->ExceptionRecord->ExceptionInformation[1] : NULL); return EXCEPTION_EXECUTE_HANDLER; }
 int main(void) {
     SetUnhandledExceptionFilter(crash_filter);
@@ -291,6 +339,7 @@ int main(void) {
     fprintf(stderr, "[h6_reentry_threads]\n"); h6_reentry_threads();
     fprintf(stderr, "[h7_off]\n"); h7_off();
     fprintf(stderr, "[h8_privacy]\n"); h8_privacy();
+    fprintf(stderr, "[h9_chain]\n"); h9_chain();
     // the synthetic table of the production wrapper list is complete: every slot has a distinct wrapper
     for (int i = 0; i < SO_NS; i++) for (int j = i + 1; j < SO_NS; j++) CHECK(SO_WRAP[i] != SO_WRAP[j], "wrappers %d and %d distinct", i, j);
     printf(fails ? "HARNESS: %d FAILURES (%d checks)\n" : "HARNESS: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks);

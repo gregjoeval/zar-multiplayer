@@ -154,7 +154,7 @@ static void t_s17_summary(void) {
     int64_t shown = t + NTC_SETTLE_MS;
     CHECK(!ntc_summary(&E, shown + NTC_SUM_DELAY_MS - 1, 1, o, sizeof o), "a notice keeps the line for its display time (%d ms)", NTC_SUM_DELAY_MS);
     CHECK(!ntc_summary(&E, shown + NTC_SUM_DELAY_MS + 1, 0, o, sizeof o), "never in a HUD mode (flash, not the menu line)");
-    CHECK(ntc_summary(&E, shown + NTC_SUM_DELAY_MS + 1, 1, o, sizeof o) && !strcmp(o, "CO-OP: 3 players - Carol (host), Bob, Dan"), "then the line settles on the roster summary: '%s'", o);
+    CHECK(ntc_summary(&E, shown + NTC_SUM_DELAY_MS + 1, 1, o, sizeof o) && !strcmp(o, "MULTIPLAYER: 3 players - Carol (host), Bob, Dan"), "then the line settles on the roster summary: '%s'", o);
     CHECK(ntc_summary(&E, shown + NTC_SUM_DELAY_MS + 1, 1, o, sizeof o), "(still due until the caller confirms it was written: it may have been blocked by a game message)");
     ntc_summary_done(&E); CHECK(!ntc_summary(&E, shown + 10 * NTC_SUM_DELAY_MS, 1, o, sizeof o), "written once, then left alone");
     // a new join: notice first, summary after it

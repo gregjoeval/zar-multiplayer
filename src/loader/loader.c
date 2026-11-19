@@ -1,16 +1,16 @@
-// loader.c - "Zombies Aren't Real co-op mod loader (stands in for dbghelp.dll)".
+// loader.c - "Zombies Aren't Real multiplayer mod loader (stands in for dbghelp.dll)".
 //
 // The game imports exactly one function from dbghelp.dll (MiniDumpWriteDump, for crash dumps). Windows looks for dbghelp.dll next to the exe first, so a file with that
 // name and that export placed next to the exe gets loaded at start-up, before the game's own code runs. This file is that stand-in. It does two things only:
 //   1. exports MiniDumpWriteDump and forwards it (lazily) to the real %SystemRoot%\System32\dbghelp.dll, so crash dumps keep working;
-//   2. when it is loaded into a process, loads <exe folder>\mods\zar-coop\zar-coop.dll if that file exists and the file <exe folder>\mods\zar-coop\DISABLED does not exist.
+//   2. when it is loaded into a process, loads <exe folder>\mods\zar-multiplayer\zar-multiplayer.dll if that file exists and the file <exe folder>\mods\zar-multiplayer\DISABLED does not exist.
 // No hooks, no sockets, no files written, no threads, no registry, nothing else. (The mod DLL decides by itself, from its zar.ini, whether it does anything: with role = off it
 // does nothing at all.) Loading from DllMain is deliberate: the game reads its command line right after start-up, so the mod has to be present before that.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
-static const WCHAR kMod[] = L"\\mods\\zar-coop\\zar-coop.dll";
-static const WCHAR kOff[] = L"\\mods\\zar-coop\\DISABLED";
+static const WCHAR kMod[] = L"\\mods\\zar-multiplayer\\zar-multiplayer.dll";
+static const WCHAR kOff[] = L"\\mods\\zar-multiplayer\\DISABLED";
 
 static void put(WCHAR *dst, const WCHAR *src) { while ((*dst = *src++) != 0) dst++; }
 

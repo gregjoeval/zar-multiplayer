@@ -1,5 +1,5 @@
-# build.ps1 - builds the two DLLs of the co-op mod from the sources in this folder. Relative paths only; nothing is installed anywhere.
-#   -Out    output folder (default: .\out)  ->  <Out>\dbghelp.dll (the loader) and <Out>\zar-coop.dll (the mod)
+# build.ps1 - builds the two DLLs of the multiplayer mod from the sources in this folder. Relative paths only; nothing is installed anywhere.
+#   -Out    output folder (default: .\out)  ->  <Out>\dbghelp.dll (the loader) and <Out>\zar-multiplayer.dll (the mod)
 #   -Cc     the C compiler: llvm-mingw's x86_64-w64-mingw32-clang (default: that name on PATH; or set ZAR_CC to a full path)
 # The resource compiler (llvm-windres, same folder as the compiler) is found next to -Cc, or on PATH.
 # The build embeds no build paths (compiled from this folder with relative names, -ffile-prefix-map) and no timestamps, so the same sources + compiler give identical files.
@@ -23,9 +23,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'loader build failed' }
     # the mod
     $mh = 'minhook'
-    & $cc @common -static -shared -o "$Out\zar-coop.dll" 'mod\zarhook.c' "$mh\src\buffer.c" "$mh\src\hook.c" "$mh\src\trampoline.c" "$mh\src\hde\hde64.c" "$obj\mod.res.o" `
+    & $cc @common -static -shared -o "$Out\zar-multiplayer.dll" 'mod\zarhook.c' "$mh\src\buffer.c" "$mh\src\hook.c" "$mh\src\trampoline.c" "$mh\src\hde\hde64.c" "$obj\mod.res.o" `
         "-I$mh\include" -Imod -lws2_32 -liphlpapi -ladvapi32 -lgdi32 -luuid -fms-extensions -Wno-incompatible-pointer-types-discards-qualifiers
-    if ($LASTEXITCODE -ne 0) { throw 'zar-coop.dll build failed' }
+    if ($LASTEXITCODE -ne 0) { throw 'zar-multiplayer.dll build failed' }
     Remove-Item -Recurse -Force $obj
 } finally { Pop-Location }
-Get-Item "$Out\dbghelp.dll", "$Out\zar-coop.dll" | Select-Object Name, Length | Format-Table -AutoSize
+Get-Item "$Out\dbghelp.dll", "$Out\zar-multiplayer.dll" | Select-Object Name, Length | Format-Table -AutoSize

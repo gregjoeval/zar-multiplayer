@@ -1,4 +1,4 @@
-// zarapi.h (stage 18; mod 19.0: one port per session) - the run-time co-op API of zar-coop.dll for the in-game menu / overlay. PUBLIC: plain C types and prototypes only, no Windows or game types.
+// zarapi.h (stage 18; mod 19.0: one port per session) - the run-time co-op API of zar-multiplayer.dll for the in-game menu / overlay. PUBLIC: plain C types and prototypes only, no Windows or game types.
 // The implementation is in zarhook.c (inside the same DLL) and runtime.h; the pure parts (state machine, address / key checks, ini merge, test-control parser) are in rtapi.h.
 //
 // Preconditions: the process was started with role = menu in zar.ini (otherwise every call is refused with ZAR_E_NOT_MENU) and the game build is the one the mod was written for

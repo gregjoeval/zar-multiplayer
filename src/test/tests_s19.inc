@@ -115,7 +115,7 @@ static void s19_views(void) {
     ui_init(&u, "17.0"); s = s19_snap(ZS_IDLE, 4); s19_build(&u, &s, 1280, 720); CHECK(u.lx < 40 && u.ly < 40 && u.lw < 320 && u.lh < 70, "S19 launcher geometry %d,%d %dx%d", u.lx, u.ly, u.lw, u.lh);
     for (int st = ZS_IDLE; st <= ZS_LEAVING; st++) {            // launcher text per state
         ui_init(&u, "17.0"); s = s19_snap(st, 4); s19_build(&u, &s, 1280, 720); char t[2000]; s19_alltext(&s19_draw, t, sizeof t);
-        const char *want = st == ZS_HOSTING ? "HOSTING 3" : st == ZS_HOSTING_WAIT || st == ZS_STARTING_HOST ? "HOSTING" : st == ZS_CONNECTING ? "JOINING" : st == ZS_JOINED ? "JOINED 3" : st == ZS_FAILED ? "CO-OP MOD !" : "CO-OP MOD";
+        const char *want = st == ZS_HOSTING ? "HOSTING 3" : st == ZS_HOSTING_WAIT || st == ZS_STARTING_HOST ? "HOSTING" : st == ZS_CONNECTING ? "JOINING" : st == ZS_JOINED ? "JOINED 3" : st == ZS_FAILED ? "MULTIPLAYER MOD !" : "MULTIPLAYER MOD";
         CHECK(strstr(t, want) != NULL, "S19 launcher text for state %d: '%s' lacks '%s'", st, t, want);
     }
     // view per state when open

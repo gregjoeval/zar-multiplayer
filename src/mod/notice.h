@@ -24,7 +24,7 @@
 #define NTC_TXT 112              // longest notice text incl. the terminator (the game's flash holds 256 bytes and wraps to 3 lines)
 #define NTC_NAME 20              // longest player name shown (display only; the wire / roster keep their own limit)
 #define NTC_SETTLE_MS 1200       // a join notice waits this long so that the player's own name can arrive
-#define NTC_SELF_SETTLE_MS 2500  // the joining guest's own notice waits this long: the game's own "CO-OP: <host> joined" (sent right after the link is up) is then shown first and is not what replaces ours
+#define NTC_SELF_SETTLE_MS 2500  // the joining guest's own notice waits this long: the game's own "MULTIPLAYER: <host> joined" (sent right after the link is up) is then shown first and is not what replaces ours
 #define NTC_MIN_SHOW_MS 4000     // a notice stays at least this long before the next one replaces it
 #define NTC_STOMP_AGE_MS 2000    // a game flash may be replaced only once it has been on screen this long ...
 #define NTC_STOMP_WAIT_MS 6000   // ... and only if the oldest queued notice has waited at least this long
@@ -91,11 +91,11 @@ static size_t ntc_scrub(char *b, size_t n, size_t cap, const char *key) {
 }
 
 // ------------------------------------------------------------------ the roster summary (the persistent blue menu line) and the in-game status line
-// summary: "CO-OP: 5 players - Carol (host), Guest 1, Guest 2, Guest 3 +1" (empty while fewer than 3 players: a plain host + 1 guest session is never touched)
+// summary: "MULTIPLAYER: 5 players - Carol (host), Guest 1, Guest 2, Guest 3 +1" (empty while fewer than 3 players: a plain host + 1 guest session is never touched)
 static void ntc_sum_build(Ntc *E, int64_t now) {
     char s[SM_MAX + 1]; s[0] = 0;
     if (E->p_count >= 3) {
-        int tot = E->p_count, n = snprintf(s, sizeof s, "CO-OP: %d players -", tot), added = 0;
+        int tot = E->p_count, n = snprintf(s, sizeof s, "MULTIPLAYER: %d players -", tot), added = 0;
         for (int i = 0; i <= NG_MAX; i++) if (E->p_present[i]) {
             char nm[NTC_NAME + 10]; snprintf(nm, sizeof nm, "%s%s", E->p_name[i], i == 0 ? " (host)" : "");
             int rem_after = tot - (added + 1), need = (added ? 2 : 1) + (int)strlen(nm), suf = rem_after > 0 ? 4 : 0;
@@ -221,19 +221,19 @@ static void ntc_compose(const Ntc *E, const NqItem *it, char *o, size_t cap) {
         int live = 0; char nm[NI_MAX][NTC_NAME + 1];
         for (int j = 0; j < it->n; j++) { int i = it->idx[j]; if (it->kind == NK_JOIN && i >= 0 && i <= NG_MAX && E->p_present[i]) strcpy(nm[j], E->p_name[i]); else strcpy(nm[j], it->nm[j]); live++; }
         const char *verb = it->kind == NK_JOIN ? "joined" : "left";
-        if (live == 1) snprintf(o, cap, "CO-OP: %s %s - %s", nm[0], verb, pl);
-        else if (live == 2) snprintf(o, cap, "CO-OP: %s, %s %s - %s", nm[0], nm[1], verb, pl);
-        else snprintf(o, cap, "CO-OP: %d players %s - %s", live, verb, pl);
+        if (live == 1) snprintf(o, cap, "MULTIPLAYER: %s %s - %s", nm[0], verb, pl);
+        else if (live == 2) snprintf(o, cap, "MULTIPLAYER: %s, %s %s - %s", nm[0], nm[1], verb, pl);
+        else snprintf(o, cap, "MULTIPLAYER: %d players %s - %s", live, verb, pl);
     } else if (it->kind == NK_SELF) {
-        snprintf(o, cap, "CO-OP: joined as Guest %d - host %s, %s", it->self_idx, E->p_name[0][0] ? E->p_name[0] : "Host", pl);
+        snprintf(o, cap, "MULTIPLAYER: joined as Guest %d - host %s, %s", it->self_idx, E->p_name[0][0] ? E->p_name[0] : "Host", pl);
     } else {
         switch (it->fail) {
-        case NF_SOLO:   snprintf(o, cap, "CO-OP: host not reachable - playing solo"); break;
-        case NF_BADKEY: snprintf(o, cap, "CO-OP: host refused - wrong password"); break;
-        case NF_FULL:   snprintf(o, cap, "CO-OP: host is full - will keep trying"); break;
-        case NF_INCOMPAT: snprintf(o, cap, "CO-OP: not a compatible host (older mod version?)"); break;
-        case NF_HOSTVER:  snprintf(o, cap, "CO-OP: host uses a different mod version"); break;
-        default:        snprintf(o, cap, "CO-OP: lost the host - the session has ended"); break;
+        case NF_SOLO:   snprintf(o, cap, "MULTIPLAYER: host not reachable - playing solo"); break;
+        case NF_BADKEY: snprintf(o, cap, "MULTIPLAYER: host refused - wrong password"); break;
+        case NF_FULL:   snprintf(o, cap, "MULTIPLAYER: host is full - will keep trying"); break;
+        case NF_INCOMPAT: snprintf(o, cap, "MULTIPLAYER: not a compatible host (older mod version?)"); break;
+        case NF_HOSTVER:  snprintf(o, cap, "MULTIPLAYER: host uses a different mod version"); break;
+        default:        snprintf(o, cap, "MULTIPLAYER: lost the host - the session has ended"); break;
         }
     }
     (void)names; if (cap) o[cap - 1] = 0;

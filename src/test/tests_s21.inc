@@ -25,7 +25,7 @@ static void s21_codec(void) {
     CHECK(door_need(f, 0) == 7 && door_need(f, 6) == 7 && door_need(f, 7) == DOOR_DATA_LEN, "S21 need: 7 bytes until the type is known, then the exact preamble length (data)");
     n = door_enc_ctl(f); CHECK(door_need(f, 7) == DOOR_CTL_LEN, "S21 need: control = 8");
     // what a stranger sends: decided at the FIRST wrong byte, never waits for more
-    const char *junk[] = { "GET / HTTP/1.1\r\n", "\x16\x03\x01\x02", "SSH-2.0-x", "ZCOX", "ZCO", "\x01", "\x00\x00\x00\x12", NULL };
+    const char *junk[] = { "GET / HTTP/1.1\r\n", "\x16\x03\x01\x02", "SSH-2.0-x", "ZMPX", "ZMP", "ZCOP", "ZCOP\x13\x00\x01\x00", "\x01", "\x00\x00\x00\x12", NULL };
     for (int i = 0; junk[i]; i++) { size_t jl = strlen(junk[i]); if (!jl) jl = 4; int r = door_parse((const uint8_t *)junk[i], jl, &h); CHECK(r == DOOR_BAD || (r == DOOR_MORE && jl < 4 && !memcmp(junk[i], DOOR_MAGIC, jl)), "S21 junk %d: result %d", i, r); }
     { uint8_t g[4] = { 'G', 'E', 'T', ' ' }; CHECK(door_parse(g, 1, &h) == DOOR_BAD, "S21 'G' alone is already not our magic"); }
     // a v18 guest's game: its first frame is a 4-byte little endian length + kind; a v18 guest's mod control hello likewise. Neither can ever look like the preamble.
@@ -33,13 +33,13 @@ static void s21_codec(void) {
       wr32(v18, 70); v18[4] = K_HELLO; CHECK(door_parse(v18, 30, &h) == DOOR_BAD, "S21 a v18 game Hello frame is not a preamble"); }
     // wrong version: magic ok, another protocol number
     { n = door_enc_ctl(f); f[4] = 18; int r = door_parse(f, 6, &h); CHECK(r == DOOR_VERSION && h.proto == 18, "S21 protocol 18 -> version mismatch (decided after 6 bytes)");
-      f[4] = 20; r = door_parse(f, 8, &h); CHECK(r == DOOR_VERSION && h.proto == 20, "S21 protocol 20 -> version mismatch"); f[4] = 0; f[5] = 1; r = door_parse(f, 8, &h); CHECK(r == DOOR_VERSION && h.proto == 256, "S21 protocol 256 -> version mismatch");
+      f[4] = 19; r = door_parse(f, 8, &h); CHECK(r == DOOR_VERSION && h.proto == 19, "S21 protocol 19 -> version mismatch"); f[4] = 0; f[5] = 1; r = door_parse(f, 8, &h); CHECK(r == DOOR_VERSION && h.proto == 256, "S21 protocol 256 -> version mismatch");
       n = door_enc_ctl(f); f[6] = 3; CHECK(door_parse(f, 8, &h) == DOOR_BAD, "S21 unknown type"); n = door_enc_ctl(f); f[6] = 0; CHECK(door_parse(f, 7, &h) == DOOR_BAD, "S21 type 0"); n = door_enc_ctl(f); f[7] = 1; CHECK(door_parse(f, 8, &h) == DOOR_BAD, "S21 reserved byte set"); }
     // acks (the guest's reading of the host's answer)
     { int st; unsigned pr; n = door_enc_ack(f, DOOR_ACK_OK); CHECK(door_parse_ack(f, n, &st, &pr) == DOOR_OK && st == 0, "S21 ack ok");
       n = door_enc_ack(f, DOOR_ACK_BUSY); CHECK(door_parse_ack(f, n, &st, &pr) == DOOR_OK && st == DOOR_ACK_BUSY, "S21 ack busy");
       n = door_enc_ack(f, DOOR_ACK_VERSION); CHECK(door_parse_ack(f, n, &st, &pr) == DOOR_VERSION, "S21 ack 'version differs' = mismatch");
-      n = door_enc_ack(f, 0); f[4] = 20; CHECK(door_parse_ack(f, n, &st, &pr) == DOOR_VERSION && pr == 20, "S21 ack from another protocol = mismatch (host protocol reported)");
+      n = door_enc_ack(f, 0); f[4] = 19; CHECK(door_parse_ack(f, n, &st, &pr) == DOOR_VERSION && pr == 19, "S21 ack from another protocol = mismatch (host protocol reported)");
       n = door_enc_ack(f, 9); CHECK(door_parse_ack(f, n, &st, &pr) == DOOR_BAD, "S21 ack with an unknown status"); n = door_enc_ack(f, 0); f[7] = 5; CHECK(door_parse_ack(f, n, &st, &pr) == DOOR_BAD, "S21 ack reserved byte");
       for (uint32_t cut = 0; cut < DOOR_ACK_LEN; cut++) { n = door_enc_ack(f, 0); int r = door_parse_ack(f, cut, &st, &pr); CHECK(r == DOOR_MORE, "S21 truncated ack (%u) asks for more", cut); }
       uint8_t g[8] = { 0, 0, 0, 40, K_HELLO, 1, 2, 3 }; CHECK(door_parse_ack(g, 8, &st, &pr) == DOOR_BAD, "S21 a v18 host game's frame is not an ack"); CHECK(door_parse_ack(g, 1, &st, &pr) == DOOR_BAD, "S21 ... decided at the first byte"); }

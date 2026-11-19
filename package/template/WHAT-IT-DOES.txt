@@ -1,0 +1,79 @@
+WHAT THE MULTIPLAYER MOD DOES  (one page, factual; version @@MODVER@@)
+================================================================
+
+FILES
+  <game folder>\dbghelp.dll                    the LOADER (about 5 KB).
+  <game folder>\zar-multiplayer-READ-ME-FIRST.txt     a short note (the only other file outside mods\zar-multiplayer; Remove.cmd deletes it).
+  <game folder>\mods\zar-multiplayer\zar-multiplayer.dll     the MOD.
+  <game folder>\mods\zar-multiplayer\zar.ini          your settings.   ...\logs\  the mod's logs.   ...\src\  all source.   ...\Remove.cmd  removes the loader.
+  Remove.cmd is a plain .cmd that uses only programs that are part of Windows (certutil, findstr, del); no elevation, no registry / firewall / router / Windows settings. It deletes
+  <game folder>\dbghelp.dll only if its SHA-256 equals loader-sha256 in version.txt, and the note above.
+Nothing else is installed. No registry entries, no services, no scheduled tasks, no firewall / router / Windows settings.
+No game file is modified (the exe and steam_api64.dll stay byte-identical; the game's own folders are not written by the mod).
+
+THE LOADER (src\loader\loader.c, about 60 lines)
+The game imports one function from dbghelp.dll (MiniDumpWriteDump, for crash dumps). Windows loads a dbghelp.dll found next to the exe before the one in
+System32, so a file with that name and export is loaded at start-up. Ours (a) forwards MiniDumpWriteDump to the real System32\dbghelp.dll, and (b) loads
+mods\zar-multiplayer\zar-multiplayer.dll if it exists and mods\zar-multiplayer\DISABLED does not. It has no hooks, opens no sockets, writes no files, starts no threads.
+
+THE MOD, BY SETTING  (role in zar.ini; the zip ships role = menu)
+role = off: the mod reads zar.ini, writes ONE line to logs\zar-multiplayer-off.txt and does nothing else: no hooks, no sockets, no threads, no import-table changes, no log of any other kind.
+role = menu (normal mode): the mod starts idle: no session, no listener, no socket, no network thread. After checking the game's code byte for byte it installs one hook on the game's
+  per-frame routine (runs the queued host / join / leave calls on the game's main thread), the in-game panel (below) and - unless steamlog = 0 - the Steam log (next section). Hosting or joining
+  from the panel then installs the session machinery (Winsock wrappers, lockstep and feature hooks, the leaderboard guard) and keeps it installed, inert between sessions.
+role = steam-observe (development / test): ONLY the Steam log, nothing else (no panel, no session), plus the tag " [OBSERVE]" on the window title.
+role = host / guest (settings-file mode, for developers and scripts): like a session started from the panel, but fixed at start-up by zar.ini.
+
+THE STEAM LOG  (role = menu unless steamlog = 0; role = steam-observe always)
+OBSERVE ONLY. The mod replaces 19 entries of the exe's own import table for steam_api64.dll (data only; the exe and the DLL files are not modified) with small pass-through wrappers: Steam lobby calls
+(CreateLobby, JoinLobby, LeaveLobby, GetLobbyOwner, GetNumLobbyMembers, GetLobbyMemberByIndex, the invite dialog), the callback pump (Init, RunFrame, GetNextCallback, FreeLastCallback,
+GetAPICallResult), the four networking-messages calls (SendMessageToUser, ReceiveMessagesOnChannel, AcceptSessionWithUser, CloseSessionWithUser), SetGlobalConfigValueInt32, GetSteamID and InitFlat.
+Each wrapper calls the real function with the same arguments, returns exactly its result, reads (never writes) the few bytes it wants to log, calls no Steam function itself and never waits for anything
+(if another thread is writing the log at that moment the event is only counted). Before patching, the mod checks that every entry is where it expects it, still holds the real Steam function and is reached
+only through the usual jump thunk; if anything differs it patches nothing and says why in the log. The leaderboard guard (below) uses a different import entry, so the two never share a slot.
+It writes logs\zar-steam-observe-<number>.log next to zar-multiplayer-<number>.log. Steam IDs appear only as per-file tokens (user#1, lobby#1), player names never (only the name length), IP addresses never,
+text never; game messages are logged as kind, size and at most the first 24 bytes. steamlog = 0 (or ZAR_STEAMLOG=0) switches it off in role = menu and gives exactly the behaviour without it.
+
+THE IN-GAME PANEL  (role = menu; overlay = 0 switches just this part off)
+  - ONE hook on the game's input callback (sokol's event callback). While the panel is open the mod keeps mouse, keyboard and character events away from the game; while it is closed every event passes through
+    unchanged, except a click on the MULTIPLAYER MOD button and the hotkey (Ctrl+Shift+O);
+  - ONE data write into the vtable of the game's D3D11 swap chain (the Present entry). Right before the game presents a frame the mod draws its panel onto the game's picture with the game's own D3D11 device (own
+    shaders compiled at run time with the d3dcompiler_47.dll that is already loaded, own buffers, one font texture made from a Windows system font with GDI). It saves and restores every piece of graphics state it
+    touches and does nothing at all when the panel is closed and the game is not on a menu screen. Any error or unsupported display format switches the panel off for that run (title tag, one log line).
+  - Clipboard: touched ONLY when you press COPY next to the password (sets text) or PASTE / Ctrl+V (reads text once, at most one line, used only if it is a valid address / password).
+  - The password is drawn only after you press SHOW, is not written to any log, is not passed to any text routine of the game, and is wiped from the panel's memory when the session ends.
+  - The panel does not open a network connection of its own: HOST / JOIN call the mod's run-time functions. The mod does not touch the Steam overlay.
+
+DURING A SESSION  (started from the panel, or by role = host / guest)
+  - The game's start-up arguments --coop-host / --coop-join are supplied by the mod (role = host / guest: from zar.ini through the exe's two GetCommandLine import slots; from the panel: through the game's own
+    host / join routines). A guest first makes ONE bounded check (at most 1.5 s) that something answering with this mod's protocol is on the host's port; otherwise the game starts as a normal solo game.
+  - Hooks (MinHook, in-process, function entry points): the Winsock calls send / recv / sendto / recvfrom / WSASend / WSARecv / connect / WSAConnect / accept / bind / listen / closesocket, and a few game functions
+    (lockstep command queue, battle start, ability-pool swap, state hash) after checking their exact bytes. A game version it does not recognise leaves the game functions unhooked and the features off.
+  - The game's Steam leaderboard upload (the exe's import slot for SteamAPI_ISteamUserStats_UploadLeaderboardScore) is guarded: for a session the mod modified (more than one guest, extra pools / planning in use)
+    the upload returns 0 = "failed" instead of reaching Steam; otherwise it passes straight through.
+  - Window title: a short status tag (hosting / joined / host refused / host is full / host not reachable - playing solo / mod inactive: game version differs).
+  - If the game's code does not match the build (a game update) the mod becomes INACTIVE: no argument, no hook, no socket; ONE message box is shown per distinct game exe fingerprint (marker file
+    mods\zar-multiplayer\version-notice.txt: sizes and hash values only).
+  - messages = 1 (default): join / leave / failure notices, a roster summary and every player's ping are shown INSIDE the game with the game's own message routine, only for sessions with more than one guest.
+    Presentation only; two hooks installed after their exact bytes were checked; nothing simulated, hashed, saved or sent to the game is touched. messages = 0 turns it off.
+  - cursors = 1 (default): shows every player's cursor, name plate and pings. DRAWING ONLY: the host forwards each guest's cursor / ping messages as small private frames on the control connection (never on a
+    game stream); the mod runs the game's own cursor-drawing code once more per extra player. Exact-byte checks first; if any differs the feature stays off.
+  - Each player has their own battle-ability pool and extra guests take part in planning and battles (pool3 / plan3 / barfix): the same settings on every PC; they fall back together when someone differs.
+
+NETWORK
+Only TCP connections between the players' PCs, on ONE port: game_port (27015). The host's mod owns the only public listener, <bind>:27015 (the panel binds 0.0.0.0, so other PCs may connect; the key is
+required). The game's own listener is moved by the mod to 127.0.0.1 on an internal port: other computers cannot reach it. Every connection to the public port must begin with a short mod introduction
+(8 bytes: "ZMPL", the mod protocol number (20), the kind): a CONTROL connection (the guest's mod: key check, slot assignment, roster, feature agreement, state hashes, cursors, latency table) or, 16 bytes, a DATA
+connection (a guest's game stream, bound to an already authenticated control connection by a random number). The key is checked on the control connection for EVERY guest, the first included; a connection with
+no valid introduction, no matching authenticated control connection, or a stalled one (3 seconds) is closed without a single byte reaching the game. Hardening: at most 32 unfinished connections, 4 per source
+address, a source with 10 failed handshakes within 20 s is refused for a while, length caps everywhere, a constant-time key compare, no key in any log. A guest connects to the host only. The mod contacts no
+other server and sends no telemetry. The key is sent in plain text: it keeps strangers out, it is not encryption.
+Compatibility: the protocol number is 20 and the introduction tag is "ZMPL" (versions 19 and older used "ZCOP" and 19): version 20 does NOT work together with older versions. A host closes a connection that starts with the old tag and logs it; a guest then reports a host that is not compatible.
+
+FILES WRITTEN: only inside mods\zar-multiplayer: logs\ (zar-multiplayer-<number>.log, zar-steam-observe-<number>.log; each kind is rotated: at most 12 files / 40 MB; short event lines unless debug = 1), zar.ini (the panel
+remembers the last address and password there), version-notice.txt. The mod never reads or writes saves. It works inside the game's own process only.
+
+VERIFY / REBUILD
+Hashes: version.txt lists the SHA-256 of both DLLs and of the game exe the mod was built for. In a Command Prompt:   certutil -hashfile zar-multiplayer.dll SHA256   certutil -hashfile ..\..\dbghelp.dll SHA256
+Rebuild (Windows, PowerShell, llvm-mingw clang x86_64 on PATH or ZAR_CC set to its full path): open src\ and run  powershell -File build.ps1 -Out <folder>
+It produces dbghelp.dll and zar-multiplayer.dll without build paths or timestamps; with the same compiler the files should be identical to the shipped ones. src\EXPECTED-HASHES.txt repeats the hashes.

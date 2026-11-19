@@ -12,13 +12,13 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "FileDescription", "Zombies Aren't Real co-op mod loader (stands in for dbghelp.dll)\0"
-      VALUE "ProductName", "Zombies Aren't Real co-op mod\0"
+      VALUE "FileDescription", "Zombies Aren't Real multiplayer mod loader (stands in for dbghelp.dll)\0"
+      VALUE "ProductName", "Zombies Aren't Real multiplayer mod\0"
       VALUE "FileVersion", "9.0\0"
       VALUE "ProductVersion", "9.0\0"
       VALUE "OriginalFilename", "dbghelp.dll\0"
-      VALUE "InternalName", "zar-coop-loader\0"
-      VALUE "Comments", "Unofficial fan mod, not from the game's developers. Loads mods\\zar-coop\\zar-coop.dll next to the game and forwards MiniDumpWriteDump to the real dbghelp.dll. See mods\\zar-coop\\WHAT-IT-DOES.txt.\0"
+      VALUE "InternalName", "zar-multiplayer-loader\0"
+      VALUE "Comments", "Unofficial fan mod, not from the game's developers. Loads mods\\zar-multiplayer\\zar-multiplayer.dll next to the game and forwards MiniDumpWriteDump to the real dbghelp.dll. See mods\\zar-multiplayer\\WHAT-IT-DOES.txt.\0"
     END
   END
   BLOCK "VarFileInfo"
