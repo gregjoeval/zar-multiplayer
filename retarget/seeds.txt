@@ -4,164 +4,164 @@
 #        of=<id[+delta]> (window start relative to another entry)  len=<bytes> (window)  size=<bytes> (const: width of the immediate at rva)  modsig=<the exact byte string the mod scans for>
 #        r1=..;r2=.. explicit recipes  doc=<analysis note>
 # ---------------------------------------------------------------- functions the mod calls or hooks (MinHook entry hooks unless noted)
-FN_LINK_SEND|func|0x44BF0|loc=link_send;modsig=41 57 41 56 56 57 53 48 81 EC A0 01 00 00 80 3D AC 2F 68 00 02 0F 85 C4 02 00 00 48 8B 31 48 8B;doc=stage12\analysis\steam-transport.md|relay/transport (tx engage)|zarhook.c|game link_send: scan_signature must match once at this rva
-FN_LOCKSTEP_REMOTE_CMD|func|0x83920|modsig=41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 58 48 3B 0D ?? ?? ?? ?? 0F 8E 26 01 00 00 89 D6 3B;doc=stage5\analysis\per-seat-state.md|lockstep relay (remote Cmd hook)|zarhook.c,runtime.h|lockstep_remote_cmd(tick, seq, payload): hooked, canonical keys
-FN_LOCKSTEP_STAMP|func|0x35E050|modsig=41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC C8 00 00 00 0F 29 B4 24 B0 00 00 00 4C 89 CF 4C 89;doc=stage5\analysis\per-seat-state.md|lockstep relay (stamp hook, guests)|zarhook.c,runtime.h|lockstep_stamp: hooked on guests
-FN_COOP_SWAP|func|0x2F0F30|doc=stage5\analysis\per-seat-state.md|pool3 (per-seat state swap)|zarhook.c,runtime.h|swaps the two per-side state blocks; hooked with an asm detour
-FN_SIM_TICK_FN|func|0x188D00|doc=stage5\analysis\per-seat-state.md|pool3 (called by the mod)|zarhook.c|FUN_140188d00: called by the mod (env_tick); not hooked
-FN_COOP_START|func|0x2E62B0|doc=stage5\analysis\per-seat-state.md|pool3 (Start hook)|zarhook.c,runtime.h|FUN_1402e62b0: Start message handler (guest init); hooked
-FN_LOCKSTEP_MY_HASH|func|0x362820|loc=lockstep_my_hash;doc=stage5\analysis\per-seat-state.md|pool3 (hash hook)|zarhook.c,runtime.h|lockstep_my_hash: hooked
-FN_COOP_HOST_START|func|0x28F690|doc=stage18\analysis\runtime-role.md|runtime API (host)|runtime.h|called from the mod on the game's main thread
-FN_COOP_JOIN|func|0x2916E0|doc=stage18\analysis\runtime-role.md|runtime API (join)|runtime.h|called from the mod on the game's main thread
-FN_COOP_LEAVE|func|0x293400|loc=coop_leave;doc=stage18\analysis\runtime-role.md|runtime API (leave)|runtime.h|called from the mod on the game's main thread
-FN_BAR_RECONCILE|func|0x8BB20|doc=stage7\analysis\bar-slot.md|bar7 (battle bar)|zarhook.c|FUN_14008bb20: reconcile the 7-slot bar; called by the mod
-FN_FREE_ALL|func|0x798D0|doc=stage16\analysis\ingame-messages.md|messages / main-thread layer (hook)|msghook.h,zarhook.c|free_all(temp allocator): called once per frame from the frame function; 7 other callers
-FN_COOP_SAY|func|0x2AB30|loc=coop_say;doc=stage16\analysis\ingame-messages.md|messages (called)|msghook.h|coop_say(string*, Ctx*)
-FN_TR_FORMAT|func|0xBA740|doc=stage17\analysis\latency-and-messages.md|status line (hook)|msghook.h,zarhook.c|tr_format: lang lookup + placeholder substitution; hooked
-FN_SOKOL_EVENT|func|0x448F70|doc=stage19\analysis\overlay.md|overlay (event hook)|ovlhook.h|the game's sokol event callback; hooked
-FN_SOKOL_CALL_EVENT|func|0x4BBAA0|doc=stage19\analysis\overlay.md|overlay (verification only)|ovlhook.h|_sapp_call_event: code window verified
-FN_PING_LOCAL_INSERT|func|0x589E0|role=anchor;doc=stage11\analysis\pings.md|pings (verification only)|zarhook.c|local ping insertion
-FN_COOP_HANDLE|func|0x2B3960|role=anchor;loc=coop_handle;doc=stage2\ghidra\protocol.md|protocol (verification, Mark handler)|zarhook.c|message dispatcher; Mark handler (case 20) is inlined in it
-FN_BUILD_ID|func|0x29CCF0|role=semantic;doc=stage2\ghidra\protocol.md|semantic: build/content id of the Hello|(semantic check only)|the function the Hello handler compares the sender's build id against
-FN_CUR_DRAW_A|func|0x362CD0|role=anchor;doc=stage10\analysis\cursors.md|cursors / pings (hosts hook points)|zarhook.c|inlined cursor dot + ping ring loop live in this function
-FN_CUR_DRAW_B|func|0x36ECA0|role=anchor;doc=stage10\analysis\cursors.md|cursors (hosts hook points)|zarhook.c|inlined cursor name plate lives in this function
-FN_FRAME|func|0x3A20C0|role=anchor;loc=frame;doc=stage2\ghidra\protocol.md|messages / pings (hosts hook sites)|msghook.h,zarhook.c|per-frame function (77996 bytes). NEVER decompile this in Ghidra (see stage2\ghidra\protocol.md)
-FN_SIM_TICK|func|0x3D0EC0|role=anchor;doc=stage2\ghidra\protocol.md|pool3 (hosts swap sites)|zarhook.c|simulation tick (coop_fire / lockstep_take inlined)
+FN_LINK_SEND|func|0x45ec0|loc=link_send;modsig=41 57 41 56 56 57 53 48 81 EC A0 01 00 00 80 3D ?? ?? ?? ?? 02 0F 85 ?? ?? ?? ?? 48 8B 31 48 8B;doc=stage12\analysis\steam-transport.md|relay/transport (tx engage)|zarhook.c|game link_send: scan_signature must match once at this rva
+FN_LOCKSTEP_REMOTE_CMD|func|0x807a0|modsig=41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 58 48 3B 0D ?? ?? ?? ?? 0F 8E 26 01 00 00 89 D6 3B;doc=stage5\analysis\per-seat-state.md|lockstep relay (remote Cmd hook)|zarhook.c,runtime.h|lockstep_remote_cmd(tick, seq, payload): hooked, canonical keys
+FN_LOCKSTEP_STAMP|func|0x3a0f60|modsig=41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC C8 00 00 00 0F 29 B4 24 B0 00 00 00 4C 89 CF 4C 89;doc=stage5\analysis\per-seat-state.md|lockstep relay (stamp hook, guests)|zarhook.c,runtime.h|lockstep_stamp: hooked on guests
+FN_COOP_SWAP|func|0x318cb0|doc=stage5\analysis\per-seat-state.md|pool3 (per-seat state swap)|zarhook.c,runtime.h|swaps the two per-side state blocks; hooked with an asm detour
+FN_SIM_TICK_FN|func|0x18ba40|doc=stage5\analysis\per-seat-state.md|pool3 (called by the mod)|zarhook.c|FUN_140188d00: called by the mod (env_tick); not hooked
+FN_COOP_START|func|0x30d690|doc=stage5\analysis\per-seat-state.md;r1=sig("41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC ?? 05 00 00 44 0F 29 94 24");r2=strfn("coop.flash.start_missed")|pool3 (Start hook)|zarhook.c,runtime.h|FUN_1402e62b0: Start message handler (guest init); hooked
+FN_LOCKSTEP_MY_HASH|func|0x3a9790|loc=lockstep_my_hash;doc=stage5\analysis\per-seat-state.md|pool3 (hash hook)|zarhook.c,runtime.h|lockstep_my_hash: hooked
+FN_COOP_HOST_START|func|0x2b9250|doc=stage18\analysis\runtime-role.md|runtime API (host)|runtime.h|called from the mod on the game's main thread
+FN_COOP_JOIN|func|0x2bab30|doc=stage18\analysis\runtime-role.md|runtime API (join)|runtime.h|called from the mod on the game's main thread
+FN_COOP_LEAVE|func|0x2bd530|loc=coop_leave;doc=stage18\analysis\runtime-role.md|runtime API (leave)|runtime.h|called from the mod on the game's main thread
+FN_BAR_RECONCILE|func|0xa4860|doc=stage7\analysis\bar-slot.md;r1=callat(add(sig("4F 89 A4 F7 ?? ?? 00 00 E8 ?? ?? ?? ??"),8));r2=sig("56 57 53 48 83 EC 20 31 C9 48 8D 35 ?? ?? ?? ??")|bar7 (battle bar)|zarhook.c|FUN_14008bb20: reconcile the 7-slot bar; called by the mod
+FN_FREE_ALL|func|0x76b20|doc=stage16\analysis\ingame-messages.md;r1=callat(sig("E8 ?? ?? ?? ?? B0 01 86 06 48 81 C4 ?? 00 00 00"));r2=sig("48 83 EC 68 48 8B 01 48 85 C0 74 ?? 48 8B 49 08")|messages / main-thread layer (hook)|msghook.h,zarhook.c|free_all(temp allocator): called once per frame from the frame function; 7 other callers
+FN_COOP_SAY|func|0x2b3a0|loc=coop_say;doc=stage16\analysis\ingame-messages.md|messages (called)|msghook.h|coop_say(string*, Ctx*)
+FN_TR_FORMAT|func|0xbc5a0|doc=stage17\analysis\latency-and-messages.md|status line (hook)|msghook.h,zarhook.c|tr_format: lang lookup + placeholder substitution; hooked
+FN_SOKOL_EVENT|func|0x46b720|doc=stage19\analysis\overlay.md|overlay (event hook)|ovlhook.h|the game's sokol event callback; hooked
+FN_SOKOL_CALL_EVENT|func|0x4df770|doc=stage19\analysis\overlay.md|overlay (verification only)|ovlhook.h|_sapp_call_event: code window verified
+FN_PING_LOCAL_INSERT|func|0x5a090|role=anchor;doc=stage11\analysis\pings.md|pings (verification only)|zarhook.c|local ping insertion
+FN_COOP_HANDLE|func|0x2dda80|role=anchor;loc=coop_handle;doc=stage2\ghidra\protocol.md|protocol (verification, Mark handler)|zarhook.c|message dispatcher; Mark handler (case 20) is inlined in it
+FN_BUILD_ID|func|0x2c4ed0|role=semantic;doc=stage2\ghidra\protocol.md|semantic: build/content id of the Hello|(semantic check only)|the function the Hello handler compares the sender's build id against
+FN_CUR_DRAW_A|func|0x37d240|role=anchor;doc=stage10\analysis\cursors.md;r1=fn(add(sig("44 0F 5E ?? 80 3D ?? ?? ?? ?? 00 0F 84"),4));r2=locfn("gate_labels_build")|cursors / pings (hosts hook points)|zarhook.c|inlined cursor dot + ping ring loop live in this function
+FN_CUR_DRAW_B|func|0x397e80|role=anchor;doc=stage10\analysis\cursors.md;r1=fn(add(sig("48 83 3D ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 80 3D ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 80 3D ?? ?? ?? ?? 00 0F 84"),27));r2=sig("41 57 41 56 41 55 41 54 56 57 55 53 B8 78 20 00 00")|cursors (hosts hook points)|zarhook.c|inlined cursor name plate lives in this function
+FN_FRAME|func|0x3c1d30|role=anchor;loc=frame;doc=stage2\ghidra\protocol.md;r1=fn(sig("48 3B 1D ?? ?? ?? ?? 7C ?? 48 C7 05 ?? ?? ?? ?? 00 00 00 00 48 8D"));r2=locfn("frame")|messages / pings (hosts hook sites)|msghook.h,zarhook.c|per-frame function (77996 bytes). NEVER decompile this in Ghidra (see stage2\ghidra\protocol.md)
+FN_SIM_TICK|func|0x3f1770|role=anchor;doc=stage2\ghidra\protocol.md;r1=sig("41 57 41 56 41 55 41 54 56 57 55 53 B8 ?? 5B 00 00 E8");r2=locfn("ac130_blast")|pool3 (hosts swap sites)|zarhook.c|simulation tick (coop_fire / lockstep_take inlined)
 # ---------------------------------------------------------------- hook points in the middle of a function
-HK_CUR_PING|hook|0x36484F||pings (colour hook)|curhook.h,zarhook.c|inside the ping ring loop of FUN_140362cd0, after the entry colour is loaded
-HK_CUR_A_ENTRY|hook|0x364153||cursors (draw block A entry)|curhook.h,zarhook.c|FUN_140362cd0 dot + underline block: entry
-HK_CUR_A_EXIT|hook|0x364523||cursors (draw block A exit)|curhook.h,zarhook.c|exit of block A
-HK_CUR_B_ENTRY|hook|0x36F2BC||cursors (draw block B entry)|curhook.h,zarhook.c|FUN_14036eca0 name plate: entry
-HK_CUR_B_EXIT|hook|0x36F557||cursors (draw block B exit)|curhook.h,zarhook.c|exit of block B
+HK_CUR_PING|hook|0x37eda6|r1=in(locfn("gate_labels_build"),"48 C1 E0 20 48 09 C1 48 89 DA E8");r2=sig("48 C1 E0 20 48 09 C1 48 89 DA")|pings (colour hook)|curhook.h,zarhook.c|inside the ping ring loop of FUN_140362cd0, after the entry colour is loaded
+HK_CUR_A_ENTRY|hook|0x37e694|r1=add(sig("44 0F 5E ?? 80 3D ?? ?? ?? ?? 00 0F 84"),4);r2=add(in(locfn("gate_labels_build"),"44 0F 5E ?? 80 3D ?? ?? ?? ?? 00 0F 84"),4)|cursors (draw block A entry)|curhook.h,zarhook.c|FUN_140362cd0 dot + underline block: entry
+HK_CUR_A_EXIT|hook|0x37ea73|r1=add(in(locfn("gate_labels_build"),"E8 ?? ?? ?? ?? 48 83 3D ?? ?? ?? ?? 00 0F 8E ?? ?? ?? ?? F3 0F 10 05"),5);r2=in(locfn("gate_labels_build"),"48 83 3D ?? ?? ?? ?? 00 0F 8E ?? ?? ?? ?? F3 0F 10 05 ?? ?? ?? ??")|cursors (draw block A exit)|curhook.h,zarhook.c|exit of block A
+HK_CUR_B_ENTRY|hook|0x3984ea|r1=add(sig("48 83 3D ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 80 3D ?? ?? ?? ?? 00 0F 85 ?? ?? ?? ?? 80 3D ?? ?? ?? ?? 00 0F 84"),27);r2=sig("80 3D ?? ?? ?? ?? 00 0F 84 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 48 8D 94 24 ?? ?? 00 00 E8 ?? ?? ?? ?? 84 C0 0F 84 ?? ?? ?? ?? F2 44 0F 10")|cursors (draw block B entry)|curhook.h,zarhook.c|FUN_14036eca0 name plate: entry
+HK_CUR_B_EXIT|hook|0x398792|r1=add(sig("48 8D 0D ?? ?? ?? ?? 48 8D 94 24 50 06 00 00 49 89 F0 E8 ?? ?? ?? ??"),23);r2=add(in(fn($HK_CUR_B_ENTRY),"48 8D 0D ?? ?? ?? ?? 48 8D 94 24 50 06 00 00 49 89 F0 E8 ?? ?? ?? ??"),23)|cursors (draw block B exit)|curhook.h,zarhook.c|exit of block B
 # ---------------------------------------------------------------- return addresses the mod recognises (call sites)
-SITE_START1|site|0x2E6CAF|callee=FN_COOP_SWAP|pool3 (swap call site)|zarhook.c|return address of the swap call in FUN_1402e62b0 (site A)
-SITE_START2|site|0x2E6ED5|callee=FN_COOP_SWAP|pool3 (swap call site)|zarhook.c|swap call in FUN_1402e62b0 (site B)
-SITE_TICK_IN|site|0x3DD174|callee=FN_COOP_SWAP|pool3 (swap call site)|zarhook.c|swap call in the sim tick (tick swap-in)
-SITE_TICK_OUT|site|0x3DD17E|callee=FN_COOP_SWAP|pool3 (swap call site)|zarhook.c|swap call in the sim tick (tick swap-out)
-SITE_EXEC_IN|site|0x3DD7B4|callee=FN_COOP_SWAP|pool3 (swap call site)|zarhook.c|swap call in the sim tick (exec swap-in)
-SITE_EXEC_OUT|site|0x3DD7CB|callee=FN_COOP_SWAP|pool3 (swap call site)|zarhook.c|swap call in the sim tick (exec swap-out)
-SITE_FRAME_FREE_ALL|site|0x3A2327|callee=FN_FREE_ALL|messages (the hook acts only when called from here)|msghook.h,zarhook.c|instruction after free_all's call in the frame function
+SITE_START1|site|0x30e0af|callee=FN_COOP_SWAP|pool3 (swap call site)|zarhook.c|return address of the swap call in FUN_1402e62b0 (site A)
+SITE_START2|site|0x30e2d5|callee=FN_COOP_SWAP|pool3 (swap call site)|zarhook.c|swap call in FUN_1402e62b0 (site B)
+SITE_TICK_IN|site|0x3fe404|callee=FN_COOP_SWAP|pool3 (swap call site)|zarhook.c|swap call in the sim tick (tick swap-in)
+SITE_TICK_OUT|site|0x3fe40e|callee=FN_COOP_SWAP;r1=add(sig("E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 3D ?? ?? ?? ??"),10);r2=add(in(locfn("ac130_blast"),"E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 3D ?? ?? ?? ??"),10);r3=retaddr(nth(callsin(locfn("ac130_blast"),$FN_COOP_SWAP),1))|pool3 (swap call site)|zarhook.c|swap call in the sim tick (tick swap-out)
+SITE_EXEC_IN|site|0x3fea79|callee=FN_COOP_SWAP;r1=add(sig("E8 ?? ?? ?? ?? 48 8D 8C 24 ?? 0A 00 00 48 8B 54 24"),5);r2=add(in(locfn("ac130_blast"),"E8 ?? ?? ?? ?? 48 8D 8C 24 ?? 0A 00 00 48 8B 54 24"),5);r3=retaddr(nth(callsin(locfn("ac130_blast"),$FN_COOP_SWAP),2))|pool3 (swap call site)|zarhook.c|swap call in the sim tick (exec swap-in)
+SITE_EXEC_OUT|site|0x3fea90|callee=FN_COOP_SWAP;r1=add(sig("48 8B 54 24 ?? E8 ?? ?? ?? ?? E8 ?? ?? ?? ?? C6 05"),15);r2=add(in(locfn("ac130_blast"),"E8 ?? ?? ?? ?? C6 05 ?? ?? ?? ?? 00 C6 05 ?? ?? ?? ?? 00"),5);r3=retaddr(nth(callsin(locfn("ac130_blast"),$FN_COOP_SWAP),3))|pool3 (swap call site)|zarhook.c|swap call in the sim tick (exec swap-out)
+SITE_FRAME_FREE_ALL|site|0x3c1f94|callee=FN_FREE_ALL|messages (the hook acts only when called from here)|msghook.h,zarhook.c|instruction after free_all's call in the frame function
 # ---------------------------------------------------------------- global variables / data the mod reads or writes
-G_COOP_PHASE|global|0x6c7ba8||co-op block (phase)|runtime.h,curhook.h|byte: 0 none, 1 waiting, 2 connected; start of the 0xA30 co-op block zeroed by leave
-G_COOP_SIDE|global|0x6c7ba9||co-op block (my side)|runtime.h,zarhook.c|byte: 0 host, 1 guest
-G_PENDING_LOBBY|global|0x6c8308||steam mode (+connect_lobby interception)|zarhook.c,steamnet_win.h|u64: lobby id parsed from the +connect_lobby launch argument (argv scan 0x1B2FA..); the per-frame code at 0x3A2332 reads it, zeroes it and calls join_to_lobby. The mod takes it first (the main-thread hook sits at the call site 0x3A2327) and hands it back when the lobby is not a mod lobby; doc=stage24\analysis\steam-mode.md
-G_LINK_STATE|global|0x6c7bb1||co-op block (link state)|runtime.h|byte: 1 waiting, 2 up, 3 down
-G_MYSIDE|global|0x6c7c60||lockstep (my side)|zarhook.c|lockstep my side (0/1)
-G_Q_NEXTSEQ|global|0x6c7c88||lockstep (next seq)|zarhook.c|next Cmd seq
-G_Q_DATA|global|0x6c7c90||lockstep command queue|zarhook.c|queue array pointer (32-byte entries)
-G_Q_COUNT|global|0x6c7c98||lockstep command queue|zarhook.c|queue length
-G_LOCKSTEP_ACTIVE|global|0x6c7d30||lockstep|zarhook.c|byte: lockstep active (d30)
-G_TICKNO|global|0x6c7d38||lockstep|zarhook.c|tick counter (d38)
-G_BATCH|global|0x6c7ea0||lockstep batch|zarhook.c|batch array pointer (32-byte entries)
-G_BATCHN|global|0x6c7ea8||lockstep batch|zarhook.c|batch length
-G_HOLD_FLAG|global|0x6c7e00||menu-hold fixup|zarhook.c|per-side hold flag u8[2] (e00)
-G_HOLD_TICK|global|0x6c7e08||menu-hold fixup|zarhook.c|per-side released-through tick i64[2] (e08)
-G_PARTNER_NAME_PTR|global|0x6c7d20||cursors (partner name)|curhook.h|Odin string ptr
-G_PARTNER_NAME_LEN|global|0x6c7d28||cursors (partner name)|curhook.h|Odin string len
-G_BAR_SLOTS|global|0x6b7dd7||bar7|zarhook.c|7-byte battle bar slot list
-G_LOADOUT_MINE|global|0x6b7b38||pool3 (mine slot)|zarhook.c|loadout levels block (152 bytes)
-G_LOADOUT_PARTNER|global|0x6c8040||pool3 (partner slot)|zarhook.c|loadout levels block (partner slot)
-G_STOCK_MINE|global|0x6b8038||pool3 (mine slot)|zarhook.c,pool3.h|stock block (156 bytes)
-G_STOCK_PARTNER|global|0x6c80d8||pool3 (partner slot)|zarhook.c|stock block (partner slot)
-G_RECH_MINE|global|0x6b80d8||pool3 (mine slot)|zarhook.c|recharge block (152 bytes)
-G_RECH_PARTNER|global|0x6c8178||pool3 (partner slot)|zarhook.c|recharge block (partner slot)
-G_SPENT_MINE|global|0x6b8170||pool3 (mine slot)|zarhook.c|spent block (76 bytes)
-G_SPENT_PARTNER|global|0x6c8210||pool3 (partner slot)|zarhook.c|spent block (partner slot)
-G_POOL_BLOCK_END|global|0x6c8260||pool3 (block extent)|zarhook.c|end of the swapped region (0x6c8260 - 0x6b7b38)
-G_CUR_VIS|global|0x655020||cursors|curhook.h|remote cursor visible byte
-G_CUR_X|global|0x655024||cursors|curhook.h|remote cursor world x
-G_CUR_Y|global|0x655028||cursors|curhook.h|remote cursor world y
-G_CUR_COLORS|global|0x6afc88||cursors (config colour cells)|curhook.h|host + guest colour RGBA f32 x4 each
-G_PING_LIST|global|0x65503c|base=0x655038|pings|curhook.h|ping list: 8 x 16 bytes
-G_PING_COUNT|global|0x6550c0||pings|curhook.h|i64 ping count
-G_MENU_LINE|global|0x6B7650||status line|msghook.h|persistent blue menu status line {ptr,len}
-G_RTT|global|0x6C7E4C||latency|msghook.h,zarhook.c|f32 smoothed round trip
-G_SCREEN_MODE|global|0x6B6FF0||messages / cursors|msghook.h,curhook.h|i64 screen mode
-G_FLASH_REM|global|0x6BF960||messages|msghook.h|f32 seconds the flash still shows
-G_FLASH_LEN|global|0x6BF970||messages|msghook.h|i64 flash text length
-G_CUR_GATE_A|global|0x6c7d18||cursors (draw gate)|curhook.h|byte read by the cursor gate
-G_CUR_GATE_B|global|0x6bdf88||cursors (draw gate)|curhook.h|i64 read by the cursor gate
-G_CUR_GATE_C|global|0x6c82e9||cursors (draw gate)|curhook.h|byte read by the cursor gate
-G_SOKOL_EVENT_CB|global|0x6F0698||overlay|ovlhook.h|sokol desc.event_cb slot
-G_D3D_SWAPCHAIN|global|0x6F0E08||overlay|ovlhook.h|D3D11 swap chain pointer
-G_WINDOW_HWND|global|0x6F0B50||overlay|ovlhook.h|window handle
-G_FB_WIDTH|global|0x6F0884||overlay|ovlhook.h|framebuffer width
-G_FB_HEIGHT|global|0x6F0888||overlay|ovlhook.h|framebuffer height
-G_CFG_POLICE|global|0x6af9a0||pool3 (Start-formula inputs)|zarhook.c|config: police
-G_CFG_COOLDOWN|global|0x6b0510||pool3 (Start-formula inputs)|zarhook.c|config: cooldown table
-G_CFG_CHARGES|global|0x6b05f8||pool3 (Start-formula inputs)|zarhook.c|config: charges table
-G_CHEAT|global|0x6d5608||pool3 (Start-formula inputs)|zarhook.c|cheat flag
-D_KIND2ITEM|data|0x608a50||pool3 (Deploy kind to item)|zarhook.c|table: Deploy_Kind -> Loadout_Item (22 bytes)
-D_ITEM2TOOL|data|0x60b0c0||bar7|zarhook.c|table: Loadout_Item -> main.Tool (19 bytes)
-D_ITEM2STOCK|data|0x60b74c||pool3 / bar7|zarhook.c|table: Loadout_Item -> Stock_Item (18 bytes)
-D_FLOAT_ONE|data|0x60bbd8||pool3 (Start-formula inputs)|zarhook.c|float 1.0 constant
-D_RTT_FACTOR|data|0x60BF70||latency|msghook.h,zarhook.c|float 1000
-D_CUR_LIMIT|data|0x60eda0||cursors|curhook.h,zarhook.c|float 1e7
-D_KEY_CONN|data|0x5B34C0|r1=ptrto(str("coop.status.connected"))|status line (key header)|msghook.h,zarhook.c|string header {ptr,len} of the key "coop.status.connected"
-D_KEY_GLOBE|data|0x5C85F0|r1=ptrto(str("globe.coop_connected"))|status line (key header)|msghook.h,zarhook.c|string header of the key "globe.coop_connected"
+G_COOP_PHASE|global|0x6f1c98||co-op block (phase)|runtime.h,curhook.h|byte: 0 none, 1 waiting, 2 connected; start of the 0xA30 co-op block zeroed by leave
+G_COOP_SIDE|global|0x6f1c99||co-op block (my side)|runtime.h,zarhook.c|byte: 0 host, 1 guest
+G_PENDING_LOBBY|global|0x6f2418|r1=ripat(add(sig("0F 28 F0 48 8B 0D ?? ?? ?? ?? 48 85 C9 74 ?? 80 3D"),3));r2=ripat(add(in(locfn("bugreport_poll"),"0F 28 F0 48 8B 0D ?? ?? ?? ??"),3))|steam mode (+connect_lobby interception)|zarhook.c,steamnet_win.h|u64: lobby id parsed from the +connect_lobby launch argument (argv scan 0x1B2FA..); the per-frame code at 0x3A2332 reads it, zeroes it and calls join_to_lobby. The mod takes it first (the main-thread hook sits at the call site 0x3A2327) and hands it back when the lobby is not a mod lobby; doc=stage24\analysis\steam-mode.md
+G_LINK_STATE|global|0x6f1ca1||co-op block (link state)|runtime.h|byte: 1 waiting, 2 up, 3 down
+G_MYSIDE|global|0x6f1d50||lockstep (my side)|zarhook.c|lockstep my side (0/1)
+G_Q_NEXTSEQ|global|0x6f1d78||lockstep (next seq)|zarhook.c|next Cmd seq
+G_Q_DATA|global|0x6f1d80||lockstep command queue|zarhook.c|queue array pointer (32-byte entries)
+G_Q_COUNT|global|0x6f1d88||lockstep command queue|zarhook.c|queue length
+G_LOCKSTEP_ACTIVE|global|0x6f1e20||lockstep|zarhook.c|byte: lockstep active (d30)
+G_TICKNO|global|0x6f1e28||lockstep|zarhook.c|tick counter (d38)
+G_BATCH|global|0x6f1f90||lockstep batch|zarhook.c|batch array pointer (32-byte entries)
+G_BATCHN|global|0x6f1f98||lockstep batch|zarhook.c|batch length
+G_HOLD_FLAG|global|0x6f1ef0||menu-hold fixup|zarhook.c|per-side hold flag u8[2] (e00)
+G_HOLD_TICK|global|0x6f1ef8|r1=ripat(in($FN_COOP_START,"F3 0F 7F 05 ?? ?? ?? ?? C6 05 ?? ?? ?? ?? 00"));r2=ripat(in(strfn("coop.flash.start_missed"),"F3 0F 7F 05 ?? ?? ?? ?? C6 05 ?? ?? ?? ?? 00"))|menu-hold fixup|zarhook.c|per-side released-through tick i64[2] (e08)
+G_PARTNER_NAME_PTR|global|0x6f1e10||cursors (partner name)|curhook.h|Odin string ptr
+G_PARTNER_NAME_LEN|global|0x6f1e18||cursors (partner name)|curhook.h|Odin string len
+G_BAR_SLOTS|global|0x6e1a57|r1=ripat(sig("4C 8D 05 ?? ?? ?? ?? 48 89 E9 49 89 F1 E8 ?? ?? ?? ?? 48 8B 05"));r2=ripat(add(in(fn(sig("84 D2 74 ?? 80 F9 01 75 ?? 48 8D 0D ?? ?? ?? ??")),"75 ?? 48 8D 0D ?? ?? ?? ??"),2))|bar7|zarhook.c|7-byte battle bar slot list
+G_LOADOUT_MINE|global|0x6e17b8||pool3 (mine slot)|zarhook.c|loadout levels block (152 bytes)
+G_LOADOUT_PARTNER|global|0x6f2150||pool3 (partner slot)|zarhook.c|loadout levels block (partner slot)
+G_STOCK_MINE|global|0x6e1cb8||pool3 (mine slot)|zarhook.c,pool3.h|stock block (156 bytes)
+G_STOCK_PARTNER|global|0x6f21e8||pool3 (partner slot)|zarhook.c|stock block (partner slot)
+G_RECH_MINE|global|0x6e1d58||pool3 (mine slot)|zarhook.c|recharge block (152 bytes)
+G_RECH_PARTNER|global|0x6f2288||pool3 (partner slot)|zarhook.c|recharge block (partner slot)
+G_SPENT_MINE|global|0x6e1df0|r1=ripat(in($FN_COOP_SWAP,"0F 28 05 ?? ?? ?? ?? 0F 29 15 ?? ?? ?? ??"));r2=ripat(in(fn(sig("48 83 EC 68 44 0F 29 5C 24 50 44 0F 29 54 24 40 44 0F 29 4C 24 30 44 0F 29 44 24 20 0F 29 7C 24 10 0F 29 34 24 F3 0F 10 0D ?? ?? ?? ??")),"0F 28 05 ?? ?? ?? ?? 0F 29 15 ?? ?? ?? ??"))|pool3 (mine slot)|zarhook.c|spent block (76 bytes)
+G_SPENT_PARTNER|global|0x6f2320|r1=ripat(in($FN_COOP_SWAP,"0F 29 05 ?? ?? ?? ?? 0F 28 05 ?? ?? ?? ?? 0F 29 1D ?? ?? ?? ??"));r2=ripat(add(in(fn(sig("48 83 EC 68 44 0F 29 5C 24 50 44 0F 29 54 24 40 44 0F 29 4C 24 30 44 0F 29 44 24 20 0F 29 7C 24 10 0F 29 34 24 F3 0F 10 0D ?? ?? ?? ??")),"F3 0F 10 0D ?? ?? ?? ?? 0F 28 15 ?? ?? ?? ??"),8))|pool3 (partner slot)|zarhook.c|spent block (partner slot)
+G_POOL_BLOCK_END|global|0x6f2370||pool3 (block extent)|zarhook.c|end of the swapped region (0x6c8260 - 0x6b7b38)
+G_CUR_VIS|global|0x67e040||cursors|curhook.h|remote cursor visible byte
+G_CUR_X|global|0x67e044|r1=ripat(in(locfn("gate_labels_build"),"48 8B 0D ?? ?? ?? ?? 48 8D 94 24 ?? ?? 00 00"));r2=ripat(sig("F3 0F 11 05 ?? ?? ?? ?? F3 0F 11 15 ?? ?? ?? ??"))|cursors|curhook.h|remote cursor world x
+G_CUR_Y|global|0x67e048||cursors|curhook.h|remote cursor world y
+G_CUR_COLORS|global|0x6d9480||cursors (config colour cells)|curhook.h|host + guest colour RGBA f32 x4 each
+G_PING_LIST|global|0x67e05c|base=0x67e058|pings|curhook.h|ping list: 8 x 16 bytes
+G_PING_COUNT|global|0x67e0e0||pings|curhook.h|i64 ping count
+G_MENU_LINE|global|0x6e12d0||status line|msghook.h|persistent blue menu status line {ptr,len}
+G_RTT|global|0x6f1f3c||latency|msghook.h,zarhook.c|f32 smoothed round trip
+G_SCREEN_MODE|global|0x6e0c70||messages / cursors|msghook.h,curhook.h|i64 screen mode
+G_FLASH_REM|global|0x6e97e0||messages|msghook.h|f32 seconds the flash still shows
+G_FLASH_LEN|global|0x6e97f0||messages|msghook.h|i64 flash text length
+G_CUR_GATE_A|global|0x6f1e08||cursors (draw gate)|curhook.h|byte read by the cursor gate
+G_CUR_GATE_B|global|0x6e7d88||cursors (draw gate)|curhook.h|i64 read by the cursor gate
+G_CUR_GATE_C|global|0x6f23f9||cursors (draw gate)|curhook.h|byte read by the cursor gate
+G_SOKOL_EVENT_CB|global|0x71d178||overlay|ovlhook.h|sokol desc.event_cb slot
+G_D3D_SWAPCHAIN|global|0x71d8e8||overlay|ovlhook.h|D3D11 swap chain pointer
+G_WINDOW_HWND|global|0x71d630||overlay|ovlhook.h|window handle
+G_FB_WIDTH|global|0x71d364||overlay|ovlhook.h|framebuffer width
+G_FB_HEIGHT|global|0x71d368||overlay|ovlhook.h|framebuffer height
+G_CFG_POLICE|global|0x6d91b0||pool3 (Start-formula inputs)|zarhook.c|config: police
+G_CFG_COOLDOWN|global|0x6d9d28||pool3 (Start-formula inputs)|zarhook.c|config: cooldown table
+G_CFG_CHARGES|global|0x6d9e10||pool3 (Start-formula inputs)|zarhook.c|config: charges table
+G_CHEAT|global|0x6ff910||pool3 (Start-formula inputs)|zarhook.c|cheat flag
+D_KIND2ITEM|data|0x631280||pool3 (Deploy kind to item)|zarhook.c|table: Deploy_Kind -> Loadout_Item (22 bytes)
+D_ITEM2TOOL|data|0x6338c0||bar7|zarhook.c|table: Loadout_Item -> main.Tool (19 bytes)
+D_ITEM2STOCK|data|0x633fec||pool3 / bar7|zarhook.c|table: Loadout_Item -> Stock_Item (18 bytes)
+D_FLOAT_ONE|data|0x6344a8||pool3 (Start-formula inputs)|zarhook.c|float 1.0 constant
+D_RTT_FACTOR|data|0x634870||latency|msghook.h,zarhook.c|float 1000
+D_CUR_LIMIT|data|0x637794||cursors|curhook.h,zarhook.c|float 1e7
+D_KEY_CONN|data|0x5dab10|r1=ptrto(str("coop.status.connected"))|status line (key header)|msghook.h,zarhook.c|string header {ptr,len} of the key "coop.status.connected"
+D_KEY_GLOBE|data|0x5ee808|r1=ptrto(str("globe.coop_connected"))|status line (key header)|msghook.h,zarhook.c|string header of the key "globe.coop_connected"
 # ---------------------------------------------------------------- import slots (by imported name)
-IMP_SteamAPI_InitFlat|import|0x634990||steam observer|steamobs_win.h|
-IMP_SteamAPI_ManualDispatch_Init|import|0x6349A8||steam observer|steamobs_win.h|
-IMP_SteamAPI_ManualDispatch_RunFrame|import|0x6349B0||steam observer|steamobs_win.h|
-IMP_SteamAPI_ManualDispatch_GetNextCallback|import|0x6349B8||steam observer|steamobs_win.h|
-IMP_SteamAPI_ManualDispatch_FreeLastCallback|import|0x6349C0||steam observer|steamobs_win.h|
-IMP_SteamAPI_ManualDispatch_GetAPICallResult|import|0x6349C8||steam observer|steamobs_win.h|
-IMP_SteamAPI_ISteamMatchmaking_CreateLobby|import|0x634780||steam observer|steamobs_win.h|
-IMP_SteamAPI_ISteamMatchmaking_JoinLobby|import|0x634788||steam observer|steamobs_win.h|
-IMP_SteamAPI_ISteamMatchmaking_LeaveLobby|import|0x634790||steam observer|steamobs_win.h|
-IMP_SteamAPI_ISteamMatchmaking_GetNumLobbyMembers|import|0x634798||steam observer|steamobs_win.h|
-IMP_SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex|import|0x6347A0||steam observer|steamobs_win.h|
-IMP_SteamAPI_ISteamMatchmaking_GetLobbyOwner|import|0x6347A8||steam observer|steamobs_win.h|
-IMP_SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog|import|0x634760||steam observer|steamobs_win.h|
-IMP_SteamAPI_ISteamUser_GetSteamID|import|0x634738||steam observer|steamobs_win.h|
-IMP_SteamAPI_ISteamNetworkingMessages_SendMessageToUser|import|0x634928||steam observer|steamobs_win.h|
-IMP_SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel|import|0x634930||steam observer|steamobs_win.h|
-IMP_SteamAPI_ISteamNetworkingMessages_AcceptSessionWithUser|import|0x634938||steam observer|steamobs_win.h|
-IMP_SteamAPI_ISteamNetworkingMessages_CloseSessionWithUser|import|0x634940||steam observer|steamobs_win.h|
-IMP_SteamAPI_ISteamNetworkingUtils_SetGlobalConfigValueInt32|import|0x634950||steam observer|steamobs_win.h|
-IMP_GetCommandLineA|import|0x6340E0||command-line argument injection (patched by name at run time)|zarhook.c|
-IMP_GetCommandLineW|import|0x6340E8||command-line argument injection (patched by name at run time)|zarhook.c|
-IMP_UploadLeaderboardScore|import|0x634808||leaderboard guard (patched by name at run time)|zarhook.c|
+IMP_SteamAPI_InitFlat|import|0x65d9c0||steam observer|steamobs_win.h|
+IMP_SteamAPI_ManualDispatch_Init|import|0x65d9d8||steam observer|steamobs_win.h|
+IMP_SteamAPI_ManualDispatch_RunFrame|import|0x65d9e0||steam observer|steamobs_win.h|
+IMP_SteamAPI_ManualDispatch_GetNextCallback|import|0x65d9e8||steam observer|steamobs_win.h|
+IMP_SteamAPI_ManualDispatch_FreeLastCallback|import|0x65d9f0||steam observer|steamobs_win.h|
+IMP_SteamAPI_ManualDispatch_GetAPICallResult|import|0x65d9f8||steam observer|steamobs_win.h|
+IMP_SteamAPI_ISteamMatchmaking_CreateLobby|import|0x65d7b0||steam observer|steamobs_win.h|
+IMP_SteamAPI_ISteamMatchmaking_JoinLobby|import|0x65d7b8||steam observer|steamobs_win.h|
+IMP_SteamAPI_ISteamMatchmaking_LeaveLobby|import|0x65d7c0||steam observer|steamobs_win.h|
+IMP_SteamAPI_ISteamMatchmaking_GetNumLobbyMembers|import|0x65d7c8||steam observer|steamobs_win.h|
+IMP_SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex|import|0x65d7d0||steam observer|steamobs_win.h|
+IMP_SteamAPI_ISteamMatchmaking_GetLobbyOwner|import|0x65d7d8||steam observer|steamobs_win.h|
+IMP_SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog|import|0x65d790||steam observer|steamobs_win.h|
+IMP_SteamAPI_ISteamUser_GetSteamID|import|0x65d768||steam observer|steamobs_win.h|
+IMP_SteamAPI_ISteamNetworkingMessages_SendMessageToUser|import|0x65d958||steam observer|steamobs_win.h|
+IMP_SteamAPI_ISteamNetworkingMessages_ReceiveMessagesOnChannel|import|0x65d960||steam observer|steamobs_win.h|
+IMP_SteamAPI_ISteamNetworkingMessages_AcceptSessionWithUser|import|0x65d968||steam observer|steamobs_win.h|
+IMP_SteamAPI_ISteamNetworkingMessages_CloseSessionWithUser|import|0x65d970||steam observer|steamobs_win.h|
+IMP_SteamAPI_ISteamNetworkingUtils_SetGlobalConfigValueInt32|import|0x65d980||steam observer|steamobs_win.h|
+IMP_GetCommandLineA|import|0x65d0e0||command-line argument injection (patched by name at run time)|zarhook.c|
+IMP_GetCommandLineW|import|0x65d0e8||command-line argument injection (patched by name at run time)|zarhook.c|
+IMP_UploadLeaderboardScore|import|0x65d838||leaderboard guard (patched by name at run time)|zarhook.c|
 # ---------------------------------------------------------------- byte windows the mod verifies (FNV-64) before enabling a feature
-WIN_SWAP|window|0x2F0F30|of=FN_COOP_SWAP;len=0x477|pool3 verify|zarhook.c|swap routine, whole function
-WIN_TICKFN|window|0x188D00|of=FN_SIM_TICK_FN;len=0x3B4|pool3 verify|zarhook.c|FUN_140188d00
-WIN_MYHASH|window|0x362820|of=FN_LOCKSTEP_MY_HASH;len=0x419|pool3 verify|zarhook.c|lockstep_my_hash, whole function
-WIN_START_PROLOGUE|window|0x2E62B0|of=FN_COOP_START;len=0x60|pool3 verify|zarhook.c|Start handler prologue
-WIN_START_SITE_A|window|0x2E6C90|of=SITE_START1-0x1F;len=0x30|pool3 verify|zarhook.c|Start swap site A
-WIN_START_SITE_B|window|0x2E6EC6|of=SITE_START2-0xF;len=0x20|pool3 verify|zarhook.c|Start swap site B
-WIN_TICK_SITES|window|0x3DD14E|of=SITE_TICK_IN-0x26;len=0x38|pool3 verify|zarhook.c|tick swap sites
-WIN_BATCH_LOAD|window|0x3DD3B1|len=0x16|pool3 verify|zarhook.c|batch entry load (RBX = entry)
-WIN_EXEC_SITES|window|0x3DD70B|of=SITE_EXEC_IN-0xA9;len=0xCE|pool3 verify|zarhook.c|exec swap sites + side compare
-WIN_CUR_BLOCK_A|window|0x364153|of=HK_CUR_A_ENTRY;len=0x3E0|cursors verify|zarhook.c|cursor dot + underline block
-WIN_CUR_BLOCK_B|window|0x36F2BC|of=HK_CUR_B_ENTRY;len=0x2A8|cursors verify|zarhook.c|cursor name plate block
-WIN_MARK_HANDLER|window|0x2B4100|len=0x1A0|cursors verify|zarhook.c|Mark handler (coop_handle case 20)
-WIN_PING_AGEING|window|0x3A36F2|len=0x98|pings verify|zarhook.c|ping ageing in the frame function
-WIN_PING_RING|window|0x364523|of=HK_CUR_A_EXIT;len=0x334|pings verify|zarhook.c|ping ring loop + colour selection
-WIN_PING_LOCAL_INSERT|window|0x589E0|of=FN_PING_LOCAL_INSERT;len=0x1C0|pings verify|zarhook.c|local ping insertion
-WIN_COOP_SAY|window|0x2AB30|of=FN_COOP_SAY;len=0x1B7|messages verify|zarhook.c|coop_say whole function
-WIN_FREE_ALL|window|0x798D0|of=FN_FREE_ALL;len=0x41|messages verify|zarhook.c|free_all whole function
-WIN_FRAME_FREE_CALL|window|0x3A2310|of=SITE_FRAME_FREE_ALL-0x17;len=0x17|messages verify|zarhook.c|the call of free_all in the frame function
-WIN_TR_FORMAT|window|0xBA740|of=FN_TR_FORMAT;len=0x90|status line verify|zarhook.c|tr_format prologue
-WIN_BAR_RECONCILE|window|0x8BB20|of=FN_BAR_RECONCILE;len=0x120|bar7 verify|zarhook.c|reconcile routine
-WIN_SOKOL_EVENT|window|0x448F70|of=FN_SOKOL_EVENT;len=0x170|overlay verify|ovlhook.h|sokol event callback
-WIN_SOKOL_CALL_EVENT|window|0x4BBAA0|of=FN_SOKOL_CALL_EVENT;len=0xF1|overlay verify|ovlhook.h|_sapp_call_event
-WIN_PRESENT_SITE|window|0x4BD163|len=0x3A|overlay verify|ovlhook.h|main loop: mov rcx,[swapchain]; mov rax,[rcx]; call [rax+0x40]
-WIN_API_HOST_START|window|0x28F690|of=FN_COOP_HOST_START;len=0x350|runtime API verify|runtime.h|coop host start, whole success path
-WIN_API_JOIN|window|0x2916E0|of=FN_COOP_JOIN;len=0x30C|runtime API verify|runtime.h|coop join, whole main path
-WIN_API_LEAVE_ENTRY|window|0x293400|of=FN_COOP_LEAVE;len=0xA0|runtime API verify|runtime.h|coop leave entry
-WIN_API_LEAVE_RESET|window|0x293C00|len=0x80|runtime API verify|runtime.h|coop leave: memset of the co-op block
-WIN_BUILD_ID|window|0x29CCF0|role=semantic;of=FN_BUILD_ID;len=fn|semantic: build id mechanism|(semantic check only)|FUN_14029ccf0: the build/content id the Hello carries; a changed body means the id mechanism changed
+WIN_SWAP|window|0x318cb0|of=FN_COOP_SWAP;len=0x477|pool3 verify|zarhook.c|swap routine, whole function
+WIN_TICKFN|window|0x18ba40|of=FN_SIM_TICK_FN;len=0x3B4|pool3 verify|zarhook.c|FUN_140188d00
+WIN_MYHASH|window|0x3a9790|of=FN_LOCKSTEP_MY_HASH;len=0x419|pool3 verify|zarhook.c|lockstep_my_hash, whole function
+WIN_START_PROLOGUE|window|0x30d690|of=FN_COOP_START;len=0x60|pool3 verify|zarhook.c|Start handler prologue
+WIN_START_SITE_A|window|0x30e090|of=SITE_START1-0x1F;len=0x30|pool3 verify|zarhook.c|Start swap site A
+WIN_START_SITE_B|window|0x30e2c6|of=SITE_START2-0xF;len=0x20|pool3 verify|zarhook.c|Start swap site B
+WIN_TICK_SITES|window|0x3fe3de|of=SITE_TICK_IN-0x26;len=0x38|pool3 verify|zarhook.c|tick swap sites
+WIN_BATCH_LOAD|window|0x3fe641|len=0x16|pool3 verify|zarhook.c|batch entry load (RBX = entry)
+WIN_EXEC_SITES|window|0x3fe9a3|of=SITE_EXEC_IN-0xD6;len=0xFB|pool3 verify|zarhook.c|exec swap sites + side compare
+WIN_CUR_BLOCK_A|window|0x37e694|of=HK_CUR_A_ENTRY;len=0x3E0|cursors verify|zarhook.c|cursor dot + underline block
+WIN_CUR_BLOCK_B|window|0x3984ea|of=HK_CUR_B_ENTRY;len=0x2A8|cursors verify|zarhook.c|cursor name plate block
+WIN_MARK_HANDLER|window|0x2de220|len=0x1A0|cursors verify|zarhook.c|Mark handler (coop_handle case 20)
+WIN_PING_AGEING|window|0x3c330b|len=0x98|pings verify|zarhook.c|ping ageing in the frame function
+WIN_PING_RING|window|0x37ea73|of=HK_CUR_A_EXIT;len=0x380|pings verify|zarhook.c|ping ring loop + colour selection
+WIN_PING_LOCAL_INSERT|window|0x5a090|of=FN_PING_LOCAL_INSERT;len=0x1C0|pings verify|zarhook.c|local ping insertion
+WIN_COOP_SAY|window|0x2b3a0|of=FN_COOP_SAY;len=0x1B7|messages verify|zarhook.c|coop_say whole function
+WIN_FREE_ALL|window|0x76b20|of=FN_FREE_ALL;len=0x41|messages verify|zarhook.c|free_all whole function
+WIN_FRAME_FREE_CALL|window|0x3c1f80|of=SITE_FRAME_FREE_ALL-0x14;len=0x14|messages verify|zarhook.c|the call of free_all in the frame function
+WIN_TR_FORMAT|window|0xbc5a0|of=FN_TR_FORMAT;len=0x90|status line verify|zarhook.c|tr_format prologue
+WIN_BAR_RECONCILE|window|0xa4860|of=FN_BAR_RECONCILE;len=0x120|bar7 verify|zarhook.c|reconcile routine
+WIN_SOKOL_EVENT|window|0x46b720|of=FN_SOKOL_EVENT;len=0x170|overlay verify|ovlhook.h|sokol event callback
+WIN_SOKOL_CALL_EVENT|window|0x4df770|of=FN_SOKOL_CALL_EVENT;len=0xF1|overlay verify|ovlhook.h|_sapp_call_event
+WIN_PRESENT_SITE|window|0x4e0e33|len=0x3A|overlay verify|ovlhook.h|main loop: mov rcx,[swapchain]; mov rax,[rcx]; call [rax+0x40]
+WIN_API_HOST_START|window|0x2b9250|of=FN_COOP_HOST_START;len=0x350|runtime API verify|runtime.h|coop host start, whole success path
+WIN_API_JOIN|window|0x2bab30|of=FN_COOP_JOIN;len=0x30C|runtime API verify|runtime.h|coop join, whole main path
+WIN_API_LEAVE_ENTRY|window|0x2bd530|of=FN_COOP_LEAVE;len=0xA0|runtime API verify|runtime.h|coop leave entry
+WIN_API_LEAVE_RESET|window|0x2bdd34|len=0x80|runtime API verify|runtime.h|coop leave: memset of the co-op block
+WIN_BUILD_ID|window|0x2c4ed0|role=semantic;of=FN_BUILD_ID;len=fn|semantic: build id mechanism|(semantic check only)|FUN_14029ccf0: the build/content id the Hello carries; a changed body means the id mechanism changed
 # ---------------------------------------------------------------- constants visible as immediates in located code (semantic checks)
-C_PROTO_VERSION|const|0x2B4E97|size=1;doc=stage2\ghidra\protocol.md|protocol (Hello version compare)|(semantic check only)|cmp dword [rsp+..], 9 in coop_handle's Hello case: co-op protocol version 9
+C_PROTO_VERSION|const|0x2defb7|size=1;doc=stage2\ghidra\protocol.md|protocol (Hello version compare)|(semantic check only)|cmp dword [rsp+..], 9 in coop_handle's Hello case: co-op protocol version 9
 # ---------------------------------------------------------------- struct sizes / strides visible in located code
-C_COOP_BLOCK_SIZE|const|0x293C1E|size=4;doc=stage18\analysis\runtime-role.md|co-op block size zeroed by leave (0xA30)|(semantic check only)|mov r8d, 0xA30 before the memset of the co-op block in coop_leave
-C_BATCH_ENTRY_SHIFT|const|0x3DD3BE|size=1;doc=stage5\analysis\per-seat-state.md|command batch entry stride (1<<5 = 32 bytes)|zarhook.c (the &31 / >>5 entry arithmetic)|shl rcx,5 in the sim tick batch loop
-C_QUEUE_ENTRY_SIZE|const|0x83A07|size=4;doc=stage5\analysis\per-seat-state.md|command queue entry size (32 bytes)|relay.h,zarhook.c|mov edx, 0x20: element size of the queue dynarray in lockstep_remote_cmd
-POOL_SZ_LOADOUT|fixed|0|value=152|pool3 block size (loadout levels)|zarhook.c|bytes of the loadout block swapped per side; verified by FOOT_SWAP
-POOL_SZ_STOCK|fixed|0|value=156|pool3 block size (stock)|zarhook.c|bytes of the stock block swapped per side; verified by FOOT_SWAP
-POOL_SZ_RECH|fixed|0|value=152|pool3 block size (recharge)|zarhook.c|bytes of the recharge block swapped per side; verified by FOOT_SWAP
-POOL_SZ_SPENT|fixed|0|value=76|pool3 block size (spent)|zarhook.c|bytes of the spent block swapped per side; verified by FOOT_SWAP
-FOOT_SWAP|foot|0x2F0F30|fn=FN_COOP_SWAP;blocks=G_LOADOUT_MINE:152,G_STOCK_MINE:156,G_RECH_MINE:152,G_SPENT_MINE:76,G_LOADOUT_PARTNER:152,G_STOCK_PARTNER:156,G_RECH_PARTNER:152,G_SPENT_PARTNER:76|pool3 block extents (swap routine footprint)|(semantic check only)|the offsets of the eight pool blocks that the swap routine touches
+C_COOP_BLOCK_SIZE|const|0x2bdd52|size=4;doc=stage18\analysis\runtime-role.md|co-op block size zeroed by leave (0xA30)|(semantic check only)|mov r8d, 0xA30 before the memset of the co-op block in coop_leave
+C_BATCH_ENTRY_SHIFT|const|0x3fe64e|size=1;doc=stage5\analysis\per-seat-state.md|command batch entry stride (1<<5 = 32 bytes)|zarhook.c (the &31 / >>5 entry arithmetic)|shl rcx,5 in the sim tick batch loop
+C_QUEUE_ENTRY_SIZE|const|0x80887|size=4;doc=stage5\analysis\per-seat-state.md|command queue entry size (32 bytes)|relay.h,zarhook.c|mov edx, 0x20: element size of the queue dynarray in lockstep_remote_cmd
+POOL_SZ_LOADOUT|fixed|0x98|value=152|pool3 block size (loadout levels)|zarhook.c|bytes of the loadout block swapped per side; verified by FOOT_SWAP
+POOL_SZ_STOCK|fixed|0x9c|value=156|pool3 block size (stock)|zarhook.c|bytes of the stock block swapped per side; verified by FOOT_SWAP
+POOL_SZ_RECH|fixed|0x98|value=152|pool3 block size (recharge)|zarhook.c|bytes of the recharge block swapped per side; verified by FOOT_SWAP
+POOL_SZ_SPENT|fixed|0x4c|value=76|pool3 block size (spent)|zarhook.c|bytes of the spent block swapped per side; verified by FOOT_SWAP
+FOOT_SWAP|foot|0x318cb0|fn=FN_COOP_SWAP;blocks=G_LOADOUT_MINE:152,G_STOCK_MINE:156,G_RECH_MINE:152,G_SPENT_MINE:76,G_LOADOUT_PARTNER:152,G_STOCK_PARTNER:156,G_RECH_PARTNER:152,G_SPENT_PARTNER:76|pool3 block extents (swap routine footprint)|(semantic check only)|the offsets of the eight pool blocks that the swap routine touches
 ENUM|coop.Msg_Kind
 ENUM|coop.Side
 ENUM|main.Coop_Op

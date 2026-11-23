@@ -1,7 +1,7 @@
-# run-all-tests.ps1 - everything that can be checked WITHOUT a second game build, in one go (PowerShell 5.1). Needs the game exe v0.43.1 (default: zombies-arent-real.exe in the game copy, see src\_paths.ps1; or set ZAR_REFERENCE_EXE).
+# run-all-tests.ps1 - everything that can be checked WITHOUT a second game build, in one go (PowerShell 5.1). Needs the game exe v0.44.0 (default: zombies-arent-real.exe in the game copy, see src\_paths.ps1; or set ZAR_REFERENCE_EXE).
 #   1 self-test: scan the reference exe -> 100 % FOUND-SAME, no ambiguity, every two-recipe entry agrees, semantic checks OK; totals by kind
-#   2 cross-check inventory <-> sources (original stage-21 sources: literals covered both ways; stage-22 sources: macros used, nothing address-like left)
-#   3 gameaddr-check: the generated header equals the literals it replaced (compile-time asserts)
+#   2 cross-check inventory <-> sources (original stage-21 sources, only meaningful for the old v0.43.1 inventory, skipped unless ZAR_ORIGINAL_SRC is set: literals covered both ways; stage-22 sources: macros used, nothing address-like left)
+#   3 gameaddr-check: the generated header equals the values pinned in src\mod\gameaddr_frozen.h (compile-time asserts)
 #   4 synthetic-PE engine tests   5 mutation tests on copies of the reference exe
 # Output: out\selftest\*, out\crosscheck-*.txt, out\synth\*, out\mutation-report.txt, out\all-tests-summary.txt. Exit code 0 = all passed.
 param([string]$Exe = '', [string]$Out = (Join-Path $PSScriptRoot '..\out'))
@@ -24,7 +24,7 @@ $hdr = Join-Path $PSScriptRoot '..\src\mod\gameaddr.generated.h'; $same = (Get-C
 if ($env:ZAR_ORIGINAL_SRC -and (Test-Path $env:ZAR_ORIGINAL_SRC)) { & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'crosscheck.ps1') -Src $env:ZAR_ORIGINAL_SRC -Mode original -Report (Join-Path $Out 'crosscheck-original.txt') | Out-Null; Step 'cross-check inventory <-> original (stage-21) sources' ($LASTEXITCODE -eq 0) 'out\crosscheck-original.txt' } else { $sum.Add('cross-check inventory <-> original (stage-21) sources   SKIPPED  (ZAR_ORIGINAL_SRC not set; sources not in this repository)'); 'cross-check against the original sources: SKIPPED' }
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'crosscheck.ps1') -Src (Join-Path $PSScriptRoot '..\src') -Mode centralised -Report (Join-Path $Out 'crosscheck-centralised.txt') | Out-Null; Step 'cross-check inventory <-> refactored (stage-22) sources' ($LASTEXITCODE -eq 0) 'out\crosscheck-centralised.txt'
 # 3 header equality
-$g = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'make-gameaddr-check.ps1') 2>&1; Step 'gameaddr-check (generated header == frozen old literals)' ($LASTEXITCODE -eq 0) (($g | select -Last 1) -join '')
+$g = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'make-gameaddr-check.ps1') 2>&1; Step 'gameaddr-check (generated header == pinned values)' ($LASTEXITCODE -eq 0) (($g | select -Last 1) -join '')
 # 4 synthetic, 5 mutation
 $s4 = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'test\run-synth-tests.ps1') 2>&1; Step 'synthetic PE engine tests' ($LASTEXITCODE -eq 0) (($s4 | select -Last 1) -join '')
 $s5 = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'test\run-mutation-tests.ps1') -Exe $Exe 2>&1; Step 'mutation tests on copies of the reference exe' ($LASTEXITCODE -eq 0) (($s5 | ? { $_ -like 'mutation tests:*' } | select -First 1) -join '')
