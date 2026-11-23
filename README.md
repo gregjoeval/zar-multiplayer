@@ -104,3 +104,8 @@ Switch off: in `mods\zar-multiplayer\zar.ini` set `role = off`, or create an emp
 Remove: close the game, double-click `mods\zar-multiplayer\Remove.cmd` (it deletes `dbghelp.dll` only if it is this mod's loader), then delete the folder `mods\zar-multiplayer`. If you opened a router port or firewall rule for the mod, close it yourself.
 
 See `package\template\README.txt` and `WHAT-IT-DOES.txt` for hosting, joining, the password, the Steam mode and the logs.
+
+## AI assistance
+
+Built with help from [Claude Code](https://claude.com/claude-code). All code is
+human-reviewed.
