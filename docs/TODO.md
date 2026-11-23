@@ -1,4 +1,8 @@
-# zar-coop to-do
+# zar-multiplayer to-do
+
+## Packaging
+
+- The player zip does not contain the project's `LICENSE` file yet (MIT, added after 21.1 was released). Have `package\make-package.ps1` copy it into `mods\zar-multiplayer\` from the next version on.
 
 ## Open items after the 21.1 review fixes (2026-11-22)
 

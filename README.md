@@ -6,7 +6,7 @@ It is a runtime-hook mod written in C: a tiny proxy `dbghelp.dll` (the "loader")
 
 This is a fan project. It is **not made, approved or supported by the game's developer**. You need your **own copy of the game**; no game files are in this repository. Use it at your own risk.
 
-Licence: to be decided. MinHook (in `src\minhook`) is under its own licence, see `src\minhook\LICENSE.txt`.
+Licence: MIT, see `LICENSE`. It covers this project's own code only and grants no rights in the game. MinHook (in `src\minhook`) is under its own licence (BSD 2-Clause), see `src\minhook\LICENSE.txt`.
 
 ## Which game build
 
