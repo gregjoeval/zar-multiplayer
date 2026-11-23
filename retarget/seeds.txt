@@ -1,4 +1,4 @@
-# seeds.txt - the ONE place where a human says "the mod depends on this". `reportool --derive seeds.txt <reference exe> --out inventory.ini` turns each line into an inventory entry with
+# seeds.txt - the ONE place where a human says "the mod depends on this". `retarget --derive seeds.txt <reference exe> --out inventory.ini` turns each line into an inventory entry with
 # validated locator recipes (see README.md "Adding an entry"). Format:  id|kind|reference rva|options (k=v;k=v)|features|source files|note
 # kinds: func hook site global data window import const string.  options: loc=<odin proc name hint>  base=<rva the code actually references; item is base+delta>  callee=<func id> (site)
 #        of=<id[+delta]> (window start relative to another entry)  len=<bytes> (window)  size=<bytes> (const: width of the immediate at rva)  modsig=<the exact byte string the mod scans for>

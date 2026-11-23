@@ -4,7 +4,7 @@ param([string]$Cc = '', [string]$Out = (Join-Path $PSScriptRoot '..\..\out\synth
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\..\..\src\_paths.ps1"; if ($Cc -eq '') { $Cc = $DefaultCc }
 $null = New-Item -ItemType Directory -Force $Out; $Out = (Resolve-Path $Out).Path
-$tool = Join-Path $PSScriptRoot '..\reportool.exe'; $nm = Join-Path (Split-Path $Cc -Parent) 'llvm-nm.exe'; $src = Join-Path $PSScriptRoot 'synth.c'
+$tool = Join-Path $PSScriptRoot '..\retarget.exe'; $nm = Join-Path (Split-Path $Cc -Parent) 'llvm-nm.exe'; $src = Join-Path $PSScriptRoot 'synth.c'
 $variants = [ordered]@{ A = @(); B = @('-DLAYOUT_B'); C = @('-DDUP_BETA'); D = @('-DNO_GAMMA'); E = @('-DGAMMA_ALT'); F = @('-DCONST_ALT') }
 $fails = 0; $checks = 0
 function Check([bool]$ok, [string]$msg) { $script:checks++; if (-not $ok) { $script:fails++; "  FAIL: $msg" } }

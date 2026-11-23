@@ -3,7 +3,7 @@
 param([string]$Exe = '', [string]$Out = (Join-Path $PSScriptRoot '..\..\out\mut'), [switch]$Keep)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\..\..\src\_paths.ps1"; if ($Exe -eq '') { $Exe = if ($env:ZAR_REFERENCE_EXE) { $env:ZAR_REFERENCE_EXE } else { Join-Path $GameCopy 'zombies-arent-real.exe' } }
-$tool = (Resolve-Path (Join-Path $PSScriptRoot '..\reportool.exe')).Path; $inv = (Resolve-Path (Join-Path $PSScriptRoot '..\inventory.ini')).Path; $Exe = (Resolve-Path $Exe).Path
+$tool = (Resolve-Path (Join-Path $PSScriptRoot '..\retarget.exe')).Path; $inv = (Resolve-Path (Join-Path $PSScriptRoot '..\inventory.ini')).Path; $Exe = (Resolve-Path $Exe).Path
 $null = New-Item -ItemType Directory -Force $Out; $Out = (Resolve-Path $Out).Path
 $fails = 0; $checks = 0; function Check([bool]$ok, [string]$msg) { $script:checks++; if (-not $ok) { $script:fails++; "  FAIL: $msg" } }
 $lat = [Text.Encoding]::GetEncoding(28591); $orig = [IO.File]::ReadAllBytes($Exe); $latin = $lat.GetString($orig)

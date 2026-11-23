@@ -21,4 +21,4 @@ gc18/
 # Test output files (written by the test scripts)
 src/test/out*.txt
 src/test/relay-test-log.txt
-reporttool/test/out/
+retarget/test/out/

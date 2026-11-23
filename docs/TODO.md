@@ -109,10 +109,10 @@ game sees it. Alternative: route the first guest through the mod's own port too.
 **Until fixed.** Only host for other PCs over a home network or a private
 virtual-LAN tool; do not forward port 27015 to the open internet.
 
-## Re-port tool (BUILT in stage 22; proof on a real game update still pending)
+## Retarget tool (BUILT in stage 22; proof on a real game update still pending)
 
-**Status (stage 22).** Done: `stage22/reporttool/` - `reportool.exe` (static, ~0.5 s per scan; usage and the
-step-by-step re-port procedure in `README.md`), the inventory (`inventory.ini`, 150 entries: functions, mid-function
+**Status (stage 22).** Done: `retarget/` (built in stage 22) - `retarget.exe` (static, ~0.5 s per scan; usage and the
+step-by-step retarget procedure in `README.md`), the inventory (`inventory.ini`, 150 entries: functions, mid-function
 hook points, call-return sites, globals, tables, import slots, 28 verified code windows, constants, a swap-footprint
 check; 121 entries have two or three independent locator recipes), generated build input (`gameaddr.generated.h`) and
 `report.md`/`report.txt`/`results.csv`. Semantic checks: 13 `.odinti` enums member by member, protocol version 9,
@@ -120,7 +120,7 @@ queue/batch entry size, co-op block size 0xA30, pool-block footprint of the swap
 `stage22/src` take their addresses/windows/sizes from the generated header (the rebuilt DLL pair is byte-identical to the
 stage-21 build). Self-test on the current exe: 150/150 FOUND-SAME, all multi-recipe entries agree. Tested without a second
 real build: synthetic PE files (moved / ambiguous / not found / single-recipe / changed constant) and mutation tests on
-copies of the exe. Run `stage22/reporttool/run-all-tests.ps1` for all of it.
+copies of the exe. Run `retarget/run-all-tests.ps1` for all of it.
 **Still open:** (1) the first real game update is the only true test - expect hand work on mid-function hook points
 inside the big inlined functions and on any window whose routine changed (see README "What is verified"); (2) a few
 facts cannot be checked by pattern at all (wire layouts beyond the enums, Deploy payload layout, queue field order);

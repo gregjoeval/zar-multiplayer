@@ -16,7 +16,7 @@ The mod is built for exactly one game build: **game v0.43.1**, `zombies-arent-re
 E297BC7DB1174EB67116B2B8387B8640554E1BD46598D8D3178091D9DF19B9A9
 ```
 
-It checks the game's code at start-up. On any other build it switches itself off for that run (the game then starts as a normal solo game). `reporttool\` is a tool for finding the needed locations again after a game update; that has never been tried on a real new game build.
+It checks the game's code at start-up. On any other build it switches itself off for that run (the game then starts as a normal solo game). `retarget\` is a tool for finding the needed locations again after a game update; that has never been tried on a real new game build.
 
 ## Status
 
@@ -53,7 +53,7 @@ Read this before you host or join. In plain words:
 | `src\_paths.ps1` | where the tools and the game copy are (see below) |
 | `src\install-dev.ps1`, `run-*.ps1`, `live-*.ps1`, `smoke-test24.ps1` | development helpers that start the game from a COPY of the game folder (not needed to build); `live-test-direct.ps1` is the live test of direct mode (the host's one public port), `live-test-fallbacks.ps1` the fall-backs and in-game notices (version differs, panel off, messages), `live-test24.ps1` the Steam logging / loader test, `live-fake24.ps1` Steam mode against a fake Steam |
 | `package\` | `make-package.ps1` and the texts for the player zip |
-| `reporttool\` | the re-port tool for new game builds, its inventory and its tests |
+| `retarget\` | the retarget tool for new game builds, its inventory and its tests |
 | `docs\` | `steam-mode.md`, `TODO.md`; `history\` holds the design notes of earlier stages |
 | `scripts\get-tools.ps1` | downloads the build tools; every archive is checked against a SHA-256 written into the script and is not unpacked on a mismatch |
 
@@ -83,7 +83,7 @@ No game, no Steam and no network are used.
 * `src\test\run-unit.ps1`: unit tests of the relay, session, pool, panel and Steam-mode logic, plus the loop-back stub harness. The relay passthrough tests read a captured game session log that is not in this repository (it is game traffic); pass it with `-CaptureLog <path>` or `ZAR_CAPTURE_LOG`. Without it the capture-dependent checks fail (24 failures in `tests_merge.inc` and `tests_bar7.inc`); with it, every check passes.
 * `src\test\build-steamnet-harness.ps1`: the Steam-mode tunnel and session logic over a fake Steam.
 * `src\test\build-ovl-harness.ps1`: renders the panel offscreen.
-* `reporttool\run-all-tests.ps1`: the re-port tool's own tests (needs `reportool.exe` built from `reportool.c` and the v0.43.1 game exe).
+* `retarget\run-all-tests.ps1`: the retarget tool's own tests (needs `retarget.exe` built from `retarget.c` and the v0.43.1 game exe).
 
 The live tests (`live-test-direct.ps1`, `live-test-fallbacks.ps1`, `live-test24.ps1`, `live-fake24.ps1`, `smoke-test24.ps1`, `live-test-release.ps1`, `live-test-interop.ps1`) start real game windows from a copy of the game folder and need your own game; they are not part of the offline tests. All of them except `live-test-release.ps1` run against the **development build** (`src\build.ps1 -Dev`, `out\build-dev`), because they drive the mod through its debug pipe. `live-test-release.ps1` runs the **release build** (`out\build`) with settings from `zar.ini` only: one instance with `role = menu` (ready lines, no listener, no debug pipe, development environment variables ignored) and one with `role = off` (inert), plus a string scan of the DLL. `live-test-interop.ps1` joins a 21.0 and a 21.1 instance in direct mode in both directions (needs the 21.0 zip, `-OldZip`; password check, roster of 2, clean leave). `live-test24.ps1` needs the real Steam client running and creates one empty lobby on that account for a moment (no invite, no foreign lobby is joined unless `-WithForeignLobbyJoin`). `live-test-direct.ps1` exercises direct mode end to end (one public port, password check, junk / flood / old-version peers, up to 5 players, start-time roles); add `-LoopbackOnly` to keep every listener on 127.0.0.1 (no Windows Firewall question; the three checks that need a 0.0.0.0 listener are then skipped). `live-test-fallbacks.ps1` is always loop-back only: forced "game version differs" (message box, marker), panel off / failed (`ZAR_OVERLAY=0`, `ZAR_FORCE_OVERLAY_FAIL`), the join / leave notices and roster summary against the real game, `messages = 0`, the wrong-password notice.
 

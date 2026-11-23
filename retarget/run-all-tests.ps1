@@ -8,7 +8,7 @@ param([string]$Exe = '', [string]$Out = (Join-Path $PSScriptRoot '..\out'))
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\..\src\_paths.ps1"; if ($Exe -eq '') { $Exe = if ($env:ZAR_REFERENCE_EXE) { $env:ZAR_REFERENCE_EXE } else { Join-Path $GameCopy 'zombies-arent-real.exe' } }
 $null = New-Item -ItemType Directory -Force $Out; $Out = (Resolve-Path $Out).Path; $Exe = (Resolve-Path $Exe).Path
-$tool = Join-Path $PSScriptRoot 'reportool.exe'; $inv = Join-Path $PSScriptRoot 'inventory.ini'; $sum = New-Object System.Collections.Generic.List[string]; $bad = 0
+$tool = Join-Path $PSScriptRoot 'retarget.exe'; $inv = Join-Path $PSScriptRoot 'inventory.ini'; $sum = New-Object System.Collections.Generic.List[string]; $bad = 0
 function Step([string]$name, [bool]$ok, [string]$detail) { $s = "{0,-58} {1}  {2}" -f $name, $(if ($ok) { 'PASS' } else { 'FAIL' }), $detail; $script:sum.Add($s); $s; if (-not $ok) { $script:bad++ } }
 # 1 self-test
 $sd = Join-Path $Out 'selftest'; $sw = [Diagnostics.Stopwatch]::StartNew(); & $tool $Exe --inventory $inv --out $sd --spans --quiet; $sw.Stop()

@@ -1,4 +1,4 @@
-// synth.c - a tiny freestanding "game" used ONLY to build synthetic PE files for the reportool engine tests (never executed). Layout variants (-D):
+// synth.c - a tiny freestanding "game" used ONLY to build synthetic PE files for the retarget engine tests (never executed). Layout variants (-D):
 //   (none)      layout A = the reference
 //   LAYOUT_B    functions reordered, padding inserted, a global moved, an import added
 //   DUP_BETA    a byte-identical copy of fn_beta (same location-struct reference)  -> AMBIGUOUS

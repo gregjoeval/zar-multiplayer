@@ -1,16 +1,16 @@
-# reporttool - re-porting the zar-coop mod to a new build of `zombies-arent-real.exe`
+# retarget - retargeting the zar-coop mod to a new build of `zombies-arent-real.exe`
 
 The mod (v19.0) is built against ONE exact exe (SHA-256 `E297BC7D...B9A9`, game v0.43.1) and depends on ~150 exact locations in it. When a game update rebuilds the exe, those
 locations move and the mod switches itself off (by design). This tool finds everything again and writes the one header the mod build takes all game specifics from.
 
 Everything here is read-only on the exe. Nothing is installed, nothing is launched, nothing is written outside the folder you give with `--out`.
-Runs on a plain Windows 10/11 machine: `reportool.exe` is a single static exe (built with the bundled llvm-mingw clang, no runtime DLLs); the helper scripts need only Windows PowerShell 5.1.
+Runs on a plain Windows 10/11 machine: `retarget.exe` is a single static exe (built with the bundled llvm-mingw clang, no runtime DLLs); the helper scripts need only Windows PowerShell 5.1.
 
 ## Files
 
 | file | what |
 |---|---|
-| `reportool.exe` (`reportool.c`, `derive.inc`) | the scanner (and the inventory deriver) |
+| `retarget.exe` (`retarget.c`, `derive.inc`) | the scanner (and the inventory deriver) |
 | `inventory.ini` | the inventory: 150 entries, each with kind, reference RVA, features, source files, analysis note and 1-3 independent locator recipes. **Generated** from `seeds.txt` |
 | `seeds.txt` | the human-written list of "the mod depends on this" (id, kind, reference RVA, options). The only thing you edit to add an entry |
 | `crosscheck.ps1`, `crosscheck-allow.txt` | mechanical check inventory <-> mod sources, both directions |
@@ -22,12 +22,12 @@ Runs on a plain Windows 10/11 machine: `reportool.exe` is a single static exe (b
 
 The reference exe is the game's own `zombies-arent-real.exe` v0.43.1 (SHA-256 above); it is NOT part of this repository. The test scripts take it from `%ZAR_GAME_COPY%\zombies-arent-real.exe` (see `src\_paths.ps1`) or from `%ZAR_REFERENCE_EXE%`. Keep an untouched copy: the inventory was derived against it.
 
-## Re-port procedure after a game update
+## Retarget procedure after a game update
 
 1. **Archive the new exe.** Copy it (read-only copy, never touch the Steam folder) to `stage<N>\reference\zombies-arent-real-<version>.exe` and record its SHA-256.
 2. **Run the tool.**
    ```
-   reporttool\reportool.exe <new exe> --inventory reporttool\inventory.ini --out out\<version> --label <version>
+   retarget\retarget.exe <new exe> --inventory retarget\inventory.ini --out out\<version> --label <version>
    ```
    It takes about half a second. Exit code 0 = everything resolved and nothing needs review; 2 = read `report.md`. Outputs in the `--out` folder:
    `report.md` / `report.txt` (summary, totals by kind, "What to do next", semantic checks, table of all entries), `results.csv` (machine-readable), `gameaddr.generated.h` (the build input), `spans.csv` (with `--spans`).
@@ -39,7 +39,7 @@ The reference exe is the game's own `zombies-arent-real.exe` v0.43.1 (SHA-256 ab
    * `CHANGED` - a constant (protocol version 9, struct size/stride, 0xA30 co-op block size) or a footprint differs from the reference.
    * `SINGLE-RECIPE` - found by one recipe only, the other failed: usable but check it by hand. `REVIEW` - a code window moved and its **bytes changed beyond displacements** (the routine's code is different): re-read the routine before accepting it; a window that differs only in displacement/relative bytes (`disp only`) is accepted automatically.
    * Semantic checks (OK / CHANGED / UNKNOWN): enums read from `.odinti` compared member by member (Msg_Kind 26 members, Side, Link_Kind, Link_State, Coop_Op, Coop_Phase, Coop_Hash_Part, Stock_Item 39, Loadout_Item 19, Deploy_Kind, ...), protocol version constant, queue/batch entry size, co-op block size, the pool-block footprint of the swap routine.
-4. **Resolve the entries that need a human.** For each entry the report names the feature, the mod source files and the analysis note that explains how the location was found (`stage5\analysis\per-seat-state.md` pool/lockstep, `stage6\analysis\planning.md` plan, `stage7\analysis\bar-slot.md` bar, `stage10\analysis\cursors.md` cursors, `stage11\analysis\pings.md` pings, `stage12\analysis\steam-transport.md` Steam, `stage15\analysis\ingame-ui.md`, `stage16\analysis\ingame-messages.md` messages, `stage17\analysis\latency-and-messages.md` status line, `stage18\analysis\runtime-role.md` runtime API, `stage19\analysis\overlay.md` overlay, `stage2\ghidra\protocol.md` protocol). Use `reportool --dump <exe> fn|xref|loc|bytes|eval ...` to explore (see "Debug helpers"). Then either fix the recipe (see "Adding an entry": edit `seeds.txt`, re-derive on the REFERENCE exe) or - if the game changed structurally - update the seed and re-derive. A changed enum / constant / window body means the **mod logic** may need work, not just addresses.
+4. **Resolve the entries that need a human.** For each entry the report names the feature, the mod source files and the analysis note that explains how the location was found (`stage5\analysis\per-seat-state.md` pool/lockstep, `stage6\analysis\planning.md` plan, `stage7\analysis\bar-slot.md` bar, `stage10\analysis\cursors.md` cursors, `stage11\analysis\pings.md` pings, `stage12\analysis\steam-transport.md` Steam, `stage15\analysis\ingame-ui.md`, `stage16\analysis\ingame-messages.md` messages, `stage17\analysis\latency-and-messages.md` status line, `stage18\analysis\runtime-role.md` runtime API, `stage19\analysis\overlay.md` overlay, `stage2\ghidra\protocol.md` protocol). Use `retarget --dump <exe> fn|xref|loc|bytes|eval ...` to explore (see "Debug helpers"). Then either fix the recipe (see "Adding an entry": edit `seeds.txt`, re-derive on the REFERENCE exe) or - if the game changed structurally - update the seed and re-derive. A changed enum / constant / window body means the **mod logic** may need work, not just addresses.
 5. **Install the header.** If the report is clean (or you accept the listed items), copy `gameaddr.generated.h` to `src\mod\`. It contains `#error` guards: unresolved entries, unreviewed windows or changed semantics stop the build unless you define `GA_ALLOW_UNREVIEWED` (throw-away builds only). It also records the exe SHA-256 and the build label.
 6. **Rebuild** with `src\build.ps1 -Out <folder>` (bundled clang). The mod then verifies the windows against the new exe's bytes exactly as before.
 7. **Offline tests:** `src\test\run-unit.ps1` (unit + stub harness), `src\test\build-ovl-harness.ps1 -Out <folder>` (render harness), `steamobs-harness`. They do not depend on addresses.
@@ -69,15 +69,15 @@ Typical recipe pairs: function = unique masked prologue + procedure-name anchor 
 ### Debug helpers
 
 ```
-reportool --dump <exe> stats | fn <rva> | xref <rva> | loc <proc> | findstr <text> | bytes <rva> <n> | instrs <rva> <n> | imports | enum [name] | eval "<expr>" | fnlist
+retarget --dump <exe> stats | fn <rva> | xref <rva> | loc <proc> | findstr <text> | bytes <rva> <n> | instrs <rva> <n> | imports | enum [name] | eval "<expr>" | fnlist
 ```
 (`*` after a byte in `bytes` = wildcarded displacement). In PowerShell 5.1 pass `eval` expressions with `\"` for the inner quotes.
 
 ## Adding an entry (the mod gained a feature that depends on a new location)
 
 1. Add a line to `seeds.txt`: `ID|kind|reference RVA|options|features|source files|note` (see the header of that file for the options, e.g. `loc=<odin proc name>` hint, `of=<id>+delta` for windows, `callee=<func id>` for sites, `size=` for constants, `base=` when the code references the item through a neighbouring address, `modsig=` for a byte string the mod scans for).
-2. Re-derive on the **reference** exe: `reportool --derive seeds.txt ..\reference\zombies-arent-real-0.43.1.exe --out inventory.ini --label 0.43.1`. Every recipe is validated on the reference; warnings (`derive WARN`) name recipes that were dropped; `derive NOTE ... only one recipe` means the entry will be single-recipe.
-3. In the mod source use `GA_<ID>` (and `GA_<ID>_LEN`, `GA_<ID>_FNV` for windows, `GA_<ID>_SIG` for `modsig`) instead of a literal. Re-run `reportool` on the reference exe and copy the new `gameaddr.generated.h` into `src\mod\`.
+2. Re-derive on the **reference** exe: `retarget --derive seeds.txt ..\reference\zombies-arent-real-0.43.1.exe --out inventory.ini --label 0.43.1`. Every recipe is validated on the reference; warnings (`derive WARN`) name recipes that were dropped; `derive NOTE ... only one recipe` means the entry will be single-recipe.
+3. In the mod source use `GA_<ID>` (and `GA_<ID>_LEN`, `GA_<ID>_FNV` for windows, `GA_<ID>_SIG` for `modsig`) instead of a literal. Re-run `retarget` on the reference exe and copy the new `gameaddr.generated.h` into `src\mod\`.
 4. `run-all-tests.ps1` must pass (the cross-check fails if the sources contain an address-like literal that is not in the inventory, or a `GA_` macro is unused). Non-address hex literals go into `crosscheck-allow.txt` with a reason.
 5. For a new enum add `ENUM|pkg.Name` to `seeds.txt`.
 
