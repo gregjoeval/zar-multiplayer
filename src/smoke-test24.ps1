@@ -24,7 +24,7 @@ try {
     $closed = $false; try { $buf = New-Object byte[] 16; $got = $ns.Read($buf, 0, 16); $closed = ($got -eq 0) } catch { $closed = $true }; $c.Close()
     Start-Sleep -Milliseconds 800; $hl = (Mod-Log $A) -join "`n"
     Ok ($closed) 'old-preamble peer (ZCOP, protocol 19) is closed without an answer'
-    Ok ($hl -match 'FRONT: connection from loopback uses the OLD mod preamble \(mod 19\.0 or older; this host runs mod 21.1, protocol 20\)') 'old-preamble peer is logged by the host as the OLD mod preamble'
+    Ok ($hl -match 'FRONT: connection from loopback uses the OLD mod preamble \(mod 19\.0 or older; this host runs mod 22.0, protocol 20\)') 'old-preamble peer is logged by the host as the OLD mod preamble'
     $st0 = Wait-State $A 'hosting-waiting' 10; Ok ($st0['state'] -eq 'hosting-waiting') 'host still waiting normally afterwards'
     $B = Boot @{} 5; $r = Tc $B "join 127.0.0.1:28015 $KEY"; $sb = Wait-State $B 'joined' 25; Ok ($sb['state'] -eq 'joined') "guest B joined: $($sb['state'])"
     $C = Boot @{} 5; $r = Tc $C "join 127.0.0.1:28015 $KEY"; $sc = Wait-State $C 'joined' 25; Ok ($sc['state'] -eq 'joined') "guest C joined: $($sc['state'])"

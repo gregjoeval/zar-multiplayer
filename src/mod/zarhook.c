@@ -1,4 +1,4 @@
-// zar-multiplayer.dll (mod 21.1) - the multiplayer mod for zombies-arent-real: host + up to 7 guests. It is loaded by the tiny loader dbghelp.dll next to the game's exe
+// zar-multiplayer.dll (mod 22.0) - the multiplayer mod for zombies-arent-real: host + up to 7 guests. It is loaded by the tiny loader dbghelp.dll next to the game's exe
 // (loader\loader.c) and lives in <game>\mods\zar-multiplayer\ together with its zar.ini and its logs.
 // role (zar.ini / ZAR_ROLE):
 //   off     (default when zar.ini is missing; the shipped zar.ini says menu) = does NOTHING: no hooks, no sockets, no threads, one short line in logs\zar-multiplayer-off.txt; the game behaves as unmodified
@@ -36,7 +36,7 @@
 
 #define DUMP_CAP 256
 #define LINK_SEND_RVA GA_FN_LINK_SEND
-#define MOD_VERSION "21.1"
+#define MOD_VERSION "22.0"
 #define NOINLINE __attribute__((noinline))   // SEH note (stage 14): with this toolchain a __try only catches faults raised inside CALLED functions, so a guard around direct memory access calls a NOINLINE body (analysis\seh-guards.md)
 // from stage1\functions.csv (link_send). "??" = wildcard.
 static const char *LINK_SEND_SIG = GA_FN_LINK_SEND_SIG;

@@ -14,7 +14,7 @@
 #include "gameaddr.h"
 #define RVA_HOST_START GA_FN_COOP_HOST_START     // coop host start: void (i64 port, Ctx*)       - calls coop_leave, binds 0.0.0.0:port, listens, phase 1 (Waiting) / side 0 (Host)
 #define RVA_JOIN_TCP GA_FN_COOP_JOIN       // coop join:       void (string* "host:port", Ctx*) - calls coop_leave, side 1 (Guest), BLOCKING dial, phase 2 (Connected), queues the Hello
-#define RVA_LEAVE GA_FN_COOP_LEAVE          // coop leave:      void (Ctx*)                      - returns at once when phase == 0; else Bye, closes the link, zeroes the 0xA30-byte co-op block at 0x6C7BA8
+#define RVA_LEAVE GA_FN_COOP_LEAVE          // coop leave:      void (Ctx*)                      - returns at once when phase == 0; else Bye, closes the link, zeroes the 0xA50-byte co-op block at 0x6F1C98
 #define G_PHASE_RVA GA_G_COOP_PHASE        // byte: 0 none, 1 waiting (host), 2 connected
 #define G_SIDE_RVA GA_G_COOP_SIDE         // byte: 0 host, 1 guest
 #define G_LINKST_RVA GA_G_LINK_STATE       // byte: 1 waiting, 2 up, 3 down

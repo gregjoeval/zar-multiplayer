@@ -1,5 +1,5 @@
-# make-package.ps1 (mod 21.1) - builds THE package (one zip) laid out exactly like the game folder, from the RELEASE build (no -Dev: no development switch is in the DLL):
-#     <repo>\dist\zar-multiplayer-v21.1.zip   role = menu: the in-game MULTIPLAYER MOD panel (Ctrl+Shift+O)
+# make-package.ps1 (mod 22.0) - builds THE package (one zip) laid out exactly like the game folder, from the RELEASE build (no -Dev: no development switch is in the DLL):
+#     <repo>\dist\zar-multiplayer-v22.0.zip   role = menu: the in-game MULTIPLAYER MOD panel (Ctrl+Shift+O)
 #   Everything is written inside <repo>\dist (the folder is recreated); nothing is installed anywhere and no game folder is touched.
 #   Top level of the zip:  dbghelp.dll (the loader), zar-multiplayer-READ-ME-FIRST.txt (short note), mods\zar-multiplayer\... (mod DLL, zar.ini, docs, Remove.cmd, version.txt, dist-manifest.txt, source).
 # Reproducible: the DLLs are built twice (once from the repository sources, once from the SHIPPED src folder) and compared; zip entries are sorted, have fixed time stamps and forward-slash names.
@@ -16,11 +16,13 @@ $src = Join-Path $stage 'src'
 $dist = Join-Path $stage 'dist'
 $tmp = Join-Path $dist '_build'
 $tpl = Join-Path $here 'template'
-$modver = '21.1'
-$zipName = 'zar-multiplayer-v21.1.zip'
+$modver = '22.0'
+$zipName = 'zar-multiplayer-v22.0.zip'
 $ascii = New-Object Text.ASCIIEncoding
 
 $exeHash = (Get-FileHash -LiteralPath $GameExe -Algorithm SHA256).Hash.ToUpperInvariant()
+$builtFor = [regex]::Match((Get-Content -Raw (Join-Path $src 'mod\gameaddr.generated.h')), 'GA_EXE_SHA256 "([0-9A-F]{64})"').Groups[1].Value      # the game build the DLL is built for (generated header)
+if ($exeHash -ne $builtFor) { throw "the game exe ($GameExe, SHA-256 $exeHash) is not the build src\mod\gameaddr.generated.h was made for ($builtFor): give the right exe with -GameExe" }
 if (Test-Path -LiteralPath $dist) { Remove-Item -LiteralPath $dist -Recurse -Force }
 $null = New-Item -ItemType Directory -Force $dist, $tmp
 

@@ -208,7 +208,7 @@ try {
         $old = Pre-Ctl 'ZCOP' 19; Say "      old preamble bytes: $(Hex $old)"
         $r = Raw 28015 $old 5000; Ok ($r.closed -and $r.got.Length -eq 0) "(g) old mod preamble (ZCOP, protocol 19): closed without an answer after $($r.ms) ms"
         Start-Sleep -Milliseconds 800; Show-Log $A 'FRONT' 6
-        Ok (Log-Has $A 'FRONT: connection from loopback uses the OLD mod preamble \(mod 19\.0 or older; this host runs mod 21.1, protocol 20\)') '(g) host log: the OLD mod preamble line (mod 19.0 or older; this host mod 21.0, protocol 20)'
+        Ok (Log-Has $A 'FRONT: connection from loopback uses the OLD mod preamble \(mod 19\.0 or older; this host runs mod 22.0, protocol 20\)') '(g) host log: the OLD mod preamble line (mod 19.0 or older; this host mod 21.0, protocol 20)'
         $pa = Players $A; Ok ($pa.state -eq 'hosting-waiting' -and $pa.players -eq '1') "(g) old peer on the host: closed, no seat taken: $($pa.state) players=$($pa.players)"
         $r = Raw 28015 (Pre-Ctl 'ZMPL' 21) 5000; Ok ($r.closed -and $r.got.Length -eq 8 -and $r.got[6] -eq 1 -and $r.got[4] -eq 20) "(g) ZMPL with protocol 21: answered 'version differs' with the host's protocol 20 ($(Hex $r.got))"
         Ok (Log-Has $A 'FRONT: connection from loopback uses mod protocol 21 \(this host: 20\): told ''different mod version'' and closed') '(g) host log: protocol 21 told "different mod version"'

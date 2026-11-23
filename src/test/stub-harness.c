@@ -13,8 +13,12 @@
 #include "../minhook/include/MinHook.h"
 #include "../mod/modcore.h"
 #include "../mod/cursors.h"
+#include "../mod/gameaddr.h"        // the synthetic game state below sits at the offsets the mod uses (GA_*): no literal address of any game build in this file
+#define GAS_(x) #x
+#define GAS(x) GAS_(x)              // a GA_ number as text for the assembler (it accepts the u suffix)
+#define G_SZ 0x720000               // above the highest global the mod reads (GA_G_D3D_SWAPCHAIN)
 
-static uint8_t G[0x700000] __attribute__((aligned(4096)));
+static uint8_t G[G_SZ] __attribute__((aligned(4096)));
 static unsigned char *g_base = G;
 static int g_role = ROLE_HOST, g_idxv = 0;
 static int g_idx(void) { return g_idxv; }
@@ -57,12 +61,12 @@ __asm__(
     "  mov dword ptr [rsp+0x30], 0x77\n"                      // a stack slot the block READS (live-in, never written by it)
     ".globl fake_\\nm\\()_entry\n"
     "fake_\\nm\\()_entry:\n"
-    "  cmp byte ptr [rip + G + 0x655020], 0\n"                // 7 bytes, RIP-relative: hook site
+    "  cmp byte ptr [rip + G + " GAS(GA_G_CUR_VIS) "], 0\n"                // 7 bytes, RIP-relative: hook site
     "  jz 9f\n"
-    "  mov rax, [rip + G + 0x655024]\n"                       // x,y (8 bytes)
+    "  mov rax, [rip + G + " GAS(GA_G_CUR_X) "]\n"                       // x,y (8 bytes)
     "  test rax, rax\n  jz 9f\n"                              // a second early exit to the common exit (the game's block has several)
-    "  mov rcx, rax\n  mov rdx, [rip + G + 0x6c7d20]\n  mov r8, [rip + G + 0x6c7d28]\n  mov r9, rsi\n"
-    "  movups xmm3, [rip + G + 0x6afc88]\n  mov eax, 255\n  cvtsi2ss xmm2, eax\n  mulss xmm3, xmm2\n  cvttss2si eax, xmm3\n"
+    "  mov rcx, rax\n  mov rdx, [rip + G + " GAS(GA_G_PARTNER_NAME_PTR) "]\n  mov r8, [rip + G + " GAS(GA_G_PARTNER_NAME_LEN) "]\n  mov r9, rsi\n"
+    "  movups xmm3, [rip + G + " GAS(GA_G_CUR_COLORS) "]\n  mov eax, 255\n  cvtsi2ss xmm2, eax\n  mulss xmm3, xmm2\n  cvttss2si eax, xmm3\n"
     "  mov dword ptr [rsp+0x20], eax\n"                       // 5th argument on the stack
     "  mov eax, [rsp+0x30]\n  add eax, [rsp+0x28]\n  mov [rsp+0x38], eax\n"
     "  call fake_draw\n"
@@ -71,7 +75,7 @@ __asm__(
     "9:\n"
     ".globl fake_\\nm\\()_exit\n"
     "fake_\\nm\\()_exit:\n"
-    "  cmp qword ptr [rip + G + 0x6550c0], 0\n"               // 8 bytes, RIP-relative: second hook site (the common exit)
+    "  cmp qword ptr [rip + G + " GAS(GA_G_PING_COUNT) "], 0\n"               // 8 bytes, RIP-relative: second hook site (the common exit)
     "  jle 8f\n"
     "  add rbx, 1000000\n"                                     // a ping loop would be here (only when the ping count is positive)
     "8:\n"
@@ -93,20 +97,20 @@ __asm__(
     ".globl fake_ping_render\nfake_ping_render:\n"
     "  push rbx\n  push rsi\n  push rdi\n  push rbp\n  push r12\n  push r13\n  push r14\n  push r15\n  sub rsp, 0x48\n"
     "  movaps [rsp+0x00], xmm6\n  movaps [rsp+0x10], xmm7\n  movaps [rsp+0x20], xmm10\n  movaps [rsp+0x30], xmm11\n"
-    "  lea r15, [rip + G + 0x655048]\n  xor r12d, r12d\n  lea rdi, [rip + G + 0x6afc90]\n  lea r13, [rip + G + 0x6afc94]\n  lea rbp, [rip + G + 0x6afca4]\n"
-    "  cmp qword ptr [rip + G + 0x6550c0], 0\n  jle 2f\n"
+    "  lea r15, [rip + G + " GAS(GA_G_PING_LIST) " + 0xC]\n  xor r12d, r12d\n  lea rdi, [rip + G + " GAS(GA_G_CUR_COLORS) " + 0x8]\n  lea r13, [rip + G + " GAS(GA_G_CUR_COLORS) " + 0xC]\n  lea rbp, [rip + G + " GAS(GA_G_CUR_COLORS) " + 0x1C]\n"
+    "  cmp qword ptr [rip + G + " GAS(GA_G_PING_COUNT) "], 0\n  jle 2f\n"
     "1:\n"
     "  movq xmm6, qword ptr [r15 - 0xc]\n  movss xmm4, dword ptr [r15 - 4]\n  xor eax, eax\n  cmp byte ptr [r15], 0\n  sete al\n"
-    "  movsd xmm11, qword ptr [rip + G + 0x6afc88]\n  movsd xmm1, qword ptr [rip + G + 0x6afc98]\n"
+    "  movsd xmm11, qword ptr [rip + G + " GAS(GA_G_CUR_COLORS) "]\n  movsd xmm1, qword ptr [rip + G + " GAS(GA_G_CUR_COLORS) " + 0x10]\n"
     "  movd xmm0, eax\n  pshufd xmm0, xmm0, 0x50\n  pslld xmm0, 0x1f\n  blendvps xmm11, xmm1, xmm0\n"
-    "  mov rax, rdi\n  lea rcx, [rip + G + 0x6afca0]\n  cmove rax, rcx\n  movss xmm7, dword ptr [rax]\n"
+    "  mov rax, rdi\n  lea rcx, [rip + G + " GAS(GA_G_CUR_COLORS) " + 0x18]\n  cmove rax, rcx\n  movss xmm7, dword ptr [rax]\n"
     "  mov rax, r13\n  cmove rax, rbp\n  movss xmm10, dword ptr [rax]\n"
     "  movd ecx, xmm6\n  pextrd eax, xmm6, 1\n"
     ".globl fake_ping_site\nfake_ping_site:\n"
     "  shl rax, 0x20\n  or rcx, rax\n"
     "  lea rax, [r12 + r12*2]\n  shl rax, 3\n  lea rdx, [rip + ring_log]\n  add rdx, rax\n"
     "  movlps qword ptr [rdx], xmm11\n  movss dword ptr [rdx+8], xmm7\n  movss dword ptr [rdx+12], xmm10\n  mov qword ptr [rdx+16], rcx\n"
-    "  inc r12\n  add r15, 0x10\n  cmp r12, qword ptr [rip + G + 0x6550c0]\n  jl 1b\n"
+    "  inc r12\n  add r15, 0x10\n  cmp r12, qword ptr [rip + G + " GAS(GA_G_PING_COUNT) "]\n  jl 1b\n"
     "2:\n"
     "  movaps xmm6, [rsp+0x00]\n  movaps xmm7, [rsp+0x10]\n  movaps xmm10, [rsp+0x20]\n  movaps xmm11, [rsp+0x30]\n"
     "  add rsp, 0x48\n  pop r15\n  pop r14\n  pop r13\n  pop r12\n  pop rbp\n  pop rdi\n  pop rsi\n  pop rbx\n  ret\n"
@@ -133,10 +137,10 @@ typedef struct { uint64_t rbx, r12, rsi; float x10; uint64_t rbp; uint32_t stk; 
 static Out snap(void) { Out o = { out_rbx, out_r12, out_rsi, out_x10, out_rdi_seen, out_stack }; return o; }
 static int same_l(const Out *a, const Out *b, uint64_t list) { Out c = *b; c.rsi = list; return a->rbx == c.rbx && a->r12 == c.r12 && a->rsi == c.rsi && a->x10 == c.x10 && a->rbp == c.rbp && a->stk == c.stk; }
 static int same(const Out *a, const Out *b) { return a->rbx == b->rbx && a->r12 == b->r12 && a->rsi == b->rsi && a->x10 == b->x10 && a->rbp == b->rbp && a->stk == b->stk; }
-static uint8_t g_gsnap[0x700000];
-static void set_vis(int v, float x, float y, const char *nm) { G[0x655020] = (uint8_t)v; memcpy(G + 0x655024, &x, 4); memcpy(G + 0x655028, &y, 4); static char nat[40]; strcpy(nat, nm); *(uint64_t *)(G + 0x6c7d20) = (uint64_t)(uintptr_t)nat; *(int64_t *)(G + 0x6c7d28) = (int64_t)strlen(nm); }
-static void set_state_ok(int ok) { G[0x6c7ba8] = 2; G[0x6c7d18] = 1; *(int64_t *)(G + 0x6b6ff0) = ok ? 2 : 1; *(int64_t *)(G + 0x6bdf88) = 0; G[0x6c82e9] = 0; }
-static void set_cols(void) { float c[8] = { .27f, .67f, 1.f, 1.f, 1.f, .55f, .16f, 1.f }; memcpy(G + 0x6afc88, c, 32); }
+static uint8_t g_gsnap[G_SZ];
+static void set_vis(int v, float x, float y, const char *nm) { G[GA_G_CUR_VIS] = (uint8_t)v; memcpy(G + GA_G_CUR_X, &x, 4); memcpy(G + GA_G_CUR_Y, &y, 4); static char nat[40]; strcpy(nat, nm); *(uint64_t *)(G + GA_G_PARTNER_NAME_PTR) = (uint64_t)(uintptr_t)nat; *(int64_t *)(G + GA_G_PARTNER_NAME_LEN) = (int64_t)strlen(nm); }
+static void set_state_ok(int ok) { G[GA_G_COOP_PHASE] = 2; G[GA_G_CUR_GATE_A] = 1; *(int64_t *)(G + GA_G_SCREEN_MODE) = ok ? 2 : 1; *(int64_t *)(G + GA_G_CUR_GATE_B) = 0; G[GA_G_CUR_GATE_C] = 0; }
+static void set_cols(void) { float c[8] = { .27f, .67f, 1.f, 1.f, 1.f, .55f, .16f, 1.f }; memcpy(G + GA_G_CUR_COLORS, c, 32); }
 static void add_extra(int o, float x, float y, const char *nm) { disp_cursor(&g_disp, o, 1, x, y); strncpy(g_disp.name[o], nm, CUR_NAME - 1); }
 static void reset_disp(int me, int np, unsigned pm) { disp_init(&g_disp, CUR_LIM_DEFAULT); disp_set_ids(&g_disp, me, np); g_disp.pmask = pm; }
 static void render(int site, uint64_t list) { nd = 0; if (site == 0) fake_render_a(list); else fake_render_b(list); }
@@ -221,7 +225,7 @@ static void ping_tests(void) {
       PCNT = 0; InterlockedExchange(&g_cur_state, 1); cur_ping_add(7, 7, 4); InterlockedExchange(&g_cur_state, 2); ring(); CHECK(col_eq(ring_log[0].c, (float *)(G + CUR_RVA_COL) + 4), "feature off: the game's own (guest) colour"); }
     // f) stage 14 (SEH): the guards of the hooks must catch a faulting access in the hook's OWN code. With this toolchain (llvm-mingw clang) a __try only catches faults raised inside CALLED functions, so
     //    the hook bodies are NOINLINE functions called from inside the __try. Here the "game memory" is a PAGE_NOACCESS block: the very first read of the body faults. Expected: no crash, feature off.
-    { unsigned char *noacc = (unsigned char *)VirtualAlloc(NULL, 0x700000, MEM_RESERVE | MEM_COMMIT, PAGE_NOACCESS); CHECK(noacc != NULL, "VirtualAlloc(PAGE_NOACCESS)");
+    { unsigned char *noacc = (unsigned char *)VirtualAlloc(NULL, G_SZ, MEM_RESERVE | MEM_COMMIT, PAGE_NOACCESS); CHECK(noacc != NULL, "VirtualAlloc(PAGE_NOACCESS)");
       if (noacc) {
         unsigned char *keepb = g_base; DWORD keept = g_cur_tid; unsigned char *cx = g_cur_ctx[4]; g_cur_tid = GetCurrentThreadId(); g_base = noacc; g_nlog = 0;
         InterlockedExchange(&g_cur_state, 1); cur_c_ping(cx); CHECK(g_cur_state == 2 && g_nlog >= 1, "SEH: a faulting read in the ping hook body is caught (state %ld)", (long)g_cur_state);
@@ -241,12 +245,12 @@ static DWORD WINAPI other_thread(LPVOID p) { render(0, 0x4242); return 0; }
 #include "harness_msg.inc"
 int main(void) {
     printf("stub-harness: real loop-back stubs + loop engine against synthetic game code, MinHook mid-function patches\n");
-    InitializeCriticalSection(&g_cur_cs); set_state_ok(1); set_cols(); G[0x6c7ba9] = 0;
+    InitializeCriticalSection(&g_cur_cs); set_state_ok(1); set_cols(); G[GA_G_COOP_SIDE] = 0;
     // 1) baseline without hooks
     set_vis(1, 100.f, 200.f, "Natural"); render(0, 0x1111); Out base_a = snap(); int base_nd = nd; Draw base_d = dlog[0];
     CHECK(base_nd == 1 && !strcmp(base_d.name, "Natural") && base_a.rbx == 1005 && base_a.r12 == 10 && base_a.x10 == 2.0f && base_a.rbp == 0xBEEF && base_a.stk == 0x9999, "baseline sanity (nd=%d rbx=%llu)", nd, (unsigned long long)base_a.rbx);
     set_vis(0, 0, 0, "Natural"); render(0, 0x1111); Out base_hidden = snap(); CHECK(nd == 0 && base_hidden.rbx == 1000 && base_hidden.rbp == 0x5151, "baseline hidden sanity");
-    G[0x6550c0] = 2; set_vis(1, 100.f, 200.f, "Natural"); render(0, 0x1111); Out base_ping = snap(); CHECK(base_ping.rbx == 1005 + 1000000, "baseline with pings"); G[0x6550c0] = 0;
+    G[GA_G_PING_COUNT] = 2; set_vis(1, 100.f, 200.f, "Natural"); render(0, 0x1111); Out base_ping = snap(); CHECK(base_ping.rbx == 1005 + 1000000, "baseline with pings"); G[GA_G_PING_COUNT] = 0;
     // 2) hooks, exactly as cursors_install does (stubs of site a on fake_render_a, of site b on fake_render_b)
     MH_STATUS st = MH_Initialize(); CHECK(st == MH_OK, "MH_Initialize %s", MH_StatusToString(st));
     void *tg[4] = { fake_a_entry, fake_a_exit, fake_b_entry, fake_b_exit }; void *stub[4] = { (void *)cur_stub_a_entry, (void *)cur_stub_a_exit, (void *)cur_stub_b_entry, (void *)cur_stub_b_exit };
@@ -258,16 +262,16 @@ int main(void) {
     for (int site = 0; site < 2; site++) {
         printf("-- site %c\n", site ? 'B' : 'A');
         // 3) extras g2, g3, g5 (me = host 0, native partner 1)
-        reset_disp(0, 1, 0xFF); add_extra(2, 10.f, 20.f, "Bob"); add_extra(3, 30.f, 40.f, "Cy"); add_extra(5, 50.f, 60.f, "Eve"); G[0x6550c0] = 0;
+        reset_disp(0, 1, 0xFF); add_extra(2, 10.f, 20.f, "Bob"); add_extra(3, 30.f, 40.f, "Cy"); add_extra(5, 50.f, 60.f, "Eve"); G[GA_G_PING_COUNT] = 0;
         set_vis(1, 100.f, 200.f, "Natural"); memcpy(g_gsnap, G, sizeof G); render(site, 0x1111); Out o = snap();
         CHECK(nd == 4, "3 extras + the game's own = 4 draws (%d)", nd);
         const int want_o[3] = { 2, 3, 5 }; const float wx[3] = { 10, 30, 50 }, wy[3] = { 20, 40, 60 }; const char *wn[3] = { "Bob", "Cy", "Eve" };
         for (int i = 0; i < 3 && i < nd; i++) {
-            float x, y; memcpy(&x, (uint8_t *)&dlog[i].xy, 4); memcpy(&y, (uint8_t *)&dlog[i].xy + 4, 4); float col[4]; cur_palette(want_o[i], (float *)(G + 0x6afc88), (float *)(G + 0x6afc88) + 4, col);
+            float x, y; memcpy(&x, (uint8_t *)&dlog[i].xy, 4); memcpy(&y, (uint8_t *)&dlog[i].xy + 4, 4); float col[4]; cur_palette(want_o[i], (float *)(G + GA_G_CUR_COLORS), (float *)(G + GA_G_CUR_COLORS) + 4, col);
             CHECK(x == wx[i] && y == wy[i] && !strcmp(dlog[i].name, wn[i]) && dlog[i].nlen == strlen(wn[i]) && dlog[i].col == pack(col) && dlog[i].list == 0x1111, "extra %d drawn with its own position / name / colour (x=%g name=%s col=%u want %u)", want_o[i], (double)x, dlog[i].name, dlog[i].col, pack(col));
         }
         float nx, ny; memcpy(&nx, (uint8_t *)&dlog[3].xy, 4); memcpy(&ny, (uint8_t *)&dlog[3].xy + 4, 4);
-        CHECK(nd == 4 && nx == 100.f && ny == 200.f && !strcmp(dlog[3].name, "Natural") && dlog[3].col == pack((float *)(G + 0x6afc88)) && dlog[3].list == 0x1111, "the game's own state is drawn LAST with its own colour (host cell %u) (name %s)", dlog[3].col, dlog[3].name);
+        CHECK(nd == 4 && nx == 100.f && ny == 200.f && !strcmp(dlog[3].name, "Natural") && dlog[3].col == pack((float *)(G + GA_G_CUR_COLORS)) && dlog[3].list == 0x1111, "the game's own state is drawn LAST with its own colour (host cell %u) (name %s)", dlog[3].col, dlog[3].name);
         CHECK(same(&o, &base_a), "registers after the block equal the unmodified game's (rbx %llu/%llu r12 %llu/%llu x10 %g/%g rbp %llx/%llx stack %x/%x)", (unsigned long long)o.rbx, (unsigned long long)base_a.rbx, (unsigned long long)o.r12, (unsigned long long)base_a.r12, (double)o.x10, (double)base_a.x10, (unsigned long long)o.rbp, (unsigned long long)base_a.rbp, o.stk, base_a.stk);
         CHECK(!memcmp(G, g_gsnap, sizeof G), "every byte of the fake game memory is back to what it was (cursor state, name, colours)");
         CHECK(!g_site[site].active, "pass closed");
@@ -277,7 +281,7 @@ int main(void) {
         // 5) no extras: untouched
         reset_disp(0, 1, 0xFF); set_vis(1, 100.f, 200.f, "Natural"); render(site, 0x1111); o = snap(); CHECK(nd == 1 && same(&o, &base_a), "no extras: exactly the unmodified behaviour");
         // 6) pings pending (the exit-site compare reads the count; the block after it runs once, natural)
-        reset_disp(0, 1, 0xFF); add_extra(4, 1.f, 2.f, "Dee"); G[0x6550c0] = 2; set_vis(1, 100.f, 200.f, "Natural"); render(site, 0x1111); o = snap(); CHECK(nd == 2 && same(&o, &base_ping), "with a ping list the post-block code runs once with the game's own registers (rbx %llu)", (unsigned long long)o.rbx); G[0x6550c0] = 0;
+        reset_disp(0, 1, 0xFF); add_extra(4, 1.f, 2.f, "Dee"); G[GA_G_PING_COUNT] = 2; set_vis(1, 100.f, 200.f, "Natural"); render(site, 0x1111); o = snap(); CHECK(nd == 2 && same(&o, &base_ping), "with a ping list the post-block code runs once with the game's own registers (rbx %llu)", (unsigned long long)o.rbx); G[GA_G_PING_COUNT] = 0;
         // 7) game state not ok: no extras drawn
         set_state_ok(0); reset_disp(0, 1, 0xFF); add_extra(2, 10.f, 20.f, "Bob"); render(site, 0x1111); CHECK(nd == 1, "game state not 'in the map': no extras (%d)", nd); set_state_ok(1);
         // 8) all 6 possible extras (host machine: guests 2..7), then a guest machine (me 3, native partner 0: extras 1,2,4..7)
