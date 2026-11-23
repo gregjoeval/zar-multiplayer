@@ -65,7 +65,11 @@ static int ovg_compile(OvlGfx *g, const char *entry, const char *target, ID3DBlo
     HMODULE m = ovg_compiler_module(); if (!m) { ovg_set_err(g, "d3dcompiler_47.dll is not available"); return 0; }
     PFN_D3DCOMPILE c = (PFN_D3DCOMPILE)(void *)GetProcAddress(m, "D3DCompile"); if (!c) { ovg_set_err(g, "D3DCompile not found in d3dcompiler_47.dll"); return 0; }
     ID3DBlob *code = NULL, *errs = NULL;
+#ifdef ZAR_DEV
     const char *src = g->forced_fail ? "this is not hlsl" : OVG_HLSL;
+#else
+    const char *src = OVG_HLSL;
+#endif
     HRESULT hr = c(src, strlen(src), NULL, NULL, NULL, entry, target, 0, 0, &code, &errs);
     if (FAILED(hr) || !code) {
         char e[120] = ""; if (errs) { const char *s = (const char *)ID3D10Blob_GetBufferPointer(errs); size_t n = ID3D10Blob_GetBufferSize(errs); if (n > 100) n = 100; memcpy(e, s, n); e[n] = 0; for (char *p = e; *p; p++) if (*p == '\r' || *p == '\n') *p = ' '; { char *q = strstr(e, "error"); if (q) memmove(e, q, strlen(q) + 1); } }

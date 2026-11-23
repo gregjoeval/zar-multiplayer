@@ -111,7 +111,11 @@ static int ovl_clip_get(char *out, size_t cap) {      // text only, ASCII subset
 
 // ---------------------------------------------------------------- actions of the panel -> the mod's API
 // the panel hosts on the game port 27015; ZAR_PANEL_PORT (environment only, development / tests: lets a test instance run next to another session on this PC) overrides it
+#ifdef ZAR_DEV
 static int ovl_host_port(void) { char e[16]; if (env_get("ZAR_PANEL_PORT", e, sizeof e)) { int v = atoi(e); if (api_port_ok(v)) return v; } return API_DEFAULT_PORT; }
+#else
+static int ovl_host_port(void) { return API_DEFAULT_PORT; }
+#endif
 static void ovl_perform(const UiAct *a, int64_t now) {
     Ui *u = &g_ovl.ui; const ZarSnapshot *s = &g_ovl.snap; char buf[512];
     switch (a->kind) {
@@ -339,15 +343,19 @@ static void ovl_pump(void) { if (!g_ovl.state) return; __try { ovl_pump_body(); 
 // ---------------------------------------------------------------- start-up (init thread of role menu, after the main-thread hook is installed and MH_Initialize succeeded)
 static void ovl_setup(void) {
     char e[32]; memset(&g_ovl, 0, sizeof g_ovl); InitializeCriticalSection(&g_ovl.cs); InterlockedExchange(&g_ovl_cs_ready, 1);
-    ui_init(&g_ovl.ui, "20.0"); int k = 0, m = 0; const char *hk = g_cfg.menu_key[0] ? g_cfg.menu_key : "ctrl+shift+o";
+    ui_init(&g_ovl.ui, MOD_VERSION); int k = 0, m = 0; const char *hk = g_cfg.menu_key[0] ? g_cfg.menu_key : "ctrl+shift+o";
     if (!ui_hotkey_parse(hk, &k, &m)) { ovl_logf("menu_key \"%s\" is not usable (examples: Ctrl+Shift+O, F9, Insert, off): using Ctrl+Shift+O", hk); ui_hotkey_parse("ctrl+shift+o", &k, &m); }
     g_ovl.ui.hotkey = k; g_ovl.ui.hotmods = m;
     if (!g_cfg.overlay) { ovl_logf("overlay = 0 (%s): the in-game panel is OFF: no event hook, no Present hook, nothing is drawn; the multiplayer API still works (debug pipe / future callers)", g_cfg.src[20]); return; }
+#ifdef ZAR_DEV
     char ff[32] = ""; env_get("ZAR_FORCE_OVERLAY_FAIL", ff, sizeof ff);          // development switch (environment only): "verify" = pretend the code verification failed, "shader" = pretend the shaders do not compile
     g_ovl.force_fail = !strcmp(ff, "shader");
+#endif
     char why[240];
     if (!ovl_verify_exe(why, sizeof why)) { snprintf(g_ovl.why, sizeof g_ovl.why, "%s", why); InterlockedExchange(&g_ovl.state, OS_FAILED); ovl_logf("VERIFICATION FAILED: %s. The panel stays off.", why); ovl_start_fallback(); return; }
+#ifdef ZAR_DEV
     if (!strcmp(ff, "verify")) { snprintf(g_ovl.why, sizeof g_ovl.why, "forced verification failure (ZAR_FORCE_OVERLAY_FAIL=verify)"); InterlockedExchange(&g_ovl.state, OS_FAILED); ovl_logf("VERIFICATION FAILED (forced for tests): the panel stays off."); ovl_start_fallback(); return; }
+#endif
     MH_STATUS s = MH_CreateHook((LPVOID)(g_base + OVL_RVA_EVENT), (LPVOID)ovl_event_hook, (LPVOID *)&o_ovl_event);
     if (s == MH_OK) s = MH_EnableHook((LPVOID)(g_base + OVL_RVA_EVENT));
     if (s != MH_OK) { snprintf(g_ovl.why, sizeof g_ovl.why, "could not hook the input callback: %s", MH_StatusToString(s)); InterlockedExchange(&g_ovl.state, OS_FAILED); ovl_logf("%s. The panel stays off.", g_ovl.why); ovl_start_fallback(); return; }
@@ -355,6 +363,7 @@ static void ovl_setup(void) {
     ovl_logf("INSTALLED: event hook at rva 0x%x (code verified); the Present hook follows when the game's swap chain exists (verified then). Panel hotkey: %s. Nothing is drawn or consumed until both are verified.", OVL_RVA_EVENT, hk);
 }
 
+#ifdef ZAR_DEV
 // ---------------------------------------------------------------- debug pipe (ZAR_TEST_CONTROL=1): "ovl", "ovl open", "ovl close", "ovl shot <name>", "ovl key <type> <key> <mods> [ch]", "ovl mouse <type> <x> <y> [btn]"
 static int ovl_tc(const char *line, char *out, size_t n) {
     char t[160]; snprintf(t, sizeof t, "%s", line); char *tok[8]; int nt = 0; for (char *p = t; *p && nt < 8;) { while (*p == ' ') p++; if (!*p) break; tok[nt++] = p; while (*p && *p != ' ') p++; if (*p) *p++ = 0; }
@@ -373,4 +382,5 @@ static int ovl_tc(const char *line, char *out, size_t n) {
     if (nt >= 5 && !strcmp(tok[1], "mouse") && g_ovl.ninj < 16) { UiEv e; memset(&e, 0, sizeof e); e.type = atoi(tok[2]); e.x = atoi(tok[3]); e.y = atoi(tok[4]); e.btn = nt > 5 ? atoi(tok[5]) : 0; EnterCriticalSection(&g_ovl.cs); g_ovl.inj[g_ovl.ninj++] = e; LeaveCriticalSection(&g_ovl.cs); return snprintf(out, n, "ovl: mouse event queued\n"); }
     EnterCriticalSection(&g_ovl.cs); int k = snprintf(out, n, "%s", g_ovl.pub); LeaveCriticalSection(&g_ovl.cs); return k;
 }
+#endif
 #endif

@@ -49,8 +49,7 @@ Idea: the game keeps using its own direct connection on 127.0.0.1; the mod carri
   game does not import are found there by name; if one is missing, only the Steam mode is switched off and the panel says why). All Steam calls run on the game's main thread. The game cannot close a session with
   a tunnel member (the mod blocks that one call). The lobby, the tunnel and everything else are torn down when you stop hosting / leave.
   Logging: lines starting with STEAMNET in zar-multiplayer-<number>.log (labels like user#1, never IDs, names or the key). steam = 0 removes the whole Steam mode.
-  Development switches (environment variables only, never read from zar.ini, not for normal play): ZAR_STEAM_NO_OVERLAY=1 skips the invite-dialog call; ZAR_STEAM_FAKE=<port>:<number> sends the Steam mode's calls to a local test program
-  instead of Steam (used to test with several game windows on one PC); without the variable that code does nothing.
+  Development switches (ZAR_STEAM_NO_OVERLAY, ZAR_STEAM_FAKE and a few more) exist only in a special development build made from the sources with build.ps1 -Dev; this package does not contain them (no code and no name in the DLL).
 
 THE IN-GAME PANEL  (role = menu; overlay = 0 switches just this part off)
   - ONE hook on the game's input callback (sokol's event callback). While the panel is open the mod keeps mouse, keyboard and character events away from the game; while it is closed every event passes through
@@ -88,7 +87,7 @@ address, a source with 10 failed handshakes within 20 s is refused for a while, 
 other server and sends no telemetry. The key is sent in plain text: it keeps strangers out, it is not encryption.
 Compatibility: the protocol number is 20 and the introduction tag is "ZMPL" (versions 19 and older used "ZCOP" and 19): versions 20 and 21 do NOT work together with 19 or older. The direct mode of version 21 has the same wire format as version 20 (nothing on the direct connection changed); everybody in one session should still use the same version, and the Steam mode needs 21 on every PC (tunnel protocol 21). A host closes a connection that starts with the old tag and logs it; a guest then reports a host that is not compatible.
 
-FILES WRITTEN: only inside mods\zar-multiplayer: logs\ (zar-multiplayer-<number>.log, zar-steam-observe-<number>.log; each kind is rotated: at most 12 files / 40 MB; short event lines unless debug = 1), zar.ini (the panel
+FILES WRITTEN: only inside mods\zar-multiplayer: logs\ (zar-multiplayer-<number>.log, zar-steam-observe-<number>.log; each kind is rotated: at most 12 files / 40 MB; short event lines unless debug = 1; the logs name the game exe by file name only, show the log folder relative to the game folder, write the value of +connect_lobby as ***, and show a connecting guest's address as a per-run token addr#N (127.0.0.1 as loopback) unless debug = 1), zar.ini (the panel
 remembers the last address and password there), version-notice.txt. The mod never reads or writes saves. It works inside the game's own process only.
 
 VERIFY / REBUILD

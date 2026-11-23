@@ -143,7 +143,9 @@ static __attribute__((noinline)) void cur_c_entry_body(int site) {
         g_cst[site].entry++;
         int ok = cur_game_ok();
         if (site == 0) { cur_drain_marks(ok);
+#ifdef ZAR_DEV
             if (ok && g_cur_selftest && g_role == ROLE_GUEST && g_idx() >= 2) { static int64_t last; int64_t now = (int64_t)GetTickCount64(); if (now - last > 4000) { last = now; cur_ping_add(-30.f, 25.f, -1); } }   // self-test only: stands for this guest's own (untagged, guest-flag) ping
+#endif
         }
         if (!ok) return;
         g_cst[site].ok_entry++;

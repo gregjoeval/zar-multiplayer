@@ -1,0 +1,8 @@
+# crosscheck-allow.txt - address-LIKE literals in the mod sources that are NOT game addresses (value, reason). Anything else the checker finds must be in the inventory.
+0x100000   payload / message length bound of the game's wire format (1 MiB), not an address
+0x100040   the game's Steam NetworkingMessages inbound size limit (1 MiB + 64), not an address
+0x800000   relay.h bound (8 MiB), not an address
+0x40000    relay.h bound (256 KiB), not an address
+0x00FFFFFF colour / bit mask
+0xFFFFFF   bit mask
+entry:G_PENDING_LOBBY   added in stage 24 (Steam mode, +connect_lobby): the stage-21 tree predates it; the stage-24 tree uses GA_G_PENDING_LOBBY (centralised check)

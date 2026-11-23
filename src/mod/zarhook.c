@@ -1,11 +1,12 @@
-// zar-multiplayer.dll (stage 9) - the multiplayer mod for zombies-arent-real: host + up to 7 guests. It is loaded by the tiny loader dbghelp.dll next to the game's exe
+// zar-multiplayer.dll (mod 21.1) - the multiplayer mod for zombies-arent-real: host + up to 7 guests. It is loaded by the tiny loader dbghelp.dll next to the game's exe
 // (loader\loader.c) and lives in <game>\mods\zar-multiplayer\ together with its zar.ini and its logs.
 // role (zar.ini / ZAR_ROLE):
-//   off     (default) = does NOTHING: no hooks, no sockets, no threads, one short line in logs\zar-multiplayer-off.txt; the game behaves as unmodified
+//   off     (default when zar.ini is missing; the shipped zar.ini says menu) = does NOTHING: no hooks, no sockets, no threads, one short line in logs\zar-multiplayer-off.txt; the game behaves as unmodified
 //   passive = hook-and-log only (debug option; every hook calls the original unchanged)
 //   host    = relay: ONE public listener on <bind>:<game_port> owned by the mod (control + data connections told apart by a preamble, every guest incl. the first passes the key check there), the game's own listener is moved to 127.0.0.1; merges extra guests into the host game's streams; supplies --coop-host <game_port> if the player gave no argument
 //   steam-observe = (stage 13) observe-only: pass-through logging wrappers on the game's Steam imports, no other hook, no socket, no command-line argument (steamobs.h / steamobs_win.h)
 //   guest   = asks the host (control connection to <host>:<game_port>) for a slot (guest 1 / extra guest), the game's own connection goes to the same port after the data preamble, supplies --coop-join <host>:<game_port>
+//   menu    = (the shipped default) idle until the in-game panel / API starts a host, guest or Steam session at run time (runtime.h)
 // With no extra guest taking part in the running battle the host<->guest 1 byte streams are exactly what the unmodified game produces.
 #define WIN32_LEAN_AND_MEAN
 #define _CRT_RAND_S
@@ -20,6 +21,7 @@
 #include "modcore.h"
 #include "relay.h"
 #include "session.h"
+#include "ctlq.h"                    // mod 21.1: per-connection send queue of the control channel (never sleeps under the relay lock; pure, unit-tested)
 #include "portmux.h"                // stage 21: the one public port: preamble, table of unauthenticated connections, dispatch (pure, unit-tested)
 #include "pool3.h"
 #include "bar7.h"
@@ -34,7 +36,7 @@
 
 #define DUMP_CAP 256
 #define LINK_SEND_RVA GA_FN_LINK_SEND
-#define MOD_VERSION "21.0"
+#define MOD_VERSION "21.1"
 #define NOINLINE __attribute__((noinline))   // SEH note (stage 14): with this toolchain a __try only catches faults raised inside CALLED functions, so a guard around direct memory access calls a NOINLINE body (analysis\seh-guards.md)
 // from stage1\functions.csv (link_send). "??" = wildcard.
 static const char *LINK_SEND_SIG = GA_FN_LINK_SEND_SIG;
@@ -155,6 +157,24 @@ static const char *addr_str(const struct sockaddr *a, int len, char *buf, int ca
     return buf;
 }
 
+// mod 21.1 (privacy): the address of a peer as it may appear in the log: a per-run token (addr#N), "loopback", or the real address with debug = 1 (modcore.h at_text). addr_str above stays the raw formatter (debug dumps only).
+static AddrTok g_at; static volatile LONG g_at_lock;
+static const char *key_log(const uint8_t *key, int klen, const char *real, char *buf, int cap) {
+    while (InterlockedExchange(&g_at_lock, 1)) Sleep(0);
+    at_text(&g_at, key, klen, g_debug, real, buf, (size_t)cap);
+    InterlockedExchange(&g_at_lock, 0); return buf;
+}
+static const char *addr_log(const struct sockaddr *a, int len, char *buf, int cap) {
+    char raw[80]; addr_str(a, len, raw, sizeof raw);
+    if (a && len >= (int)sizeof(struct sockaddr_in) && a->sa_family == AF_INET) return key_log((const uint8_t *)&((const struct sockaddr_in *)a)->sin_addr, 4, raw, buf, cap);
+    if (a && len >= (int)sizeof(struct sockaddr_in6) && a->sa_family == AF_INET6) return key_log((const uint8_t *)&((const struct sockaddr_in6 *)a)->sin6_addr, 16, raw, buf, cap);
+    return key_log(NULL, 0, raw, buf, cap);
+}
+static const char *ip_log(uint32_t ip_net, char *buf, int cap) {
+    const unsigned char *q = (const unsigned char *)&ip_net; char raw[24]; snprintf(raw, sizeof raw, "%u.%u.%u.%u", q[0], q[1], q[2], q[3]);
+    return key_log(q, 4, raw, buf, cap);
+}
+
 // ---- originals ----
 static int (WSAAPI *o_send)(SOCKET, const char *, int, int);
 static int (WSAAPI *o_recv)(SOCKET, char *, int, int);
@@ -188,6 +208,14 @@ static int (WSAAPI *o_closesocket)(SOCKET);
 static Cfg g_cfg;
 static char *g_ini; static wchar_t g_dlldir[MAX_PATH];
 static int env_get(const char *name, char *out, size_t n) { DWORD r = GetEnvironmentVariableA(name, out, (DWORD)n); return r > 0 && r < n; }
+// mod 21.1: development switches exist ONLY in a build made with -DZAR_DEV (src\build.ps1 -Dev). In the release build none of the switch names is in the binary and nothing looks them up.
+#ifdef ZAR_DEV
+#define DEV_FLAG(var, name) do { char b_[8]; var = env_get(name, b_, sizeof b_) && b_[0] == '1'; } while (0)
+#define DEV_STR(cond, text) ((cond) ? (text) : "")
+#else
+#define DEV_FLAG(var, name) ((void)0)
+#define DEV_STR(cond, text) ""
+#endif
 // --coop-join <addr>:<port> (also --coop-join=<addr>:<port>) from the command line; fills host / port. IPv4 literals and host names only.
 static void parse_coop_join(const wchar_t *cl, char *host, size_t hn, int *port_out) {
     host[0] = 0; *port_out = 0;
@@ -214,9 +242,10 @@ static void cfg_load(const wchar_t *cmdline) {
 // stage 21: the ONE port of a session: a guest's control connection and its game's data connection both go to <host>:this
 static int host_port(void) { return g_cfg.join_port ? g_cfg.join_port : g_cfg.game_port; }
 static void cfg_log(void) {
+    char gd8[MAX_PATH * 3], ld8[780]; { wchar_t ex[MAX_PATH]; GetModuleFileNameW(NULL, ex, MAX_PATH); wchar_t *sl = wcsrchr(ex, L'\\'); if (sl) *sl = 0; gd8[0] = 0; WideCharToMultiByte(CP_UTF8, 0, ex, -1, gd8, sizeof gd8, NULL, NULL); log_path_short(g_cfg.logdir8, gd8, ld8, sizeof ld8); }      // mod 21.1: the log folder relative to the game folder (no full path in the log)
     logf_("CONFIG zar.ini=%s role=%s(%s) host=%s(%s) bind=%s(%s) game_port=%d(%s) link=%s label=\"%s\"(%s) key=%s pool3=%d(%s) strict=%d plan3=%d(%s) barfix=%d no_merge=%d debug=%d log_dir=%s",
           g_ini ? "found" : "absent", g_cfg.role, g_cfg.src[0], g_cfg.host, g_cfg.src[1], g_cfg.bind, g_cfg.src[2], g_cfg.game_port, g_cfg.src[5], g_cfg.link == 0 ? "auto" : g_cfg.link == 1 ? "1" : "2", g_cfg.label, g_cfg.src[6],
-          g_cfg.key[0] ? "set" : "not set", g_cfg.pool3, g_cfg.src[8], g_cfg.strict, g_cfg.plan3, g_cfg.src[10], g_cfg.barfix, g_cfg.no_merge, g_debug, g_cfg.logdir8);
+          g_cfg.key[0] ? "set" : "not set", g_cfg.pool3, g_cfg.src[8], g_cfg.strict, g_cfg.plan3, g_cfg.src[10], g_cfg.barfix, g_cfg.no_merge, g_debug, ld8);
     if (g_cfg.join_port) logf_("CONFIG --coop-join on the command line: %s:%d", g_cfg.join_host, g_cfg.join_port);
     if (g_cfg.legacy_ports) logf_("CONFIG data_port / control_port are ignored since mod 19.0: a session uses ONE port (game_port, default 27015) for everything; remove them from zar.ini");
     logf_("CONFIG steamlog=%d(%s) (stage 23: pass-through Steam logging wrappers + the log zar-steam-observe-<pid>.log; default on with role = menu, otherwise off; only used with role = menu)", g_cfg.steamlog, g_cfg.src[22]);
@@ -256,11 +285,11 @@ static volatile int g_hio_fault;               // an exception happened inside t
 static GRx g_rx;
 static SOCKET g_rxsock = INVALID_SOCKET;
 static volatile LONG g_gidx;                    // this guest's index: 1 for the game's own link, otherwise assigned by the host in the DLL handshake (0 = not yet)
-static volatile LONG g_link;                    // 1 = the game connected to the host's game port (guest 1), 2 = to the DLL data port (extra guest), 0 = unknown yet
+static volatile LONG g_link;                    // 1 = the game connected to the host's game port (guest 1), 2 = extra guest (relay data link; both go to the one public port), 0 = unknown yet
 static volatile LONG g_gidx_known;              // set once the game's connection to its host was identified
 static uint64_t g_nonce; static int g_pre_sent;       // g_nonce: one per process (stage 9: chosen at start, it ties the control link to the data link)
-static volatile LONG g_slot_state;               // guest, stage 9: 0 = asking the host for a slot, 1 = slot received, 2 = refused for good (wrong key / full), 3 = host control port not reachable (so far)
-static volatile LONG g_slot_link, g_slot_port;   // the host's answer: link 1 (game port) / 2 (DLL data port) and the port to connect the game to
+static volatile LONG g_slot_state;               // guest, stage 9: 0 = asking the host for a slot, 1 = slot received, 2 = refused for good (wrong key / full), 3 = host not reachable (so far)
+static volatile LONG g_slot_link, g_slot_port;   // the host's answer: link 1 (guest 1) / 2 (extra guest) and the port to connect the game to (always the one public port)
 static volatile LONG g_slot_busy_seen;           // stage 18: the host answered "still admitting another guest" at least once (join decision: busy instead of unreachable)
 static volatile LONG g_modified;                 // sticky: this session was modified (more than one guest ever connected, or extra pools / planning engaged) -> leaderboard uploads are blocked
 static void note_modified(const char *why) { if (!InterlockedExchange(&g_modified, 1)) logf_("LEADERBOARD: this session is now modified (%s): Steam leaderboard score uploads are blocked from now on", why); }
@@ -278,7 +307,7 @@ static DWORD WINAPI notice_thread(LPVOID unused);
 static GCtl g_gctl;                               // guest: what the host told this guest over the control channel
 // stage 14: state shown in the window title (see status.h). All plain volatile ints / a snapshot of the last roster under g_title_cs; title_update() derives the tag from them.
 static volatile LONG g_dormant;                   // host / guest: the game's code did not verify (different game version): the mod is inactive (no hooks, no sockets, no arguments)
-static volatile LONG g_solo;                      // guest: the host's control port did not answer at start: the game was started without a co-op argument
+static volatile LONG g_solo;                      // guest: the host did not answer at start: the game was started without a co-op argument
 static volatile LONG g_ever_joined, g_slot_reason;   // guest: an index was assigned at some point; reason of the last refusal (SLOT_FULL / SLOT_BADKEY)
 static volatile LONG g_ctl_connected;             // guest: control link to the host is up (set by the control thread)
 static volatile LONG g_args_go = 1;              // 0 = the init thread decided to withhold the co-op argument (the game reads its own, unchanged command line)
@@ -380,7 +409,9 @@ static DWORD WINAPI x_worker(LPVOID lp) {
             if (x->pre_done && g_S.x[g].bound && x->held.len && !x->dead) { __try { hio_feed_gx(&g_hio, g, x->held.p, x->held.len); } __except (1) { x->dead = 1; g_hio_fault = 1; logf_("EXCEPTION in extra-guest input: dropping G%d", g); } x->held.len = 0; }   // joins only after its control handshake: negotiation and join are atomic
             if (g_R.reject[g]) x->dead = 1;
             if (!x->dead && g_R.joined[g]) { ULONGLONG now = GetTickCount64(); if (now - x->lastping >= 500) { uint8_t p[9]; lat_enc_ping(p, lat_now()); gx_emit(NULL, g, p, 9); x->lastping = now; } }      // stage 17: the stamp is microseconds of a monotonic clock; the Pong that comes back is the round trip to this guest (lat.h)
+#ifdef ZAR_DEV
             if (g_R.dbg_pong_us[2] | g_R.dbg_pong_us[3] | g_R.dbg_pong_us[4] | g_R.dbg_pong_us[5] | g_R.dbg_pong_us[6] | g_R.dbg_pong_us[7]) relay_dbg_flush(&g_R);
+#endif
             x_flush_locked(g);
             if (x->dead) x_close_locked(g, "dropped");
         }
@@ -436,11 +467,11 @@ static int host_recv(SOCKET s, char *b, int len, int *handled) {
 }
 
 // ---- guest: which socket is the game's connection to its host? Identified when the game connects (port == --coop-join's port). ----
-// link 2 (port == the DLL data port): extra guest: the guest DLL sends the join preamble in front of the game's first bytes; link 1: guest 1 on the game's own port.
+// link 2 (extra guest): the guest DLL sends the join preamble in front of the game's first bytes; link 1: guest 1 on the game's own port.
 static uint64_t rand64(void) { unsigned a = 0, b = 0, c = 0, d = 0; rand_s(&a); rand_s(&b); rand_s(&c); rand_s(&d); return ((uint64_t)a << 32 | b) ^ ((uint64_t)c << 17) ^ ((uint64_t)d << 49) ^ GetTickCount64(); }
 // stage 21: both kinds of guest connect to the host's ONE port; link 1 / 2 = which kind the host decided (the control channel's slot answer), it only decides what the host does with the data connection afterwards
 static void grx_attach(SOCKET s, int link, const char *what) {
-    g_rxsock = s; rb_free(&g_rx.in.b); rb_free(&g_rx.outq); memset(&g_rx, 0, sizeof g_rx); g_rx.logf = logf_; if (g_plan3_flag) g_rx.dumpf = grx_dump_cb;
+    g_rl_oom = 0; g_rxsock = s; rb_free(&g_rx.in.b); rb_free(&g_rx.outq); memset(&g_rx, 0, sizeof g_rx); g_rx.logf = logf_; if (g_plan3_flag) g_rx.dumpf = grx_dump_cb;
     g_pre_sent = 0; InterlockedExchange(&g_link, link);
     if (link == 1) InterlockedExchange(&g_gidx, 1); else InterlockedExchange(&g_gidx, 0);
     InterlockedExchange(&g_gidx_known, 1);
@@ -458,7 +489,7 @@ static void note_connect(SOCKET s, const struct sockaddr *a, int l, int r, int e
     grx_attach(s, forced_link ? forced_link : 1, ab);
 }
 // stage 9: the game is about to connect to the host it was told to join (<host>:<game_port>). Ask for the slot (the control thread does the talking; this waits for its answer,
-// at most a few seconds): the host says whether this guest is guest 1 (the game's own port) or an extra guest (the DLL data port), and the connection is steered to that port.
+// at most a few seconds): the host says whether this guest is guest 1 or an extra guest (both connect to the host's one public port; the answer decides what the host does with the data connection).
 // Returns the link (1/2) and fills *to when the game's connect must be redirected, 0 = leave the connect as the game made it. -1 = refuse the connect (the host said no).
 static volatile LONG g_steam_sess;               // stage 24: 0 = a direct session (or none), 1 = hosting with Steam, 2 = joined through Steam (the game's connection must then stay on the local tunnel listener)
 static int steer_connect(const struct sockaddr *a, int l, struct sockaddr_in *to) {
@@ -491,7 +522,11 @@ static void probe_rx_sock(SOCKET s) {
 }
 static int is_rx_sock(SOCKET s) { if (g_rxsock == INVALID_SOCKET) probe_rx_sock(s); return g_rxsock != INVALID_SOCKET && s == g_rxsock; }
 // both kinds of guest: the data preamble, sent by the DLL in front of the game's first send on its data link (the host's front door is the only reader of it; it reads exactly these bytes)
+#ifdef ZAR_DEV
 static int force_proto(void) { char b[16]; return env_get("ZAR_FORCE_PROTO", b, sizeof b) ? atoi(b) : 0; }       // development switch (never documented): pretend to be another mod protocol, to test the host's 'different mod version' answer
+#else
+#define force_proto() 0
+#endif
 static void send_preamble(SOCKET s) {
     uint8_t pk[DOOR_DATA_LEN]; uint32_t n = door_enc_data(pk, g_nonce); { int fp = force_proto(); if (fp > 0 && fp < 65536) { pk[4] = (uint8_t)(fp & 255); pk[5] = (uint8_t)(fp >> 8); } } size_t off = 0, tot = (size_t)n;
     for (int tries = 0; off < tot && tries < 400; tries++) {
@@ -499,7 +534,7 @@ static void send_preamble(SOCKET s) {
         if (r > 0) off += (size_t)r; else if (r < 0 && WSAGetLastError() == WSAEWOULDBLOCK) Sleep(5); else break;
     }
     g_pre_sent = off == tot;
-    logf_("GRX: data preamble %s (nonce %016llx; the host binds it to this guest's authenticated control link)", g_pre_sent ? "sent" : "NOT SENT (the host will drop this link)", (unsigned long long)g_nonce);
+    logf_("GRX: data preamble %s (the nonce value is not logged; the host binds it to this guest's authenticated control link)", g_pre_sent ? "sent" : "NOT SENT (the host will drop this link)");
 }
 
 // Canonical same-tick key for Guest-side queue entries: the game sorts a tick's command batch by (side, seq) [decompiled: 3D0EC0 @0x3DD325,
@@ -746,7 +781,7 @@ static SOCKET WSAAPI h_accept(SOCKET s, struct sockaddr *a, int *l) {
     SOCKET r = o_accept(s, a, l); SAVE_ERR;
     if (g_role == ROLE_HOST && InterlockedCompareExchange(&g_game_bind_lo, 1, 1)) {
         if (r != INVALID_SOCKET) {
-            LONG n = InterlockedIncrement(&g_n_loc_refused); char ab[80]; addr_str(a, a && l ? *l : 0, ab, sizeof ab);
+            LONG n = InterlockedIncrement(&g_n_loc_refused); char ab[80]; addr_log(a, a && l ? *l : 0, ab, sizeof ab);
             if (n <= 5 || n % 100 == 0) logf_("FRONT: a connection reached the game's internal listener without the mod's door (%s): closed, it cannot become a guest (%ld so far)", ab, (long)n);
             o_closesocket(r); r = INVALID_SOCKET; e_ = WSAEWOULDBLOCK;
         }
@@ -1130,6 +1165,7 @@ static void cur_display_cb(void *ud, int origin, int is_mark, int vis, float x, 
     if (is_mark) disp_mark(&g_disp, origin, x, y, (int64_t)GetTickCount64()); else if (disp_shown(&g_disp, origin)) disp_cursor(&g_disp, origin, vis, x, y);
     LeaveCriticalSection(&g_cur_cs);
 }
+#ifdef ZAR_DEV
 static void cur_selftest_stats(void) {
     static uint64_t p_set[CUR_P], p_it[2][CUR_P], p_ent[2], p_ok[2], p_pass[2], p_nat[2], p_ping, p_mark, p_pc, p_pr;
     char a[200], b[200]; int ka = 0, kb = 0; uint64_t se[CUR_P]; EnterCriticalSection(&g_cur_cs); for (int o = 0; o < CUR_P; o++) se[o] = g_disp.n_set[o]; uint64_t nm = g_disp.n_mark; LeaveCriticalSection(&g_cur_cs);
@@ -1143,6 +1179,7 @@ static void cur_selftest_stats(void) {
           (unsigned long long)(g_cst[1].entry - p_ent[1]), (unsigned long long)(g_cst[1].ok_entry - p_ok[1]), (unsigned long long)(g_cst[1].passes - p_pass[1]), d[1][0] ? d[1] : " none", (unsigned long long)(g_cst[1].nat_iter - p_nat[1]), (long)g_cur_state);
     p_mark = nm; p_ping = g_cur_pings_added; p_pc = g_cur_ping_calls; p_pr = g_cur_ping_recol; for (int s = 0; s < 2; s++) { p_ent[s] = g_cst[s].entry; p_ok[s] = g_cst[s].ok_entry; p_pass[s] = g_cst[s].passes; p_nat[s] = g_cst[s].nat_iter; }
 }
+#endif
 static int cursors_install(void) {      // called once from the init thread, after MH_Initialize and before MH_EnableHook(all)
     g_cur_cfg = g_cfg.cursors && (g_role == ROLE_HOST || g_role == ROLE_GUEST || g_role == ROLE_MENU); g_cur_selftest = g_cur_cfg && g_cfg.cursor_selftest && g_role != ROLE_MENU;
     disp_init(&g_disp, CUR_LIM_DEFAULT); g_disp.selftest = g_cur_selftest; 
@@ -1158,7 +1195,7 @@ static int cursors_install(void) {      // called once from the init thread, aft
     }
     InterlockedExchange(&g_cur_state, 1);
     logf_("CURSORS enabled: code windows verified (6), %d draw hooks created (dot A %x/%x, name plate B %x/%x); every other player's cursor, name and pings are drawn by the game's own code%s",
-          CUR_SITE_N, g_cur_hook_rva[0], g_cur_hook_rva[1], g_cur_hook_rva[2], g_cur_hook_rva[3], g_cur_selftest ? "; SELF-TEST synthetic cursors ON (ZAR_CURSOR_SELFTEST)" : "");
+          CUR_SITE_N, g_cur_hook_rva[0], g_cur_hook_rva[1], g_cur_hook_rva[2], g_cur_hook_rva[3], DEV_STR(g_cur_selftest, "; SELF-TEST synthetic cursors ON (ZAR_CURSOR_SELFTEST)"));
     if (g_cur_ping_hooked) logf_("CURSORS ping colours ON: ring colour hook at rva 0x%x; every ping is drawn in its player's cursor colour (own pings too, on every machine)", CUR_PING_RVA);
     return 1;
 }
@@ -1198,7 +1235,7 @@ static int msg_setup(char *why, size_t wn) {        // verify the code windows a
     return 1;
 }
 static int msg_install(const char *where) {      // after MH_Initialize; creates (does not enable) the two hooks; 1 = ready
-    char b[8]; g_msg_selftest = env_get("ZAR_MSG_SELFTEST", b, sizeof b) && b[0] == '1';
+    DEV_FLAG(g_msg_selftest, "ZAR_MSG_SELFTEST");
     if (!g_cfg.messages) { logf_("MSG disabled (messages = 0 / ZAR_MESSAGES=0): no in-game notices, no roster in the status lines; the window title is the only status"); return 0; }
     char why[400];
     if (!msg_setup(why, sizeof why)) { logf_("MSG disabled (%s)", why); return 0; }
@@ -1208,7 +1245,7 @@ static int msg_install(const char *where) {      // after MH_Initialize; creates
     EnterCriticalSection(&g_ntc_cs); g_ntc.enabled = 1; LeaveCriticalSection(&g_ntc_cs);
     InterlockedExchange(&g_msg_state, 1);
     logf_("MSG enabled (%s): code windows + key headers verified; main-thread hook at rva 0x%x, acting only for the frame function's call at rva 0x%x (once per frame, every screen), status-line hook at rva 0x%x; notices through the game's coop_say (rva 0x%x)%s",
-          where, MSG_RVA_LAYER, MSG_RVA_SITE, MSG_RVA_TR, MSG_RVA_SAY, g_msg_selftest ? "; SELF-TEST ON (ZAR_MSG_SELFTEST)" : "");
+          where, MSG_RVA_LAYER, MSG_RVA_SITE, MSG_RVA_TR, MSG_RVA_SAY, DEV_STR(g_msg_selftest, "; SELF-TEST ON (ZAR_MSG_SELFTEST)"));
     return 1;
 }
 static int msg_layer_only(void) {                // role menu, idle: the main-thread hook alone (created AND enabled; MH_Initialize was called). msg_setup must have passed.
@@ -1219,40 +1256,34 @@ static int msg_layer_only(void) {                // role menu, idle: the main-th
     return 1;
 }
 static int msg_tr_only(void) {                   // first session: the status-line hook (created and enabled); the notices themselves are switched on per session (g_msg_state)
-    char b[8]; g_msg_selftest = env_get("ZAR_MSG_SELFTEST", b, sizeof b) && b[0] == '1';
+    DEV_FLAG(g_msg_selftest, "ZAR_MSG_SELFTEST");
     if (!g_cfg.messages) { logf_("MSG disabled (messages = 0 / ZAR_MESSAGES=0): no in-game notices, no roster in the status lines; the window title is the only status"); return 0; }
     MH_STATUS s = MH_CreateHook((LPVOID)(g_base + MSG_RVA_TR), (LPVOID)msg_tr_hook, (LPVOID *)&o_msg_tr);      // enabled together with the other new hooks (MH_EnableHook(all))
     if (s != MH_OK) { logf_("MSG disabled (could not create the status-line hook: %s)", MH_StatusToString(s)); return 0; }
     logf_("MSG enabled (menu session): status-line hook at rva 0x%x installed; notices are switched on per session", MSG_RVA_TR);
     return 1;
 }static void msg_enable_only(void) { MH_EnableHook((LPVOID)(g_base + MSG_RVA_LAYER)); MH_EnableHook((LPVOID)(g_base + MSG_RVA_TR)); }
-// ---- control channel (default port 27017, separate from every game stream): handshake (index assignment, key), mode negotiation, roster, pool hashes ----
+// ---- control channel (its own connection on the host's one public port, separate from every game stream): handshake (index assignment, key), mode negotiation, roster, pool hashes ----
 // Host: one connection per guest (limit = NG_MAX), every frame length-capped (CTL_MAX_FRAME), first frame must be a valid hello within a few seconds; all parsing is in session.h.
-typedef struct { SOCKET s; FrameAsm in; int sent_final; uint64_t tag; } CtlConn;      // tag: which accepted connection holds the slot (portmux.h table)
+typedef struct { SOCKET s; FrameAsm in; int sent_final; uint64_t tag; int doomed; } CtlConn;      // tag: which accepted connection holds the slot (portmux.h table); doomed: a send failed (ctlq.h code), the control thread drops the connection at its next loop (never from inside a session callback)
 static CtlConn g_ctl[CTL_SLOTS];
-static void ctl_slots_init(void) { for (int i = 0; i < CTL_SLOTS; i++) { g_ctl[i].s = INVALID_SOCKET; g_ctl[i].in.maxf = CTL_MAX_FRAME; g_ctl[i].in.strict = 1; g_ctl[i].tag = 0; } }
-static RBuf g_cpend[CTL_SLOTS];           // stage 10: the unsent rest of a cursor frame per control connection (see cur_host_pump); drained before any other control frame
-static int ctl_send_raw0(SOCKET s, const uint8_t *f, uint32_t n) {
-    uint8_t buf[4 + 600]; if (n > 600) return 0; wr32(buf, n); memcpy(buf + 4, f, n); size_t off = 0, tot = 4 + (size_t)n;
-    for (int tries = 0; off < tot && tries < 200; tries++) {
-        int r = o_send(s, (const char *)buf + off, (int)(tot - off), 0);
-        if (r > 0) off += (size_t)r; else if (r < 0 && WSAGetLastError() == WSAEWOULDBLOCK) Sleep(1); else return 0;
-    }
-    return off == tot;
-}
-static int ctl_send_raw(SOCKET s, const uint8_t *f, uint32_t n) {
-    for (int i = 0; i < CTL_SLOTS; i++) if (g_cpend[i].len && g_ctl[i].s == s) {        // a cursor frame was left half-sent on this connection: finish it first so frames never interleave
-        size_t off = 0; for (int tries = 0; off < g_cpend[i].len && tries < 200; tries++) { int r = o_send(s, (const char *)g_cpend[i].p + off, (int)(g_cpend[i].len - off), 0); if (r > 0) off += (size_t)r; else if (r < 0 && WSAGetLastError() == WSAEWOULDBLOCK) Sleep(1); else break; }
-        memmove(g_cpend[i].p, g_cpend[i].p + off, g_cpend[i].len - off); g_cpend[i].len -= off; if (g_cpend[i].len) return 0;
-    }
-    return ctl_send_raw0(s, f, n);
+static void ctl_slots_init(void) { for (int i = 0; i < CTL_SLOTS; i++) { g_ctl[i].s = INVALID_SOCKET; g_ctl[i].in.maxf = CTL_MAX_FRAME; g_ctl[i].in.strict = 1; g_ctl[i].tag = 0; g_ctl[i].doomed = 0; } }
+// mod 21.1: every control frame goes through the per-connection queue of ctlq.h (cursor frames too: their half-sent rest is part of the same queue, so frames never interleave). Nothing sleeps under g_rcs any more:
+// the control thread drains the queues on its loop and drops a connection whose queue would exceed CQ_MAX or whose socket took nothing for CQ_STALL_MS (sc_drop, the existing path).
+static CtlQ g_cq[CTL_SLOTS];
+static int cq_sock_send(void *ud, const uint8_t *b, int n) { int r = o_send((SOCKET)(uintptr_t)ud, (const char *)b, n, 0); if (r >= 0) return r; return WSAGetLastError() == WSAEWOULDBLOCK ? 0 : -1; }
+static int ctl_send_raw(int cs, const uint8_t *f, uint32_t n) {         // host side, g_rcs held; 1 = the frame was written or queued
+    CtlConn *c = &g_ctl[cs]; if (c->s == INVALID_SOCKET || c->doomed) return 0;
+    int r = cq_send(&g_cq[cs], cq_sock_send, (void *)(uintptr_t)c->s, f, n, (int64_t)GetTickCount64());
+    if (r < 0) { c->doomed = r; return 0; }
+    return r == CQ_OK;
 }
 // Session callbacks (called with g_rcs held)
-static void sc_send(void *ud, int cs, const uint8_t *f, uint32_t n) { (void)ud; if (cs >= 0 && cs < CTL_SLOTS && g_ctl[cs].s != INVALID_SOCKET) ctl_send_raw(g_ctl[cs].s, f, n); }
+static void sc_send(void *ud, int cs, const uint8_t *f, uint32_t n) { (void)ud; if (cs >= 0 && cs < CTL_SLOTS && g_ctl[cs].s != INVALID_SOCKET) ctl_send_raw(cs, f, n); }
 static void sc_drop(void *ud, int cs, const char *why) {
     (void)ud; if (cs < 0 || cs >= CTL_SLOTS || g_ctl[cs].s == INVALID_SOCKET) return;
     logf_("POOL3 CTL: connection in slot %d dropped (%s)", cs, why);
-    g_cpend[cs].len = 0; o_closesocket(g_ctl[cs].s); g_ctl[cs].s = INVALID_SOCKET; fa_reset(&g_ctl[cs].in); g_ctl[cs].sent_final = 0; sess_ctl_closed(&g_S, cs);
+    cq_clear(&g_cq[cs]); g_ctl[cs].doomed = 0; o_closesocket(g_ctl[cs].s); g_ctl[cs].s = INVALID_SOCKET; fa_reset(&g_ctl[cs].in); g_ctl[cs].sent_final = 0; sess_ctl_closed(&g_S, cs);
 }
 static void sc_data_drop(void *ud, int g, const char *why) { (void)ud; if (g >= 2 && g <= NG_MAX && g_x[g].s != INVALID_SOCKET) { logf_("G%d data link dropped by the session (%s)", g, why); x_close_locked(g, why); } }
 static void sc_log(void *ud, const char *fmt, ...) { (void)ud; va_list ap; va_start(ap, fmt); vlogf_(fmt, ap); va_end(ap); }
@@ -1289,16 +1320,13 @@ static void roster_apply(const Roster *r0, int mine) {     // text for the log a
     title_update();
 }
 // stage 10: relay the guests' cursors / pings to the guests that cannot see them natively (cursors.h). Called with g_rcs held on every loop of the control thread. It never blocks: a frame goes out only
-// if the socket takes it at once, otherwise it simply waits (cursor states coalesce to the latest one) and the half-sent rest is drained before any other control frame is written.
+// if the socket takes it at once, otherwise it simply waits (cursor states coalesce to the latest one); the half-sent rest is part of the connection's queue (ctlq.h), drained before any other control frame is written.
 static int ctl_cur_try(int cs, const uint8_t *f, uint32_t n) {
-    CtlConn *c = &g_ctl[cs]; RBuf *pb = &g_cpend[cs];
-    if (c->s == INVALID_SOCKET) return 0;
-    if (pb->len) { int r = o_send(c->s, (const char *)pb->p, (int)pb->len, 0); if (r > 0) { memmove(pb->p, pb->p + r, pb->len - (size_t)r); pb->len -= (size_t)r; } if (pb->len) return 0; }
-    uint8_t buf[4 + 16]; if (n > 16) return 0; wr32(buf, n); memcpy(buf + 4, f, n);
-    int r = o_send(c->s, (const char *)buf, (int)(4 + n), 0);
-    if (r == (int)(4 + n)) return 1;
-    if (r > 0) { rb_add(pb, buf + r, 4 + n - (size_t)r); return 1; }
-    return 0;
+    CtlConn *c = &g_ctl[cs];
+    if (c->s == INVALID_SOCKET || c->doomed || n > 16) return 0;
+    int r = cq_try(&g_cq[cs], cq_sock_send, (void *)(uintptr_t)c->s, f, n, (int64_t)GetTickCount64());
+    if (r < 0) { c->doomed = r; return 0; }
+    return r == CQ_OK;
 }
 static void cur_host_pump(void) {
     if (InterlockedCompareExchange(&g_cur_state, 1, 1) != 1) return;
@@ -1325,6 +1353,8 @@ static DWORD WINAPI ctl_host_thread(LPVOID lp) {
         for (int i = 0; i < CTL_SLOTS; i++) {
             CtlConn *c = &g_ctl[i]; EnterCriticalSection(&g_rcs);
             if (c->s != INVALID_SOCKET) {
+                { int pr = cq_pump(&g_cq[i], cq_sock_send, (void *)(uintptr_t)c->s, (int64_t)GetTickCount64()); if (pr < 0 && !c->doomed) c->doomed = pr;       // mod 21.1: drain this connection's queue (never sleeps); a failed send or a queue that overflowed / made no progress ends the connection through sc_drop
+                  if (c->doomed) { sc_drop(NULL, i, cq_why(c->doomed)); LeaveCriticalSection(&g_rcs); continue; } }
                 char buf[1024]; int r = o_recv(c->s, buf, sizeof buf, 0);
                 if (r > 0) {
                     __try {
@@ -1336,7 +1366,7 @@ static DWORD WINAPI ctl_host_thread(LPVOID lp) {
                 } else if (r == 0 || WSAGetLastError() != WSAEWOULDBLOCK) sc_drop(NULL, i, "closed by peer");
                 if (g_ctl[i].s != INVALID_SOCKET && !c->sent_final && g_S.c[i].bound_idx && InterlockedCompareExchange(&g_p3_latched, 1, 1)) {
                     int fin, mode; sc_mode_for(NULL, g_S.c[i].bound_idx, &fin, &mode);
-                    uint8_t m[3]; uint32_t k = p3_enc_mode(m, 1, mode); ctl_send_raw(c->s, m, k); c->sent_final = 1;
+                    uint8_t m[3]; uint32_t k = p3_enc_mode(m, 1, mode); ctl_send_raw(i, m, k); c->sent_final = 1;
                     logf_("POOL3 CTL: final mode %d announced to guest %d", mode, g_S.c[i].bound_idx);
                 }
             }
@@ -1349,7 +1379,7 @@ static DWORD WINAPI ctl_host_thread(LPVOID lp) {
             if (sess_roster_changed(&g_S, &g_R, rf, &rn, &ro)) {
                 char t[500]; int k = 0; Roster rl = ro; roster_mask(&rl); for (int i = 0; i <= NG_MAX; i++) if (rl.present[i]) k += snprintf(t + k, sizeof t - k, "%s%s=\"%s\"", k ? ", " : "", i == 0 ? "host" : (const char[]){ 'g', (char)('0' + i), 0 }, rl.name[i]);
                 logf_("ROSTER %d player(s): %s", ro.count, t);
-                for (int i = 0; i < CTL_SLOTS; i++) if (g_ctl[i].s != INVALID_SOCKET && g_S.c[i].bound_idx) ctl_send_raw(g_ctl[i].s, rf, rn);
+                for (int i = 0; i < CTL_SLOTS; i++) if (g_ctl[i].s != INVALID_SOCKET && g_S.c[i].bound_idx) ctl_send_raw(i, rf, rn);
                 roster_apply(&ro, 0);
             }
             LeaveCriticalSection(&g_rcs);
@@ -1363,7 +1393,7 @@ static DWORD WINAPI ctl_host_thread(LPVOID lp) {
                     int ms[NG_MAX + 1]; int64_t nu = lat_now(); for (int i = 0; i <= NG_MAX; i++) ms[i] = -1;
                     for (int gi = 1; gi <= NG_MAX; gi++) if (sess_connected(&g_S, gi)) ms[gi] = gi == 1 ? lat_game_read() : lat_get_ms(&g_R.lat, gi, nu);
                     uint8_t lf[LAT_FRAME_MAX]; uint32_t ln = lat_enc(lf, ms);
-                    for (int i = 0; i < CTL_SLOTS; i++) if (g_ctl[i].s != INVALID_SOCKET && g_S.c[i].bound_idx) ctl_send_raw(g_ctl[i].s, lf, ln);
+                    for (int i = 0; i < CTL_SLOTS; i++) if (g_ctl[i].s != INVALID_SOCKET && g_S.c[i].bound_idx) ctl_send_raw(i, lf, ln);
                     EnterCriticalSection(&g_ntc_cs); ntc_lat_set(&g_ntc, ms, (int64_t)now); LeaveCriticalSection(&g_ntc_cs);
                     if (now - lat_log >= 5000) {
                         lat_log = now; char t[160]; int k = 0;
@@ -1382,6 +1412,8 @@ static DWORD WINAPI ctl_host_thread(LPVOID lp) {
     return 0;
 }
 // guest side: pool hashes queued by the game thread, sent by the control thread
+static CtlQ g_gq;      // mod 21.1: the guest's send queue to the host (touched by the guest control thread only): a frame that does not fit the socket waits here instead of the thread sleeping; overflow / no progress for a few seconds ends the link (it reconnects)
+static int gctl_send(SOCKET s, const uint8_t *f, uint32_t n) { return cq_send(&g_gq, cq_sock_send, (void *)(uintptr_t)s, f, n, (int64_t)GetTickCount64()) == CQ_OK; }
 static CRITICAL_SECTION g_hq_cs; static struct { int64_t t; uint64_t h; int pool; } g_hq[1024]; static unsigned g_hq_w, g_hq_r;
 static volatile LONG g_up_dirty; static int g_up_vis; static float g_up_x, g_up_y, g_up_mx[8], g_up_my[8]; static int g_up_mn;      // self-test: what the guest wants to send to the host (guarded by g_hq_cs)
 static volatile LONG g_mode_final, g_mode_val;
@@ -1438,7 +1470,7 @@ static DWORD WINAPI front_thread(LPVOID lp) {
             int why = 0, slot = door_accept(&g_door, pa.sin_addr.s_addr, now, &why);
             if (slot < 0) {
                 front_ack_close(n, DOOR_ACK_BUSY);
-                if (n_logged_ref++ < 5 || n_logged_ref % 200 == 0) { char ab[48]; addr_str((struct sockaddr *)&pa, pl, ab, sizeof ab); logf_("FRONT: connection from %s refused (%s); %lu refused so far", ab, why == DOOR_R_BLOCK ? "this source made too many failed handshakes and is paused for a few seconds" : why == DOOR_R_IP ? "too many unfinished connections from this source" : "too many unfinished connections", n_logged_ref); }
+                if (n_logged_ref++ < 5 || n_logged_ref % 200 == 0) { char ab[48]; addr_log((struct sockaddr *)&pa, pl, ab, sizeof ab); logf_("FRONT: connection from %s refused (%s); %lu refused so far", ab, why == DOOR_R_BLOCK ? "this source made too many failed handshakes and is paused for a few seconds" : why == DOOR_R_IP ? "too many unfinished connections from this source" : "too many unfinished connections", n_logged_ref); }
                 continue;
             }
             g_door_sock[slot] = n;
@@ -1451,7 +1483,7 @@ static DWORD WINAPI front_thread(LPVOID lp) {
             if (r < 0) continue;
             DoorHdr h; int res = door_feed(&g_door, i, b, (size_t)r, &h);
             if (res == DOOR_MORE) continue;
-            uint32_t ip = g_door.c[i].ip; char ab[24]; { const unsigned char *q = (const unsigned char *)&ip; snprintf(ab, sizeof ab, "%u.%u.%u.%u", q[0], q[1], q[2], q[3]); }
+            uint32_t ip = g_door.c[i].ip; char ab[24]; ip_log(ip, ab, sizeof ab);
             if (res == DOOR_BAD) { door_fail(&g_door, ip, now); if (g_door.n_bad <= 5 || g_door.n_bad % 200 == 0) { if (door_is_legacy(b, (size_t)r)) logf_("FRONT: connection from %s uses the OLD mod preamble (mod 19.0 or older; this host runs mod %s, protocol %d): refused and closed (%llu so far). Everyone in a session needs the same mod version.", ab, MOD_VERSION, DOOR_PROTO, (unsigned long long)g_door.n_bad); else logf_("FRONT: connection from %s is not a mod connection (bad preamble): closed (%llu so far)", ab, (unsigned long long)g_door.n_bad); } front_close(i, 1); door_free(&g_door, i); continue; }
             if (res == DOOR_VERSION) { SOCKET vs = g_door_sock[i]; g_door_sock[i] = INVALID_SOCKET; front_ack_close(vs, DOOR_ACK_VERSION); logf_("FRONT: connection from %s uses mod protocol %u (this host: %d): told 'different mod version' and closed", ab, h.proto, DOOR_PROTO); door_free(&g_door, i); continue; }
             DoorAct a; EnterCriticalSection(&g_rcs);
@@ -1460,7 +1492,7 @@ static DWORD WINAPI front_thread(LPVOID lp) {
             if (a.act == DOORA_CTL) {
                 front_send_ack(s, DOOR_ACK_OK);
                 int one = 1; setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char *)&one, sizeof one);
-                g_cpend[a.cs].len = 0; g_ctl[a.cs].s = s; g_ctl[a.cs].sent_final = 0; g_ctl[a.cs].tag = g_ctl_tag; fa_reset(&g_ctl[a.cs].in);
+                cq_clear(&g_cq[a.cs]); g_ctl[a.cs].doomed = 0; g_ctl[a.cs].s = s; g_ctl[a.cs].sent_final = 0; g_ctl[a.cs].tag = g_ctl_tag; fa_reset(&g_ctl[a.cs].in);
                 logf_("FRONT: control connection from %s accepted (slot %d)", ab, a.cs);
             } else if (a.act == DOORA_G1) {
                 g1_ready_close_locked("replaced"); g_g1_ready = s; g_g1_peerlen = (int)sizeof g_g1_peer; if (getpeername(s, (struct sockaddr *)&g_g1_peer, &g_g1_peerlen) != 0) { memset(&g_g1_peer, 0, sizeof g_g1_peer); g_g1_peer.sin_family = AF_INET; g_g1_peer.sin_addr.s_addr = ip; g_g1_peerlen = (int)sizeof g_g1_peer; }
@@ -1496,6 +1528,7 @@ static DWORD WINAPI front_thread(LPVOID lp) {
           (unsigned long long)g_door.n_accepted, (unsigned long long)g_door.n_ctl, (unsigned long long)g_door.n_g1, (unsigned long long)g_door.n_extra, (unsigned long long)g_door.n_bad, (unsigned long long)g_door.n_timeout, (unsigned long long)g_door.n_version, (unsigned long long)g_door.n_bad_nonce);
     return 0;
 }
+#ifdef ZAR_DEV
 static DWORD WINAPI cur_selftest_thread(LPVOID unused) {
     (void)unused; ULONGLONG t0 = GetTickCount64(), last_stat = t0, last_mark = t0;
     for (;;) {
@@ -1511,6 +1544,7 @@ static DWORD WINAPI cur_selftest_thread(LPVOID unused) {
         else { EnterCriticalSection(&g_hq_cs); g_up_vis = 1; g_up_x = x; g_up_y = y; g_up_dirty = 1; if (mark && g_up_mn < 8) { g_up_mx[g_up_mn] = x; g_up_my[g_up_mn] = y; g_up_mn++; } LeaveCriticalSection(&g_hq_cs); }
     }
 }
+#endif
 static void stop_sleep(DWORD ms) { while (ms && !InterlockedCompareExchange(&g_stop, 0, 0)) { DWORD s = ms > 20 ? 20 : ms; Sleep(s); ms -= s; } }     // stage 18: a sleep that ends early when the session is being torn down
 static DWORD WINAPI ctl_guest_thread(LPVOID unused) {    (void)unused;
     WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd);
@@ -1560,7 +1594,7 @@ static DWORD WINAPI ctl_guest_thread(LPVOID unused) {    (void)unused;
         }
         if (InterlockedCompareExchange(&g_slot_state, 3, 3) == 3 || InterlockedCompareExchange(&g_slot_state, 4, 4) == 4 || InterlockedCompareExchange(&g_slot_state, 5, 5) == 5) InterlockedExchange(&g_slot_state, 0);
         int link = InterlockedCompareExchange(&g_slot_state, 1, 1) == 1 ? (int)g_slot_link : g_cfg.link;      // 0 = auto
-        uint8_t h[18 + KEY_MAX]; uint32_t k = ctl_enc_hello(h, link, g_p3_flag, g_p3_verified, P3_TAG, g_plan3_flag, g_nonce, (const uint8_t *)g_cfg.key, strlen(g_cfg.key)); ctl_send_raw(s, h, k);
+        uint8_t h[18 + KEY_MAX]; uint32_t k = ctl_enc_hello(h, link, g_p3_flag, g_p3_verified, P3_TAG, g_plan3_flag, g_nonce, (const uint8_t *)g_cfg.key, strlen(g_cfg.key)); cq_clear(&g_gq); if (!gctl_send(s, h, k)) { logf_("POOL3 CTL: could not send the hello to the host: reconnecting"); o_closesocket(s); stop_sleep(500); continue; }
         EnterCriticalSection(&g_hq_cs); g_hq_r = g_hq_w; LeaveCriticalSection(&g_hq_cs);
         InterlockedExchange(&g_ctl_connected, 1);
         logf_("POOL3 CTL: connected to the host control channel %s:%d (link=%s want=%d verified=%d plan3=%d key=%s)", g_cfg.host, host_port(), link == 0 ? "auto" : link == 1 ? "1" : "2", g_p3_flag, g_p3_verified, g_plan3_flag, g_cfg.key[0] ? "presented" : "none");
@@ -1594,17 +1628,21 @@ static DWORD WINAPI ctl_guest_thread(LPVOID unused) {    (void)unused;
                 }
                 if (in.bad) { logf_("POOL3 CTL: control stream from the host over the frame cap: dropping"); dead = 1; }
             } else if (r == 0 || WSAGetLastError() != WSAEWOULDBLOCK) dead = 1;
+            { int pr = cq_pump(&g_gq, cq_sock_send, (void *)(uintptr_t)s, (int64_t)GetTickCount64()); if (pr < 0) { logf_("POOL3 CTL: control link to the host dropped (%s)", cq_why(pr)); dead = 1; } }      // mod 21.1: drain the send queue (never sleeps)
             if (dead) break;
+#ifdef ZAR_DEV
             if (g_cur_selftest) {      // development self-test: this guest's synthetic cursor / ping to the host (which relays it as private frames to the others)
                 int vis = 0, dirty = 0, mn = 0; float x = 0, y = 0, mx[4], my[4];
                 EnterCriticalSection(&g_hq_cs); if (g_up_dirty) { dirty = 1; vis = g_up_vis; x = g_up_x; y = g_up_y; g_up_dirty = 0; } while (g_up_mn > 0 && mn < 4) { mx[mn] = g_up_mx[0]; my[mn] = g_up_my[0]; mn++; g_up_mn--; memmove(g_up_mx, g_up_mx + 1, 7 * sizeof(float)); memmove(g_up_my, g_up_my + 1, 7 * sizeof(float)); } LeaveCriticalSection(&g_hq_cs);
-                uint8_t m[16]; if (dirty) { uint32_t n = cur_enc_curup(m, vis, x, y); if (!ctl_send_raw(s, m, n)) { dead = 1; break; } }
-                for (int q = 0; q < mn; q++) { uint32_t n = cur_enc_markup(m, mx[q], my[q]); if (!ctl_send_raw(s, m, n)) { dead = 1; break; } }
-            }            for (;;) {
+                uint8_t m[16]; if (dirty) { uint32_t n = cur_enc_curup(m, vis, x, y); if (!gctl_send(s, m, n)) { dead = 1; break; } }
+                for (int q = 0; q < mn; q++) { uint32_t n = cur_enc_markup(m, mx[q], my[q]); if (!gctl_send(s, m, n)) { dead = 1; break; } }
+            }
+#endif
+            for (;;) {
                 int64_t t = 0; uint64_t hh = 0; int pl = 0, have = 0;
                 EnterCriticalSection(&g_hq_cs); if (g_hq_r != g_hq_w) { t = g_hq[g_hq_r & 1023].t; hh = g_hq[g_hq_r & 1023].h; pl = g_hq[g_hq_r & 1023].pool; g_hq_r++; have = 1; } LeaveCriticalSection(&g_hq_cs);
                 if (!have) break;
-                uint8_t m[18]; uint32_t n = p3_enc_hash(m, t, pl, hh); if (!ctl_send_raw(s, m, n)) { dead = 1; break; }
+                uint8_t m[18]; uint32_t n = p3_enc_hash(m, t, pl, hh); if (!gctl_send(s, m, n)) { dead = 1; break; }
             }
             Sleep(4);
         }
@@ -1905,10 +1943,11 @@ static void early_init(void) {
     GetModuleFileNameW(NULL, exe, MAX_PATH);
     WideCharToMultiByte(CP_UTF8, 0, exe, -1, exe8, sizeof exe8, NULL, NULL);
     WideCharToMultiByte(CP_UTF8, 0, GetCommandLineW(), -1, cmd8, sizeof cmd8, NULL, NULL);
-    logf_("zarhook zar-multiplayer %s (host + up to %d guests; pool3 + plan3 capable) loaded pid=%lu exe=%s", MOD_VERSION, NG_MAX, GetCurrentProcessId(), exe8);
-    logf_("cmdline=%s", cmd8);
+    char exe_s[MAX_PATH], cmd_s[4096]; log_basename(exe8, exe_s, sizeof exe_s); log_cmdline(cmd8, cmd_s, sizeof cmd_s);      // mod 21.1: file name only; +connect_lobby value redacted
+    logf_("zarhook zar-multiplayer %s (host + up to %d guests; pool3 + plan3 capable) loaded pid=%lu exe=%s", MOD_VERSION, NG_MAX, GetCurrentProcessId(), exe_s);
+    logf_("cmdline=%s", cmd_s);
     cfg_log();
-    logf_("role=%s -> %s", g_cfg.role, g_role == ROLE_HOST ? "host (relay: DLL listeners for extra guests + control channel)" : g_role == ROLE_GUEST ? "guest (asks the host for a slot; the host decides guest 1 / extra guest)" : g_role == ROLE_MENU ? "menu (idle: no --coop-host / --coop-join argument, no session; hosting / joining / leaving is started at run time through the API of zarapi.h)" : "passive (hook and log only)");
+    logf_("role=%s -> %s", g_cfg.role, g_role == ROLE_HOST ? "host (relay: the one public listener + control channel)" : g_role == ROLE_GUEST ? "guest (asks the host for a slot; the host decides guest 1 / extra guest)" : g_role == ROLE_MENU ? "menu (idle: no --coop-host / --coop-join argument, no session; hosting / joining / leaving is started at run time through the API of zarapi.h)" : "passive (hook and log only)");
     g_nonce = rand64(); g_sn_cfg = g_cfg.steam && g_role == ROLE_MENU; g_sn_lobby_type = g_cfg.steam_invite_only ? 0 : 1; sns_init(&g_sns);
     if (g_role == ROLE_MENU) {                          // stage 18: no start-time work at all (no event, no argument patching); rt_menu_init (init thread) does the rest. Stage 23: except the Steam logging wrappers (steamlog), installed here exactly as role steam-observe does
         if (steamwrap_wanted(&g_cfg)) {
@@ -2013,7 +2052,9 @@ static DWORD WINAPI init_thread2(LPVOID unused) {
     if (g_role != ROLE_PASSIVE) {
         sig_cmd = scan_signature("lockstep_remote_cmd", CMD_SIG, CMD_RVA);
         sig_stamp = (g_role == ROLE_GUEST) ? scan_signature("lockstep_stamp", STAMP_SIG, STAMP_RVA) : 0;
+#ifdef ZAR_DEV
         char fb[8]; if (env_get("ZAR_FORCE_VERSION_FAIL", fb, sizeof fb) && fb[0] == '1') { logf_("DEBUG: ZAR_FORCE_VERSION_FAIL=1 (development switch): pretending the code verification failed"); sig_cmd = 0; }
+#endif
         if (!sig_cmd || (g_role == ROLE_GUEST && !sig_stamp)) {
             InterlockedExchange(&g_dormant, 1); InterlockedExchange(&g_args_go, 0);
             logf_("VERSION: the game's code differs from the build this mod was written for: the mod is INACTIVE (no --coop-host / --coop-join argument supplied, no hook installed, no socket opened); the game starts as a normal solo game. An updated mod is needed.");
@@ -2022,7 +2063,7 @@ static DWORD WINAPI init_thread2(LPVOID unused) {
             return 0;
         }
     }
-    // stage 14, step 2 (guest): is the host there? One bounded check of its control port (<= 1.5 s in all, on this thread - never under the loader lock; the game's start-up waits for the
+    // stage 14, step 2 (guest): is the host there? One bounded check of its public port (<= 1.5 s in all, on this thread - never under the loader lock; the game's start-up waits for the
     // answer inside GetCommandLine). No answer => no --coop-join: the game starts as a normal solo game and the mod stays out of the way (no hook, no socket).
     if (g_role == ROLE_GUEST && g_args_patched && g_cmdW) {
         int pr = guest_probe();
@@ -2037,6 +2078,7 @@ static DWORD WINAPI init_thread2(LPVOID unused) {
     }
     relay_init(&g_R, NULL, NULL, relay_log);
     lat_clock_us = qpc_us;
+#ifdef ZAR_DEV
     {   // development switch (never documented for players): ZAR_LAT_DEBUG_DELAY="30,60,90" = artificial extra delay in ms for guests 2, 3, 4 ... (the mod's own Pong replies and its own measurement)
         char d[64];
         if (g_role == ROLE_HOST && env_get("ZAR_LAT_DEBUG_DELAY", d, sizeof d)) {
@@ -2044,6 +2086,7 @@ static DWORD WINAPI init_thread2(LPVOID unused) {
             logf_("DEBUG: ZAR_LAT_DEBUG_DELAY active (artificial delays g2..g7 in ms: %lld %lld %lld %lld %lld %lld)", (long long)g_R.dbg_pong_us[2] / 1000, (long long)g_R.dbg_pong_us[3] / 1000, (long long)g_R.dbg_pong_us[4] / 1000, (long long)g_R.dbg_pong_us[5] / 1000, (long long)g_R.dbg_pong_us[6] / 1000, (long long)g_R.dbg_pong_us[7] / 1000);
         }
     }
+#endif
     hio_init(&g_hio, &g_R, NULL, s1_real_recv, s1_real_send, gx_emit);
     { SessEnv se = { NULL, sc_send, sc_drop, sc_data_drop, sc_log, sc_pool_hash, sc_neg, sc_mode_for, sc_cur_up }; sess_init(&g_S, &se, (const uint8_t *)g_cfg.key, strlen(g_cfg.key)); }
     g_S.port = g_cfg.game_port; ctl_slots_init();
@@ -2114,7 +2157,9 @@ static DWORD WINAPI init_thread2(LPVOID unused) {
         HANDLE th = CreateThread(NULL, 0, x_worker, NULL, 0, NULL); if (th) CloseHandle(th);
         HANDLE fh = CreateThread(NULL, 0, front_thread, NULL, 0, NULL); if (fh) CloseHandle(fh);
     }
+#ifdef ZAR_DEV
     if (g_cur_selftest && InterlockedCompareExchange(&g_cur_state, 1, 1) == 1) { HANDLE th = CreateThread(NULL, 0, cur_selftest_thread, NULL, 0, NULL); if (th) CloseHandle(th); }
+#endif
     if (g_role != ROLE_PASSIVE) {   // control channel (handshake: index assignment + key, mode negotiation, roster, pool hashes): host listens, guests connect
         HANDLE th = CreateThread(NULL, 0, g_role == ROLE_HOST ? ctl_host_thread : ctl_guest_thread, NULL, 0, NULL); if (th) CloseHandle(th);
         logf_("control channel started; pool3 hooks %s; mode is negotiated and latched at the first battle Start", g_p3_flag ? (g_p3_verified ? "installed" : "NOT installed") : "not requested");

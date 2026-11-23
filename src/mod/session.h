@@ -143,7 +143,7 @@ static int sess_connected(const Session *S, int idx) {            // is guest id
 }
 static int sess_count(const Session *S) { int n = 0; for (int g = 1; g <= NG_MAX; g++) n += sess_connected(S, g); return n; }
 static int sess_g1_slot(const Session *S) { for (int i = 0; i < CTL_SLOTS; i++) if (S->c[i].used && S->c[i].bound_idx == 1) return i; return -1; }
-// stage 9: which link does a guest that did not say (hello link 0) get? 1 = the game's own port (guest 1), 2 = the DLL data port (extra guest),
+// stage 9: which link does a guest that did not say (hello link 0) get? 1 = guest 1, 2 = extra guest (relay data link; both reach the one public port),
 // 0 = none now (*reason = SLOT_FULL or SLOT_BUSY). Guest 1 goes first: while a guest-1 link is reserved but its game is not connected yet, others are told to ask again.
 static int sess_pick_link(const Session *S, int64_t now_ms, int *reason) {
     int g1 = sess_g1_slot(S) >= 0;
@@ -218,7 +218,7 @@ static int sess_ctl_frame(Session *S, int cs, const uint8_t *f, uint32_t n) {
             if (h.link == 0) { uint8_t a[8]; uint32_t k = ctl_enc_slot(a, 0, SLOT_BADKEY, 0); S->env.ctl_send(S->env.ud, cs, a, k); }
             return 0;
         }
-        if (h.link == 0) {        // stage 9: the guest does not say whether it is the first one: the host picks and tells it which port its game must connect to
+        if (h.link == 0) {        // stage 9: the guest does not say whether it is the first one: the host picks and tells it which link it is (the port is always the one public port)
             int reason = 0, pl = sess_pick_link(S, S->now_ms, &reason);
             if (!pl) {
                 uint8_t a[8]; uint32_t k = ctl_enc_slot(a, 0, reason, 0); S->env.ctl_send(S->env.ud, cs, a, k);
@@ -237,7 +237,7 @@ static int sess_ctl_frame(Session *S, int cs, const uint8_t *f, uint32_t n) {
         } else {
             S->c[cs].pending = 1; S->c[cs].t0 = S->now_ms;
             for (int g = 2; g <= NG_MAX; g++) if (S->x[g].used && S->x[g].pre_ok && !S->x[g].bound && S->x[g].nonce == h.nonce) { sess_bind(S, cs, g); break; }
-            if (S->c[cs].pending) SLOG(S, "SESSION: control link %d waits for its data link (nonce %016llx)", cs, (unsigned long long)h.nonce);
+            if (S->c[cs].pending) SLOG(S, "SESSION: control link %d waits for its data link", cs);
         }
         return 1;
     }

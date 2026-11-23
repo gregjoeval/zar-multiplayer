@@ -17,7 +17,11 @@
 #define LAT_FRAME_MAX 24          // 3 + 3 * NG_MAX
 
 typedef struct { int have; double us; int64_t t_us; } LatE;
+#ifdef ZAR_DEV
 typedef struct { LatE e[NG_MAX + 1]; int64_t dbg_us[NG_MAX + 1]; uint64_t n_samples, n_rejected; } Lat;
+#else
+typedef struct { LatE e[NG_MAX + 1]; uint64_t n_samples, n_rejected; } Lat;
+#endif
 
 static int64_t (*lat_clock_us)(void);                 // monotonic microseconds (QueryPerformanceCounter in the DLL, a fake clock in the tests); NULL = no clock: nothing is measured
 static int64_t lat_now(void) { return lat_clock_us ? lat_clock_us() : 0; }
@@ -28,7 +32,9 @@ static uint32_t lat_enc_ping(uint8_t *f, int64_t now_us) { f[0] = K_PING; wr64(f
 // one round-trip sample (microseconds) of guest g
 static void lat_sample(Lat *L, int g, double rtt_us, int64_t now_us) {
     if (g < 1 || g > NG_MAX || !(rtt_us >= 0.0) || rtt_us > (double)LAT_MAX_RTT_US) { L->n_rejected++; return; }
+#ifdef ZAR_DEV
     rtt_us += (double)L->dbg_us[g];                    // development switch only: an artificial extra delay (0 in normal use)
+#endif
     LatE *e = &L->e[g];
     if (!e->have || now_us - e->t_us > LAT_STALE_US) e->us = rtt_us; else e->us = LAT_ALPHA * rtt_us + (1.0 - LAT_ALPHA) * e->us;
     e->have = 1; e->t_us = now_us; L->n_samples++;

@@ -103,7 +103,9 @@ static void modcfg_load(Cfg *c, const char *ini, EnvFn envf, const char *cmdline
     mc_str(c, envf, ini, 22, "ZAR_STEAMLOG", "steamlog", c->role_id == ROLE_MENU ? "1" : "0", b, sizeof b); c->steamlog = flag_on(b, c->role_id == ROLE_MENU);   // stage 23 (mod 20.0): Steam logging wrappers (steamobs_win.h) inside the normal mode; default ON with role menu, OFF otherwise
     mc_str(c, envf, ini, 23, "ZAR_STEAM", "steam", "1", b, sizeof b); c->steam = flag_on(b, 1);          // stage 24 (mod 21.0): the Steam mode (host with Steam / join through a Steam invite; role menu only); 0 = no consuming Steam wrappers, no Steam mode
     mc_str(c, envf, ini, 24, "ZAR_STEAM_LOBBY", "steam_lobby", "friends", b, sizeof b); c->steam_invite_only = !_stricmp(b, "invite") || !_stricmp(b, "invite-only") || !_stricmp(b, "private");
+#ifdef ZAR_DEV
     c->cursor_selftest = envf && envf("ZAR_CURSOR_SELFTEST", b, sizeof b) && b[0] == '1';                  // development only (environment only, never read from the ini): synthetic cursors through the private path
+#endif
 }
 
 // dotted-quad IPv4 literal -> address bytes in network order (as in_addr.s_addr on a little-endian host); 1 = ok
@@ -150,7 +152,11 @@ static int log_class(const char *m) {
     static const char *const pre[] = { "SESSION", "STEAMLOG", "ROSTER", "SUMMARY", "CONFIG", "role=", "zarhook", "ARGS", "SLOT", "LOG ", "POOL3 enabled", "POOL3 INIT", "POOL3 runtime", "POOL3 strict", "POOL3 CTL", "POOL3 swap self-test",
         "POOL3 hooks", "CURSORS", "POOL3 HASH", "PLAN3 flag", "PLAN3 loadouts", "PLAN3 G2 loadout at Start", "PLAN3 P_g2", "PLAN3: planning paths", "PLAN3 LOADOUT frame NOT", "RX path", "TX path", "RELAY: S1",
         "DLL data listener", "DLL control listener", "DLL public listener", "FRONT", "relay worker", "hook ", "MH_", "host:", "control channel", "GRX: game socket", "GRX: join preamble", "GRX: connection closed", "window label", "NAME ", "cmdline", "image base",
-        "BAR ", "G1 relay", "G2 relay", "G3 relay", "G4 relay", "G5 relay", "G6 relay", "G7 relay", "guest:", "lockstep_", "link_send", "scan:", "multi", "MENU_OFF_FIXUP", "REACH", "SOLO", "VERSION", "DEBUG:", "MSG", "LAT ", "API", "MENU", "OVL", "MT ", "MT:", "SETTINGS", "TESTCTL", "RT ", "STEAMNET", NULL };
+        "BAR ", "G1 relay", "G2 relay", "G3 relay", "G4 relay", "G5 relay", "G6 relay", "G7 relay", "guest:", "lockstep_", "link_send", "scan:", "multi", "MENU_OFF_FIXUP", "REACH", "SOLO", "VERSION", "DEBUG:", "MSG", "LAT ", "API", "MENU", "OVL", "MT ", "MT:", "SETTINGS", 
+#ifdef ZAR_DEV
+        "TESTCTL",
+#endif
+        "RT ", "STEAMNET", NULL };
     if (has_any(m, kw) || has_prefix_any(m, pre)) return LC_KEEP;
     if ((!strncmp(m, "HASHCHECK", 9) || !strncmp(m, "POOLCHECK", 9)) && strstr(m, "MATCH")) return LC_SAMPLE;
     return LC_DROP;
@@ -172,4 +178,62 @@ static int logrot_plan(const LogFile *f, int n, int max_keep, uint64_t max_bytes
     for (int i = 0; i < n; i++) dels += del[i];
     return dels;
 }
+
+// ---- mod 21.1: privacy of the mod log (pure, unit-tested in tests_s25.inc) ----
+// 1. Peer addresses. By default the log shows a per-run token (addr#1, addr#2, ...; the same address always gets the same token within one run); the real address is written only with debug = 1.
+//    127.0.0.1 (and ::1) is shown as "loopback"; other 127.x.x.x addresses (the Steam tunnel's pseudo sources 127.77.0.x) are this PC's own and are shown as they are.
+#define AT_MAX 128
+typedef struct { uint8_t k[16]; int n; } AtEnt;
+typedef struct { AtEnt e[AT_MAX]; int n; } AddrTok;
+// key = the raw address bytes (4 = IPv4 in network order, 16 = IPv6); real = the text to show when debug is on.
+static const char *at_text(AddrTok *t, const uint8_t *key, int klen, int debug, const char *real, char *out, size_t cap) {
+    static const uint8_t v6lo[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 };
+    if (cap == 0) return out;
+    if (debug) { snprintf(out, cap, "%s", real ? real : ""); return out; }
+    if (klen == 4 && key[0] == 127) {
+        if (key[1] == 0 && key[2] == 0 && key[3] == 1) snprintf(out, cap, "loopback"); else snprintf(out, cap, "%u.%u.%u.%u", key[0], key[1], key[2], key[3]);
+        return out;
+    }
+    if (klen == 16 && !memcmp(key, v6lo, 16)) { snprintf(out, cap, "loopback"); return out; }
+    if (klen != 4 && klen != 16) { snprintf(out, cap, "addr#?"); return out; }
+    for (int i = 0; i < t->n; i++) if (t->e[i].n == klen && !memcmp(t->e[i].k, key, (size_t)klen)) { snprintf(out, cap, "addr#%d", i + 1); return out; }
+    if (t->n >= AT_MAX) { snprintf(out, cap, "addr#many"); return out; }
+    memcpy(t->e[t->n].k, key, (size_t)klen); t->e[t->n].n = klen; t->n++;
+    snprintf(out, cap, "addr#%d", t->n); return out;
+}
+// 2. The command line. The program (argv[0]) is cut to its file name (it is a full path in the player's profile folder) and the value of +connect_lobby (the Steam lobby the player was invited to) becomes ***.
+//    Every other argument is kept as it is. Returns the length written (always NUL terminated).
+static size_t log_cmdline(const char *in, char *out, size_t cap) {
+    size_t k = 0; if (cap == 0) return 0;
+#define LC_PUT(ch) do { if (k + 1 < cap) out[k++] = (ch); } while (0)
+    const char *p = in ? in : ""; while (*p == ' ') p++;
+    const char *a0 = p, *a1; if (*p == '"') { a0 = ++p; while (*p && *p != '"') p++; a1 = p; if (*p == '"') p++; } else { while (*p && *p != ' ') p++; a1 = p; }
+    for (const char *q = a0; q < a1; q++) if (*q == '\\' || *q == '/') a0 = q + 1;
+    for (const char *q = a0; q < a1; q++) LC_PUT(*q);
+    while (*p) {
+        int bound = p[-1] == ' ' || p[-1] == '"';
+        if (bound && !_strnicmp(p, "+connect_lobby", 14) && (p[14] == ' ' || p[14] == '=' || p[14] == 0)) {
+            for (int i = 0; i < 14; i++) LC_PUT(p[i]); p += 14;
+            if (*p == '=') { LC_PUT('='); p++; } else while (*p == ' ') { LC_PUT(*p); p++; }
+            const char *vs = p;
+            if (*p == '"') { p++; while (*p && *p != '"') p++; if (*p == '"') p++; } else while (*p && *p != ' ') p++;
+            if (p > vs) { LC_PUT('*'); LC_PUT('*'); LC_PUT('*'); } continue;
+        }
+        LC_PUT(*p); p++;
+    }
+    out[k] = 0; return k;
+#undef LC_PUT
+}
+// 3. Paths. The log never shows a full path: the exe by its file name, a folder relative to base when it lies inside base, otherwise its last two components.
+static void log_path_short(const char *path, const char *base, char *out, size_t cap) {
+    char a[1024], b[1024]; size_t n = 0, bn = 0; if (cap == 0) return;
+    for (const char *q = path ? path : ""; *q && n + 1 < sizeof a; q++) a[n++] = *q == '/' ? '\\' : *q;
+    while (n > 0 && a[n - 1] == '\\') n--; a[n] = 0;
+    for (const char *q = base ? base : ""; *q && bn + 1 < sizeof b; q++) b[bn++] = *q == '/' ? '\\' : *q;
+    while (bn > 0 && b[bn - 1] == '\\') bn--; b[bn] = 0;
+    if (bn > 0 && n >= bn && !_strnicmp(a, b, bn) && (a[bn] == '\\' || a[bn] == 0)) { if (a[bn] == 0) snprintf(out, cap, "."); else snprintf(out, cap, "%s", a + bn + 1); return; }
+    const char *last = a, *prev = a; for (const char *q = a; *q; q++) if (*q == '\\' && q[1]) { prev = last; last = q + 1; }
+    snprintf(out, cap, "%s", prev);
+}
+static void log_basename(const char *path, char *out, size_t cap) { const char *b = path ? path : ""; for (const char *q = b; *q; q++) if (*q == '\\' || *q == '/') b = q + 1; snprintf(out, cap, "%s", b); }
 #endif

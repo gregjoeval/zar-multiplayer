@@ -45,10 +45,10 @@ static void t_plan_text(const char *stage5log) {
     CHECK(pl.mask == PL_ALL_ITEMS && pl.has_money && pl.money == 424242 && pl.stripped == 20 && pl.n_diff_add == 2 && pl.n_diff_del == 1 && !memcmp(pl.lv, lv, sizeof lv), "scan result wrong (mask %x stripped %d)", pl.mask, pl.stripped);
     PBuf same = {0}; PlanLines pl2; plan_text_scan(e.p, (uint32_t)e.len, 0, &same, &pl2);
     CHECK(same.len == e.len && !memcmp(same.p, e.p, e.len) && pl2.stripped == 0, "non-strip scan must copy the text byte for byte");
-    // CRLF, missing final newline, odd spacing, garbage item lines stay (they are not loadout lines the game would read)
+    // CRLF, missing final newline, odd spacing. mod 21.1: "item " lines the mod cannot read (index 99, "x y") are DROPPED from an extra guest's edit too - the game tests only the prefix and could read them as guest 1's loadout; the line "item" (shorter than the prefix) and every board line stay
     const char *odd = "money = 5\r\nitem = 3 2\r\nitem = 99 1\nitem =  4   7  \nitem = x y\nitem\n+ p a\r\np 1 2\n- g 9";
     PBuf k2 = {0}; PlanLines p3; plan_text_scan((const uint8_t *)odd, (uint32_t)strlen(odd), 1, &k2, &p3);
-    const char *exp2 = "item = 99 1\nitem = x y\nitem\n+ p a\r\np 1 2\n- g 9";
+    const char *exp2 = "item\n+ p a\r\np 1 2\n- g 9";
     CHECK(k2.len == strlen(exp2) && !memcmp(k2.p, exp2, k2.len), "odd text strip result wrong: [%.*s]", (int)k2.len, (const char *)k2.p);
     CHECK(p3.lv[3] == 2 && p3.lv[4] == 7 && (p3.mask & (1u << 3)) && (p3.mask & (1u << 4)) && p3.money == 5, "odd text values wrong");
     // host Plan / Start texts: gitem / gmoney are counted (a host Plan must carry none)

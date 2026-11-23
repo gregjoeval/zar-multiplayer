@@ -106,14 +106,14 @@ static void ap_ev_left(ApiSm *s) {       // teardown finished
 }
 // ------------------------------------------------------------------ decisions with time limits
 #define JOIN_HS_MS 9000           // the whole probe + control handshake + slot answer (host not answering, host busy)
-#define JOIN_UNREACH_MS 2500      // a control port that stays unreachable this long = unreachable (one or two attempts)
+#define JOIN_UNREACH_MS 2500      // a host that stays unreachable this long = unreachable (one or two attempts)
 #define JOIN_GAME_MS 10000        // after the game's own join: the host's assignment + roster must arrive within this
 #define JOIN_REJECT_MIN_MS 300    // the game's phase back to 0 earlier than this after its join call is not a verdict (the call itself may still be settling)
 #define MT_WAIT_MS 6000           // how long the controller waits for the game's main thread to run a queued action
 #define HOST_GONE_CTL_MS 3500     // a joined guest's control link down this long = host gone
 enum { JD_WAIT = 0, JD_GO, JD_FAIL };
 typedef struct { int d; int fail; } JDec;
-// slot_state: 0 asking, 1 slot received, 2 refused for good, 3 control port not reachable (so far), 4 whatever answers is not a compatible host (stage 21), 5 the host uses another mod version (stage 21). slot_reason: 1 full, 2 wrong key. busy_seen: the host said "still admitting another guest".
+// slot_state: 0 asking, 1 slot received, 2 refused for good, 3 host not reachable (so far), 4 whatever answers is not a compatible host (stage 21), 5 the host uses another mod version (stage 21). slot_reason: 1 full, 2 wrong key. busy_seen: the host said "still admitting another guest".
 static JDec join_hs_decide(int elapsed_ms, int slot_state, int slot_reason, int busy_seen, int cancelled) {
     JDec r = { JD_WAIT, ZF_NONE };
     if (cancelled) { r.d = JD_FAIL; r.fail = ZF_CANCELLED; return r; }

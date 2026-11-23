@@ -8,10 +8,9 @@ their own battle-ability pool. You do everything inside the game, in a small pan
 called MULTIPLAYER MOD. You do not edit any file and you do not need a command window.
 
 It is an UNOFFICIAL fan project made by a player for friends. It is not made,
-approved or supported by the game's developers. The game's license (EULA) only
-allows configuration mods; whether this counts is not for us to decide. Use it at
-your OWN RISK and only with friends who each own the game. It is a test version:
-expect bugs.
+approved or supported by the game's developers. You need your own copy of the game.
+Use it at your OWN RISK and only with friends who each own the game. It is a test
+version: expect bugs.
 It works in your REAL game folder, so it uses your REAL saves and Steam Cloud, like
 normal play. Copy your save folder (steam_cloud inside the game folder) somewhere
 safe before you try it.
@@ -20,7 +19,7 @@ safe before you try it.
 INSTALL  (once, everybody)
 1. In Steam: right-click the game > Manage > Browse local files. That opens the game
    folder (the one with zombies-arent-real.exe). Keep it open.
-2. Open zar-multiplayer-v21.zip and drag EVERYTHING inside it (the file dbghelp.dll, the
+2. Open zar-multiplayer-v21.1.zip and drag EVERYTHING inside it (the file dbghelp.dll, the
    folder "mods" and the text file) into that game folder.
    If Windows asks whether to REPLACE a file named dbghelp.dll, choose Cancel / "Don't
    replace": it means another mod or tool is already installed there. (If it is an
@@ -46,8 +45,11 @@ above (HOST A GAME / JOIN A GAME with an address and a password) is unchanged an
 HOST WITH STEAM: open MULTIPLAYER MOD > HOST WITH STEAM. The mod opens a Steam lobby (friends only,
 up to 8 players) and the Steam invite dialog: pick your friends there. The panel then says
 "Steam: lobby open, N players" and has an INVITE FRIENDS button that opens the dialog again.
-There is no password: whoever you invite and who accepts the invite can join. Nothing listens on
-your network for this; the mod carries the multiplayer connection over Steam.
+There is no password. IMPORTANT: with the default (friends only) lobby ANY Steam friend of yours can join
+without an invite, as soon as the lobby is open. If you want only the people you invited, put
+  steam_lobby = invite
+in zar.ini (mods\zar-multiplayer) before you start the game. Nothing listens on your network
+for this; the mod carries the multiplayer connection over Steam.
 JOIN THROUGH STEAM: just accept the Steam invite your friend sends you (in the Steam chat or the
 overlay) while the game is running on the start menu. The panel shows what is happening (joining
 the lobby, connecting) and then the players. You do not type anything.
@@ -55,7 +57,8 @@ Everybody needs the same mod version (21), and Steam running with the overlay on
 (the invite dialog is the overlay). If the Steam overlay is off, the panel says so.
 If you accept a Steam invite that is NOT for a mod session (the game's own 2-player co-op
 invite), the mod does not touch it: it reaches the game like before (it can take up to 3 seconds).
-steam = 0 in zar.ini switches the Steam mode off completely.
+If the Steam connection of a player breaks, that player's session ends; to come back they need a new
+invite. steam = 0 in zar.ini switches the Steam mode off completely.
 
 
 HOST A GAME  (the person who starts the session)
@@ -87,10 +90,15 @@ players or to LEAVE / STOP HOSTING.
 
 THE PASSWORD
 It is a door lock for your session, not encryption: it keeps strangers out but is sent
-as plain text, so do not reuse a password you use anywhere else. It is shown only when
+as plain text (so are all the game's data in a direct session), so do not reuse a password you use
+anywhere else. Use the password the panel makes for you: a short one you pick yourself can be guessed
+over time. Everybody you let in is trusted like the game's own co-op partner: their commands go to
+the game unchanged. The password is shown only when
 you press SHOW, it is never written to the mod's logs, and it goes to the clipboard only
 when YOU press COPY. The mod remembers the last address and password you used in
-mods\zar-multiplayer\zar.ini to fill in the panel next time.
+mods\zar-multiplayer\zar.ini to fill in the panel next time. That password is stored there as plain
+text: when you ask someone for help, send only the logs folder (or one log file), never the whole
+mod folder and never zar.ini.
 
 LEADERBOARDS
 Scores from a session the mod changed (more than one guest, or the extra features
@@ -137,7 +145,9 @@ IF THE PANEL DOES NOT SHOW
 - The Steam overlay or another program that draws over the game can get in the way of the
   panel. If the button is missing, tell the person who gave you the mod.
 Everything the mod does is written to mods\zar-multiplayer\logs\ (short lines). Send the newest
-zar-multiplayer-<number>.log when asking for help.
+zar-multiplayer-<number>.log when asking for help. The log has no password, no Steam ID, no full file
+path and no lobby id; other players' network addresses are shown as tokens (addr#1 ...) unless you set
+debug = 1 in zar.ini (then the real addresses are written, and very detailed lines: look before you send it).
 
 
 WHAT IS IN THE FOLDER mods\zar-multiplayer

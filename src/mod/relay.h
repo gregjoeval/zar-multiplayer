@@ -39,15 +39,15 @@ static const char *kind_name(unsigned k) {
     return k < sizeof n / sizeof *n ? n[k] : "?";
 }
 
-// DLL control channel (separate connection guest DLL -> host DLL, default port 27017; never touches a game stream). All frames: u32 len, kind, body.
-#define K_P3_HELLO  0x30  // guest->host: u8 link(0 = auto: the host picks and answers with K_P3_SLOT, 1 = game link S1, 2 = DLL data link), u8 want, u8 verified, u32 tag, u8 plan, u64 nonce, u8 keylen, key[keylen]
+// DLL control channel (a separate connection guest DLL -> host DLL on the host's ONE public port since mod 19.0; never touches a game stream). All frames: u32 len, kind, body.
+#define K_P3_HELLO  0x30  // guest->host: u8 link(0 = auto: the host picks and answers with K_P3_SLOT, 1 = guest 1 (the game's own seat), 2 = extra guest (relay data link)), u8 want, u8 verified, u32 tag, u8 plan, u64 nonce, u8 keylen, key[keylen]
 #define K_P3_MODE   0x31  // host->guest: u8 final, u8 mode
 #define K_P3_HASH   0x32  // guest->host: u64 tick, u8 pool (2..NG_MAX), u64 hash of that pool's 39 stock floats
 #define K_P3_FAULT  0x33  // guest->host: u8 code (informational)
 #define K_P3_ROSTER 0x34  // host->guest: u8 count, count x (u8 idx (0 = host), u8 namelen, name)
 #define K_P3_ASSIGN 0x35  // host->guest: u8 ver=1, u8 idx (0 = refused), u8 guests now connected, u8 NG_MAX (reason code in idx 0 case: byte 3)
-#define K_P3_SLOT   0x36  // host->guest (answer to a hello with link 0 = auto): u8 ver=1, u8 link (1 = game port, 2 = DLL data port, 0 = no slot), u8 reason (link 0: 1 full, 2 wrong key, 3 busy: retry) or guests connected, u16 LE port to connect the game to
-#define K_X_JOIN    0xF9  // preamble: first frame on the DLL data link, guest DLL -> host DLL: u8 ver=1, u64 nonce, u8 keylen, key[keylen]
+#define K_P3_SLOT   0x36  // host->guest (answer to a hello with link 0 = auto): u8 ver=1, u8 link (1 = guest 1, 2 = extra guest, 0 = no slot; both reach the one public port), u8 reason (link 0: 1 full, 2 wrong key, 3 busy: retry) or guests connected, u16 LE port to connect the game to
+#define K_X_JOIN    0xF9  // RETIRED (mod 19.0: a data link starts with the ZMPL data preamble of portmux.h); the value stays so that tests can feed it as an unknown frame. Was: u8 ver=1, u64 nonce, u8 keylen, key[keylen]
 #define K_FOREIGN_MENU_OFF 0xF5
 #define K_ORIGIN 0xF7
 #define RELAY_MAX_FRAME 0x800000u
@@ -55,6 +55,11 @@ static const char *kind_name(unsigned k) {
 #define CTL_MAX_FRAME 0x1000u         // cap for control-channel frames: 4 KiB
 #define FOREIGN_BIT 0x80000000u
 #define SEQ_LIMIT 0x00FFFFFFu         // canonical key keeps 24 bits of the original seq; a Cmd seq beyond this is refused (guarded below)
+// mod 21.1: how far past the host game's and guest 1's own sealed tick (max of the two) an extra guest's Seal or Cmd may be before the relay refuses it. A Cmd is stamped with the sender's CURRENT tick plus its input delay, and its own
+// later Seal can never be lower; the game adapts that delay from the round trip between 6 and 90 ticks (docshistorystage12-steam-transport.md: "c68, 6..90 ticks"; real captures showed 6..13) and the lockstep wait keeps every machine within
+// about one delay of the others, so a legitimate guest is at most ~90 + ~90 ticks beyond the host's sealed tick. 300 ticks (the margin the Seal check always used) leaves the legitimate range more than 1.6 times inside; the bound
+// only exists to stop a hostile or broken guest from planting a command far in the future that every machine would keep.
+#define GX_AHEAD_MAX 300
 #define HIO_WOULDBLOCK 10035   // WSAEWOULDBLOCK
 #define HIO_ABORTED 10053      // WSAECONNABORTED
 enum { SINK_HOST = 0, SINK_G1 = 1, SINK_G2 = 2 };      // sink g (1..NG_MAX) = guest g, 0 = the host game's inbound stream
@@ -76,7 +81,7 @@ static void rb_add(RBuf *b, const void *d, size_t n) {
         size_t nc = b->cap ? b->cap : 256;
         while (nc < b->len + n) nc *= 2;
         uint8_t *np = (uint8_t *)realloc(b->p, nc);
-        if (!np) return;  // out of memory: drop (never crash the game)
+        if (!np) { g_rl_oom++; return; }  // out of memory: drop (never crash the game); counted, the relay logs one line per session (r_oom_check)
         b->p = np; b->cap = nc;
     }
     memcpy(b->p + b->len, d, n); b->len += n;
@@ -150,6 +155,7 @@ typedef struct {
     int have_origin; uint8_t o_idx; uint32_t o_seq;
     struct { size_t at; int64_t tick; } act[16]; int nact;   // deferred Menu_Off releases: run once bytes before `at` were handed over
     uint64_t n_foreign;
+    int oom_logged;         // mod 21.1: the one-line out-of-memory warning of this session was written
     // private LOADOUT frame (ahead of Start): pend_* = last one seen, slo_* = the one that belongs to the Start frame queued last
     int pend_have; P3Lo pend_lo;
     int slo_have; P3Lo slo_lo;
@@ -170,11 +176,11 @@ static void grx_process(GRx *x) {
             if (x->logf) x->logf("FOREIGN_MENU_OFF tick=%lld stripped; Guest-side release deferred until the preceding frames were handed to the game", (long long)rd64(f + 1));
             continue;
         }
-        if (f[0] == K_ORIGIN) {
+        if (n >= 1 && f[0] == K_ORIGIN) {
             if (n < 6 || f[1] < 1 || f[1] > NG_MAX) { if (x->logf) x->logf("GRX malformed ORIGIN frame (len %u idx %u): stream dropped", n, n >= 2 ? f[1] : 0); x->in.bad = 1; break; }
             x->have_origin = 1; x->o_idx = f[1]; x->o_seq = rd32(f + 2); continue;
         }
-        if (f[0] == K_P3_LOADOUT) {
+        if (n >= 1 && f[0] == K_P3_LOADOUT) {
             P3Lo lo;
             if (p3lo_parse(f, n, &lo)) {
                 x->pend_have = 1; x->pend_lo = lo;
@@ -182,7 +188,7 @@ static void grx_process(GRx *x) {
             } else { if (x->logf) x->logf("PLAN3 GRX LOADOUT frame malformed (%u bytes): stream dropped", n); x->in.bad = 1; break; }
             continue;
         }
-        if (x->dumpf && (f[0] == K_PLAN || f[0] == K_START)) x->dumpf("GRX<-host", f, n);
+        if (x->dumpf && n >= 1 && (f[0] == K_PLAN || f[0] == K_START)) x->dumpf("GRX<-host", f, n);
         if (x->outq.len > (32u << 20)) { x->in.bad = 1; break; }                       // the game is not reading: cap the queue
         uint8_t hdr[4]; wr32(hdr, n);
         size_t at = x->outq.len;
@@ -207,6 +213,7 @@ static void grx_process(GRx *x) {
         }
     }
     if (r < 0 && x->logf) x->logf("GRX stream desync (frame length > limit / malformed private frame); no more frames will be delivered");
+    if (g_rl_oom && !x->oom_logged && x->logf) { x->oom_logged = 1; x->logf("WARN OUT OF MEMORY: %llu buffer allocation(s) failed since this session began; the data of those calls was DROPPED (the session may desync or stall). Free memory and restart the game. This line is written once per session.", (unsigned long long)g_rl_oom); }
 }
 static void grx_feed(GRx *x, const void *d, size_t n) { fa_feed(&x->in, d, n); grx_process(x); }
 // copy up to cap queued bytes (whole frames are queued, a frame may still be split across calls if cap is small)
@@ -252,6 +259,7 @@ typedef struct Relay {
     RBuf ghold[NG_MAX + 1]; int gholding[NG_MAX + 1];      // frames (len-prefixed) bound for extra guest g withheld from the Start frame on until both host paths are engaged
     int joined[NG_MAX + 1];     // extra guest g (2..) has said Hello and been given the cached state: live mirroring is on
     int reject[NG_MAX + 1];     // set when guest g must be disconnected (caller does it)
+    int oom_logged;             // mod 21.1: the one-line "out of memory" warning of this session was written (latch; relay_init clears it together with g_rl_oom)
     int allow_merge;    // set by the host DLL once lockstep_remote_cmd hook + signature checks passed
     int merge;          // the running battle (since the last host Start) was started with >= 1 extra guest participating: sticky until the next Start
     int live[NG_MAX + 1];   // extra guest g participates in the merged battle and is still connected: its seal gates, its frames are spliced
@@ -269,6 +277,8 @@ typedef struct Relay {
     int p3_on, p3_ok[NG_MAX + 1];   // pool3 latched ON for the session; guest g announced a matching pool3 setup on the control channel
     struct { int64_t tick; uint64_t h[NG_MAX + 1][NG_MAX + 1]; uint8_t have[NG_MAX + 1][NG_MAX + 1]; uint8_t done[NG_MAX + 1]; } p3h[256];   // [pool][who]
     long p3_match, p3_mismatch;
+    uint64_t n_gx_far[NG_MAX + 1];      // mod 21.1: Cmds of extra guests dropped for a tick far beyond the session's progress (GX_AHEAD_MAX)
+    uint64_t n_lo_refused[NG_MAX + 1], n_money_refused[NG_MAX + 1];      // mod 21.1: extra guests' loadouts / money values refused by validation (plan3.h P3_LV_MAX, p3_money_ok)
     uint64_t n_menuoff_g1, n_cmd_host, n_cmd_g1, n_cmd_g[NG_MAX + 1], n_seal_out, n_seal_host, n_seal_g1, n_starts, n_g_dropped;
     uint64_t cnt_g1[K_COUNT], cnt_g[NG_MAX + 1][K_COUNT];
     int64_t now_ms, stallB, stallT, stall_last; int stall_logs;
@@ -288,7 +298,11 @@ typedef struct Relay {
     // ---- cursors / pings (stage 10): latest state per origin + per-destination coalescing for the machines that cannot see another guest natively (cursors.h) ----
     CurHub cur;
     // ---- latency (stage 17): the mod's own round trips to the extra guests (Ping / Pong on their data links); dbg_pong_us = development switch: delay the mod's own Pong replies to a guest by this much (0 = off) ----
-    Lat lat; int64_t dbg_pong_us[NG_MAX + 1]; struct { int used; int64_t due; uint8_t f[9]; } dpong[NG_MAX + 1][4];
+    Lat lat; 
+#ifdef ZAR_DEV
+    int64_t dbg_pong_us[NG_MAX + 1]; struct { int used; int64_t due; uint8_t f[9]; } dpong[NG_MAX + 1][4];
+#endif
+
 } Relay;
 
 #define RLOG(R, ...) do { if ((R)->logf) (R)->logf((R)->ud, __VA_ARGS__); } while (0)
@@ -321,7 +335,7 @@ static void relay_battle_reset(Relay *R) {
     R->stallB = -1; R->stallT = R->now_ms; R->stall_logs = 0; R->stall_last = -1000000;
 }
 static void relay_init(Relay *R, void *ud, void (*emit)(void *, int, const uint8_t *, uint32_t), void (*logf)(void *, const char *, ...)) {
-    memset(R, 0, sizeof *R); R->ud = ud; R->emit = emit; R->logf = logf; cur_hub_init(&R->cur, CUR_LIM_DEFAULT);
+    memset(R, 0, sizeof *R); g_rl_oom = 0; R->ud = ud; R->emit = emit; R->logf = logf; cur_hub_init(&R->cur, CUR_LIM_DEFAULT);
     for (int g = 2; g <= NG_MAX; g++) { R->gin[g].maxf = XG_MAX_FRAME; R->gin[g].strict = 1; }
     relay_battle_reset(R);
 }
@@ -332,10 +346,12 @@ static void relay_free(Relay *R) {
 }
 // development switch only: send the held-back Pong replies that are due (called by the glue's loop; cheap)
 static void r_emit(Relay *R, int sink, const uint8_t *f, uint32_t n);
+#ifdef ZAR_DEV
 static void relay_dbg_flush(Relay *R) {
     int64_t now = lat_now();
     for (int g = 2; g <= NG_MAX; g++) for (int q = 0; q < 4; q++) if (R->dpong[g][q].used && now >= R->dpong[g][q].due) { R->dpong[g][q].used = 0; r_emit(R, g, R->dpong[g][q].f, 9); }
 }
+#endif
 // host<->G1 socket went away: forget the session (caller also drops every extra guest and resets the HostIO)
 static void relay_s1_reset(Relay *R) {
     fa_reset(&R->host_out); fa_reset(&R->gin[1]);
@@ -412,6 +428,8 @@ static void r_fz_event(Relay *R, int ev) {
         memset(R->fz.mode, 0, sizeof R->fz.mode); memset(R->fz.lv, 0, sizeof R->fz.lv);
         char b[600]; int k = 0;
         for (int g = 2; g <= NG_MAX; g++) {
+            int lbad = -1, lo_ok = !R->xlo_valid[g] || p3_lv_check(R->xlo[g], PL_ALL_ITEMS, &lbad);      // mod 21.1: the last gate before the values go to every machine (host pools + the LOADOUT frame)
+            if (!lo_ok) { R->n_lo_refused[g]++; R->xlo_valid[g] = 0; R->xlo_mask[g] = 0; if (R->joined[g]) RLOG(R, "PLAN3 WARN G%d LOADOUT REFUSED at Start: item %d has level %lld, outside 0..%d: its pool is a copy of the Guest seat", g, lbad, (long long)R->xlo[g][lbad], P3_LV_MAX); }
             R->fz.mode[g] = frame_ok && pred && R->joined[g] && !R->reject[g] && R->xlo_valid[g];
             if (R->fz.mode[g]) { memcpy(R->fz.lv[g], R->xlo[g], sizeof R->fz.lv[g]); k += snprintf(b + k, sizeof b - k, "%sg%d{", k ? " " : "", g); for (int i = 0; i < PL_N && k < 560; i++) k += snprintf(b + k, sizeof b - k, "%s%d=%lld", i ? "," : "", i, (long long)R->fz.lv[g][i]); k += snprintf(b + k, sizeof b - k, "}"); }
         }
@@ -472,14 +490,23 @@ static void r_plan_edit(Relay *R, unsigned g, const uint8_t *f, uint32_t n) {
     R->n_pl_edit[g]++;
     char note[260]; note[0] = 0;
     if (ex) {
-        if (pl.mask == PL_ALL_ITEMS) {
+        int lv_bad = -1, refuse = pl.n_bad_item || (pl.mask && !p3_lv_check(pl.lv, pl.mask, &lv_bad));      // mod 21.1: levels outside 0..P3_LV_MAX are never taken (plan3.h)
+        if (refuse) {
+            R->n_lo_refused[g]++; R->xlo_valid[g] = 0; R->xlo_mask[g] = 0;
+            char why[120]; if (pl.n_bad_item) snprintf(why, sizeof why, "%d item line(s) could not be read (digits, index outside 0..%d, extra words)", pl.n_bad_item, PL_N - 1); else snprintf(why, sizeof why, "item %d has level %lld, outside 0..%d", lv_bad, (long long)pl.lv[lv_bad], P3_LV_MAX);
+            if (rl_should_log(R->n_lo_refused[g])) RLOG(R, "PLAN3 WARN G%u LOADOUT REFUSED: %s: this guest's loadout is not used (its pool is a copy of the Guest seat, as when it sent none); its next valid loadout is accepted again (%llu refused so far)", g, why, (unsigned long long)R->n_lo_refused[g]);
+            snprintf(note, sizeof note, "; PLAN3 G%u loadout REFUSED", g);
+        } else if (pl.mask == PL_ALL_ITEMS) {
             int changed = !R->xlo_valid[g] || memcmp(R->xlo[g], pl.lv, sizeof R->xlo[g]);
             memcpy(R->xlo[g], pl.lv, sizeof R->xlo[g]); R->xlo_mask[g] = PL_ALL_ITEMS; R->xlo_valid[g] = 1;
             if (changed) { int k = 0; char b[300]; b[0] = 0; for (int i = 0; i < PL_N; i++) if (pl.lv[i]) k += snprintf(b + k, sizeof b - k, "%s%d=%lld", k ? "," : "", i, (long long)pl.lv[i]);
                 snprintf(note, sizeof note, "; PLAN3 G%u LOADOUT captured (changed): nonzero levels {%s}", g, b); }
         } else if (pl.mask) snprintf(note, sizeof note, "; G%u loadout lines incomplete (%d of %d): %s", g, pl.n_item, PL_N, R->xlo_valid[g] ? "applied to the known loadout" : "ignored");
         if (pl.mask && pl.mask != PL_ALL_ITEMS && R->xlo_valid[g]) for (int i = 0; i < PL_N; i++) if (pl.mask >> i & 1) R->xlo[g][i] = pl.lv[i];
-        if (pl.has_money) { R->x_money[g] = pl.money; R->x_has_money[g] = 1; }
+        if (pl.has_money) {
+            if (p3_money_ok(pl.money)) { R->x_money[g] = pl.money; R->x_has_money[g] = 1; }
+            else { R->n_money_refused[g]++; R->x_has_money[g] = 0; if (rl_should_log(R->n_money_refused[g])) RLOG(R, "PLAN3 WARN G%u money value %lld refused (not a finite, non-negative float): ignored (%llu refused so far)", g, (long long)pl.money, (unsigned long long)R->n_money_refused[g]); }
+        }
         plan_build(&out, K_PLAN_EDIT, merged, p.b, p.key, p.klen, p.flag, txt.p, (uint32_t)txt.len);
     } else {
         plan_build(&out, K_PLAN_EDIT, merged, p.b, p.key, p.klen, p.flag, p.text, p.tlen);
@@ -598,7 +625,7 @@ static int cmd_ok(const uint8_t *f, uint32_t n) { return n >= 17 && (uint64_t)rd
 
 // renumber a Cmd for extra guest g (one running counter); foreign = another guest's origin (bit 31 + ORIGIN frame)
 static void r_emit_cmd_gx(Relay *R, int g, const uint8_t *f, uint32_t n, int foreign, unsigned gidx) {
-    uint8_t *t = (uint8_t *)malloc(n); if (!t) return;
+    uint8_t *t = (uint8_t *)malloc(n); if (!t) { g_rl_oom++; return; }
     uint32_t oseq = rd32(f + 9), nseq = R->xseq[g]++;
     if (foreign) { uint8_t o[6]; o[0] = K_ORIGIN; o[1] = (uint8_t)gidx; wr32(o + 2, oseq); r_emit(R, g, o, 6); }
     memcpy(t, f, n);
@@ -608,7 +635,7 @@ static void r_emit_cmd_gx(Relay *R, int g, const uint8_t *f, uint32_t n, int for
 }
 // Cmd into the host game's merged guest stream
 static void r_cmd_to_host(Relay *R, const uint8_t *f, uint32_t n, unsigned gidx) {
-    uint8_t *t = (uint8_t *)malloc(n); if (!t) return;
+    uint8_t *t = (uint8_t *)malloc(n); if (!t) { g_rl_oom++; return; }
     uint32_t oseq = rd32(f + 9), nseq = R->hseq++;
     MapEnt *m = &R->hmap[nseq & 4095]; m->tick = (int64_t)rd64(f + 1); m->mseq = nseq; m->orig = oseq; m->gidx = (uint8_t)gidx; m->used = 1;
     memcpy(t, f, n); wr32(t + 9, nseq);
@@ -617,7 +644,7 @@ static void r_cmd_to_host(Relay *R, const uint8_t *f, uint32_t n, unsigned gidx)
 }
 // Cmd into the host->G1 stream: host-origin (foreign=0) or an extra guest's origin (foreign=1: bit 31 + ORIGIN frame)
 static void r_cmd_to_g1(Relay *R, const uint8_t *f, uint32_t n, int foreign, unsigned gidx) {
-    uint8_t *t = (uint8_t *)malloc(n); if (!t) return;
+    uint8_t *t = (uint8_t *)malloc(n); if (!t) { g_rl_oom++; return; }
     uint32_t oseq = rd32(f + 9), nseq = R->gseq++;
     if (foreign) { uint8_t o[6]; o[0] = K_ORIGIN; o[1] = (uint8_t)gidx; wr32(o + 2, oseq); r_emit(R, SINK_G1, o, 6); }
     memcpy(t, f, n); wr32(t + 9, nseq | (foreign ? FOREIGN_BIT : 0));
@@ -689,8 +716,10 @@ static int p3neg_peer_ok(const P3Neg *N, int i) { if (i < 1 || i > NG_MAX) retur
 static uint32_t p3_enc_mode(uint8_t *f, int final_, int mode) { f[0] = K_P3_MODE; f[1] = (uint8_t)final_; f[2] = (uint8_t)mode; return 3; }
 static uint32_t p3_enc_hash(uint8_t *f, int64_t tick, int pool, uint64_t h) { f[0] = K_P3_HASH; wr64(f + 1, (uint64_t)tick); f[9] = (uint8_t)pool; wr64(f + 10, h); return 18; }
 // ---- stall diagnostics: call periodically (any thread holding the relay lock) ----
+// mod 21.1: a failed allocation drops data silently (never crash the game); this writes ONE line per session so a resulting desync is explainable
+static void r_oom_check(Relay *R) { if (g_rl_oom && !R->oom_logged) { R->oom_logged = 1; RLOG(R, "WARN OUT OF MEMORY: %llu buffer allocation(s) failed since this session began; the data of those calls was DROPPED (the session may desync or stall). Free memory and restart the game. This line is written once per session.", (unsigned long long)g_rl_oom); } }
 static void relay_tick(Relay *R, int64_t now_ms) {
-    R->now_ms = now_ms;
+    R->now_ms = now_ms; r_oom_check(R);
     if (!R->n_starts || (R->hostB <= 0 && R->hostA <= 0)) return;
     if (now_ms - R->stallT < 2000) return;
     if (R->stall_logs >= 6 || now_ms - R->stall_last < 5000) return;
@@ -868,7 +897,7 @@ static void r_gx_frame(Relay *R, int g, const uint8_t *f, uint32_t n) {
         R->joined[g] = 1; lat_reset(&R->lat, g);
         int first_x = 1; for (int j = 2; j <= NG_MAX; j++) if (j != g && R->joined[j]) first_x = 0;
         if (plan3_on_fn(R) && R->rx_eng && R->rd_frame[1].len >= 18 && (first_x ? R->g1_ready_obs : R->rd_sent)) {      // a new guest who is not ready yet: the host game must not keep seeing the Guest seat ready
-            PBuf t = {0}; pb_add(&t, R->rd_frame[1].p, R->rd_frame[1].len); t.p[17] = 0; r_emit(R, SINK_HOST, t.p, (uint32_t)t.len); pb_free(&t); R->rd_sent = 0; if (first_x) R->rd_flag[1] = 1;
+            PBuf t = {0}; pb_add(&t, R->rd_frame[1].p, R->rd_frame[1].len); if (t.p && t.len >= 18) { t.p[17] = 0; r_emit(R, SINK_HOST, t.p, (uint32_t)t.len); } pb_free(&t); R->rd_sent = 0; if (first_x) R->rd_flag[1] = 1;
             RLOG(R, "PLAN3 READY: G%d joined while the host game saw the Guest seat ready: retracted (the new guest is not ready)", g);
         }
         if (R->have_plan)  r_send_plan_gx(R, g);
@@ -876,11 +905,13 @@ static void r_gx_frame(Relay *R, int g, const uint8_t *f, uint32_t n) {
         if (R->n_starts && !R->live[g]) RLOG(R, "NOTE: a battle may already be running (host Start seen earlier); G%d joined after it and will not act in it", g);
         return;
     case K_PING: {
+#ifdef ZAR_DEV
         if (R->dbg_pong_us[g] > 0 && n == 9) {      // development switch (ZAR_LAT_DEBUG_DELAY): the reply is held back; relay_dbg_flush sends it when due
             for (int q = 0; q < 4; q++) if (!R->dpong[g][q].used) { R->dpong[g][q].used = 1; R->dpong[g][q].due = lat_now() + R->dbg_pong_us[g]; memcpy(R->dpong[g][q].f, f, 9); R->dpong[g][q].f[0] = K_PONG; return; }
             return;
         }
-        uint8_t *t = (uint8_t *)malloc(n); if (!t) return;
+#endif
+        uint8_t *t = (uint8_t *)malloc(n); if (!t) { g_rl_oom++; return; }
         memcpy(t, f, n); t[0] = K_PONG; r_emit(R, g, t, n); free(t); return;
     }
     case K_PONG: lat_pong(&R->lat, g, f, n, lat_now()); return;      // stage 17: the answer to the mod's own Ping (never forwarded anywhere, as before)
@@ -889,7 +920,7 @@ static void r_gx_frame(Relay *R, int g, const uint8_t *f, uint32_t n) {
             int64_t A = (int64_t)rd64(f + 1), B = (int64_t)rd64(f + 9);
             R->cnt_g[g][K_SEAL]++;
             if (!R->live[g]) return;     // not part of this battle: ignored
-            if (A > i64max(R->hostA, R->gA[1]) + 300) { RLOG(R, "G%d Seal A=%lld B=%lld ignored: far ahead of host/G1 (hostA=%lld g1A=%lld): stale seal of a previous battle?", g, (long long)A, (long long)B, (long long)R->hostA, (long long)R->gA[1]); return; }
+            if (A > i64max(R->hostA, R->gA[1]) + GX_AHEAD_MAX) { RLOG(R, "G%d Seal A=%lld B=%lld ignored: far ahead of host/G1 (hostA=%lld g1A=%lld): stale seal of a previous battle?", g, (long long)A, (long long)B, (long long)R->hostA, (long long)R->gA[1]); return; }
             if (A > R->gA[g]) R->gA[g] = A;
             if (B > R->gB[g]) R->gB[g] = B;
             if ((R->cnt_g[g][K_SEAL] % 300) == 1) RLOG(R, "G%d Seal #%llu A=%lld B=%lld (host A=%lld B=%lld, g1 A=%lld)", g, (unsigned long long)R->cnt_g[g][K_SEAL], (long long)R->gA[g], (long long)R->gB[g], (long long)R->hostA, (long long)R->hostB, (long long)R->gA[1]);
@@ -911,6 +942,7 @@ static void r_gx_frame(Relay *R, int g, const uint8_t *f, uint32_t n) {
         if (!cmd_ok(f, n)) { RLOG(R, "G%d Cmd malformed (n=%u): dropped", g, n); return; }
         if (!(R->rx_eng && R->tx_eng)) { RLOG(R, "G%d Cmd tick=%lld DROPPED: host paths not engaged yet (should not happen: held back until both are) - it will diverge", g, (long long)rd64(f + 1)); R->n_g_dropped++; return; }
         if ((int64_t)rd64(f + 1) <= R->gA[g]) { RLOG(R, "G%d Cmd tick=%lld DROPPED: not after its own sealed tick %lld (protocol violation, would kill the session)", g, (long long)rd64(f + 1), (long long)R->gA[g]); R->n_g_dropped++; return; }
+        if ((int64_t)rd64(f + 1) > i64max(R->hostA, R->gA[1]) + GX_AHEAD_MAX) { R->n_gx_far[g]++; if (rl_should_log(R->n_gx_far[g])) RLOG(R, "G%d Cmd tick=%lld DROPPED: more than %d ticks beyond the host's and guest 1's sealed tick (hostA=%lld g1A=%lld; protocol violation or a stale command; %llu so far)", g, (long long)rd64(f + 1), GX_AHEAD_MAX, (long long)R->hostA, (long long)R->gA[1], (unsigned long long)R->n_gx_far[g]); R->n_g_dropped++; return; }
         if (rd32(f + 9) > SEQ_LIMIT) { RLOG(R, "G%d Cmd seq %u exceeds the canonical key's 24 bits: dropped (guard)", g, rd32(f + 9)); R->n_g_dropped++; return; }
         R->n_cmd_g[g]++;
         RLOG(R, "G%dCMD tick=%lld seq=%u len=%u -> host (merged), G1 and the other guests (foreign)", g, (long long)rd64(f + 1), rd32(f + 9), rd32(f + 13));

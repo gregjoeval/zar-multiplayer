@@ -1,5 +1,6 @@
-# make-package.ps1 (stage 24, mod 21.0) - builds THE package (one zip) laid out exactly like the game folder:
-#     dist\zar-multiplayer-v21.zip  (also copied to <repo>\zar-multiplayer-v21.zip)   role = menu: the in-game MULTIPLAYER MOD panel (Ctrl+Shift+O)
+# make-package.ps1 (mod 21.1) - builds THE package (one zip) laid out exactly like the game folder, from the RELEASE build (no -Dev: no development switch is in the DLL):
+#     <repo>\dist\zar-multiplayer-v21.1.zip   role = menu: the in-game MULTIPLAYER MOD panel (Ctrl+Shift+O)
+#   Everything is written inside <repo>\dist (the folder is recreated); nothing is installed anywhere and no game folder is touched.
 #   Top level of the zip:  dbghelp.dll (the loader), zar-multiplayer-READ-ME-FIRST.txt (short note), mods\zar-multiplayer\... (mod DLL, zar.ini, docs, Remove.cmd, version.txt, dist-manifest.txt, source).
 # Reproducible: the DLLs are built twice (once from the repository sources, once from the SHIPPED src folder) and compared; zip entries are sorted, have fixed time stamps and forward-slash names.
 # Also runs the privacy grep over everything that goes into the zip (ASCII + UTF-16, inside the DLLs too): the user's name, user-profile paths, repository folder name -> must be 0 hits.
@@ -7,15 +8,16 @@ param([string]$GameExe = '')
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $stage = Split-Path $here -Parent
-$root = Split-Path $stage -Parent
-if ($GameExe -eq '') { $GameExe = Join-Path $root 'game-copy\zombies-arent-real.exe' }
-$cc = Join-Path $root 'tools\llvm-mingw\llvm-mingw-20261104-ucrt-x86_64\bin\x86_64-w64-mingw32-clang.exe'
+$root = $stage
+. (Join-Path $stage 'src\_paths.ps1')      # $ToolsDir, $GameCopy, $DefaultCc (environment variables ZAR_TOOLS / ZAR_GAME_COPY, else <repo>\tools and <repo>\game-copy)
+if ($GameExe -eq '') { $GameExe = Join-Path $GameCopy 'zombies-arent-real.exe' }
+$cc = $DefaultCc
 $src = Join-Path $stage 'src'
 $dist = Join-Path $stage 'dist'
 $tmp = Join-Path $dist '_build'
 $tpl = Join-Path $here 'template'
-$modver = '21.0'
-$zipName = 'zar-multiplayer-v21.zip'
+$modver = '21.1'
+$zipName = 'zar-multiplayer-v21.1.zip'
 $ascii = New-Object Text.ASCIIEncoding
 
 $exeHash = (Get-FileHash -LiteralPath $GameExe -Algorithm SHA256).Hash.ToUpperInvariant()
@@ -78,7 +80,7 @@ function Write-Zip([string]$lay, [string]$zip) {
 
 # privacy grep: ASCII + UTF-16LE, case-insensitive, every file that goes into the zip (the DLLs included)
 $latin = [Text.Encoding]::GetEncoding(28591)
-$bad = @($env:USERNAME, ($env:SystemDrive + '\Users'), 'zar-mod', '<display-name>')
+$bad = @($env:USERNAME, $env:USERPROFILE, ($env:SystemDrive + '\Users'), 'zar-mod')      # the current user's name and profile path, taken from the environment
 function Privacy-Grep([string]$lay) {
     $hits = 0
     foreach ($f in Get-ChildItem -LiteralPath $lay -File -Recurse) {
@@ -104,8 +106,7 @@ $l2 = (Get-FileHash (Join-Path $tmp 'b\dbghelp.dll') -Algorithm SHA256).Hash.ToU
 if ($l2 -ne $loaderHash -or $m2 -ne $modHash) { throw "rebuild from the shipped src differs ($l2 / $m2)" }
 $o = Join-Path $lay 'mods\zar-multiplayer\src\out'; if (Test-Path $o) { Remove-Item $o -Recurse -Force }
 Remove-Item -LiteralPath $tmp -Recurse -Force
-$final = Join-Path $root $zipName
-Copy-Item -LiteralPath $zip -Destination $final -Force
+$final = $zip      # the zip stays in <repo>\dist (no second copy in the repository root)
 
 "mod version         : $modver"
 "expected exe SHA-256: $exeHash"

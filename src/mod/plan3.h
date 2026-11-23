@@ -60,10 +60,12 @@ static int plan_parse(const uint8_t *f, uint32_t n, PlanFr *o) {
     o->key = f + 13; o->klen = kl; o->flag = f[13 + kl]; o->text = f + 18 + kl; o->tlen = tl;
     return 1;
 }
+// mod 21.1: every allocation failure of the relay's buffers (rb_add, pb_add, the Cmd emitters) is counted here; the relay logs ONE line per session when it is not 0 (r_oom_check in relay.h). The data of the failed call is dropped, as before.
+static uint64_t g_rl_oom;
 typedef struct { uint8_t *p; size_t len, cap; } PBuf;
 static void pb_add(PBuf *b, const void *d, size_t n) {
     if (!n) return;
-    if (b->len + n > b->cap) { size_t nc = b->cap ? b->cap : 256; while (nc < b->len + n) nc *= 2; uint8_t *np = (uint8_t *)realloc(b->p, nc); if (!np) return; b->p = np; b->cap = nc; }
+    if (b->len + n > b->cap) { size_t nc = b->cap ? b->cap : 256; while (nc < b->len + n) nc *= 2; uint8_t *np = (uint8_t *)realloc(b->p, nc); if (!np) { g_rl_oom++; return; } b->p = np; b->cap = nc; }
     memcpy(b->p + b->len, d, n); b->len += n;
 }
 static void pb_u32(PBuf *b, uint32_t v) { uint8_t x[4] = { (uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24) }; pb_add(b, x, 4); }
@@ -79,6 +81,7 @@ typedef struct {
     int has_money; int64_t money;
     int n_item, n_money, n_gitem, n_gmoney, n_board, n_diff_add, n_diff_del, n_other;
     int stripped;                              // lines removed from the output
+    int n_bad_item;                            // mod 21.1: "item " lines that could not be read (see plan_text_scan)
 } PlanLines;
 static int pl_is_sp(uint8_t c) { return c == ' ' || c == '\t'; }
 static const uint8_t *pl_skip(const uint8_t *p, const uint8_t *e) { while (p < e && pl_is_sp(*p)) p++; return p; }
@@ -90,6 +93,24 @@ static int pl_int(const uint8_t **pp, const uint8_t *e, int64_t *v) {
     *pp = p; *v = neg ? -x : x; return 1;
 }
 static int pl_starts(const uint8_t *s, const uint8_t *e, const char *w) { size_t n = strlen(w); return (size_t)(e - s) >= n && !memcmp(s, w, n); }
+// ---- mod 21.1: validation of an EXTRA guest's loadout / money (host only; the values every machine then receives are the validated ones) ----
+// Evidence (docs\history\stage05 / stage06, decompiled 306410 + 2E62B0, config.ini of game v0.43.1): for guest 1 the unmodified host game keeps only the index test `idx < 19` and stores the level as an unclamped signed 64-bit
+// number; money is stored without a comparison (coop_gates_trespass checks gates / walls only). Everything else is enforced by the GUEST'S OWN loadout screen: a level is 0 (absent) or more, never negative; the per-item `max`
+// is 0 (no cap) in every shipped block; the only limit is the stage's skill points (SP), and one level costs at least 1 SP, so a level can never exceed the SP of the stage. The shipped SP formula
+// (config.ini [skill_points], base 1 + 1 x sqrt(P/10k up to 20,000) + 9 x (sqrt(P/10k) - sqrt(2)) beyond, P <= civilian.max_count 500,000) tops out at about 53 SP. The exact budget depends on the map, the item's sp_cost and the
+// player's config, none of which the mod reads, so the exact rule cannot be enforced (docs\TODO.md). What IS enforced is a bound no loadout from any shipped configuration can exceed: 0 <= level <= P3_LV_MAX.
+// P3_LV_MAX = 1000 is about 19 times the largest shipped SP total; the mod's own arithmetic (stock = charges x level, police x level) stays far from overflow with it.
+#define P3_LV_MAX 1000
+static int p3_lv_ok(int64_t v) { return v >= 0 && v <= P3_LV_MAX; }
+// 1 = every level of the masked items is in range; *bad = first offending item index (or -1)
+static int p3_lv_check(const int64_t lv[PL_N], uint32_t mask, int *bad) {
+    if (bad) *bad = -1;
+    for (int i = 0; i < PL_N; i++) if ((mask >> i & 1) && !p3_lv_ok(lv[i])) { if (bad) *bad = i; return 0; }
+    return 1;
+}
+// The `money = <v>` line carries the planning money (one float, global 0x6bf5c0) as the integer value of its 32 bits (captured: money = 1159991296 = 0x45168000 = 2400.0f). Accepted: a finite, non-negative float:
+// 0 <= v <= 0x7F7FFFFF (sign bit clear, exponent not all ones). A negative number, a value of more than 32 bits, a negative float (either way it may be printed), infinity and NaN are refused. The mod keeps the value only for the log.
+static int p3_money_ok(int64_t v) { return v >= 0 && v <= 0x7F7FFFFFLL; }
 // Classify and (optionally) strip the loadout/money lines of a plan text. Line grammar as the game reads it [decompiled 306410 item loop, 35C660, 34C0C0]:
 //   "item" <sp>+ "=" <int idx> <int level>       (306410 tests the prefix "item " then looks for '=' and splits the remainder into exactly 2 numbers)
 //   "money" "=" <int>                            ("money = %v" written by coop_plan_blob / coop_plan_diff)
@@ -109,13 +130,13 @@ static void plan_text_scan(const uint8_t *t, uint32_t n, int strip, PBuf *out, P
             const uint8_t *p = s + 4; p = pl_skip(p, e); int64_t idx = 0, lvl = 0; int ok = 0;
             if (p < e && *p == '=') { p++; if (pl_int(&p, e, &idx) && pl_int(&p, e, &lvl)) { p = pl_skip(p, e); ok = p == e; } }
             if (ok && idx >= 0 && idx < PL_N) { pl->lv[idx] = lvl; pl->mask |= 1u << idx; pl->n_item++; drop = strip; }
-            else pl->n_other++;
+            else { pl->n_other++; pl->n_bad_item++; drop = strip; }      // mod 21.1: an item line the mod cannot read (more than 18 digits, an index outside 0..18, extra words) is dropped from an extra guest's edit too: the host game tests only the prefix "item " (306410) and would take it as guest 1's loadout
         } else if (pl_starts(s, e, "gitem")) pl->n_gitem++;
         else if (pl_starts(s, e, "gmoney")) pl->n_gmoney++;
         else if (pl_starts(s, e, "money")) {
             const uint8_t *p = s + 5; p = pl_skip(p, e); int64_t v = 0;
             if (p < e && *p == '=') { p++; const uint8_t *q = p; if (pl_int(&q, e, &v)) { q = pl_skip(q, e); if (q == e) { pl->has_money = 1; pl->money = v; pl->n_money++; drop = strip; goto done; } } }
-            pl->n_other++;
+            pl->n_other++; drop = strip;      // mod 21.1: same for a malformed money line
         } else pl->n_other++;
     done:
         if (drop) pl->stripped++; else if (out) pb_add(out, t + i, jt - i);

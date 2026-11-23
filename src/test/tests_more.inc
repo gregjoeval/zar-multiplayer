@@ -276,7 +276,7 @@ static void t_corner(void) {
       rb_free(&z); }
     size_t pending = HI.txq.len - HI.txpos; CHECK(pending > 0 || SM.kout.len > 0, "send path produced nothing");
     sim_flush(); CHECK(HI.txq.len == HI.txpos, "out-queue not drained after flushes");
-    size_t kb = SM.kout.len; mk_seal(&x, 6, 0); sim_g2_feed(x.p, x.len, 0); rb_free(&x); mk_cmd(&x, 1000, 0, 0x33); sim_g2_feed(x.p, x.len, 0); rb_free(&x);
+    size_t kb = SM.kout.len; mk_seal(&x, 6, 0); sim_g2_feed(x.p, x.len, 0); rb_free(&x); mk_cmd(&x, 100, 0, 0x33); sim_g2_feed(x.p, x.len, 0); rb_free(&x);   // mod 21.1: tick 100 (was 1000): the host sealed up to tick 55 and an extra guest's Cmd may be at most GX_AHEAD_MAX ticks beyond that
     SM.send_mode = 0; for (int i = 0; i < 3 && HI.txq.len > HI.txpos; i++) hio_flush_tx(&HI);
     { Fr *w; int m; parse_all(SM.kout.p + kb, SM.kout.len - kb, &w, &m); int found = 0; for (int i = 0; i < m; i++) if (w[i].p[0] == K_CMD && (rd32(w[i].p + 9) & FOREIGN_BIT)) found = 1;
       CHECK(found, "G2-origin Cmd did not reach S1 without a game send"); free_frs(w, m); }

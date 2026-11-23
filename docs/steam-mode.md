@@ -1,10 +1,10 @@
-# Steam mode (stage 24, mod 21.0): design as built, untested assumptions, two-person test script
+# Steam mode (stage 24, mod 21.0; unchanged in 21.1 except that its development switches ZAR_STEAM_FAKE / ZAR_STEAM_NO_OVERLAY exist only in the -Dev build): design as built, untested assumptions, two-person test script
 
 Status: **built and tested on one PC only** (offline harness with a fake Steam; real Steam for lobby creation / data / callback consumption / teardown; real game windows against a fake Steam hub).
 **Nothing has run between two real PCs / two Steam accounts.** Everything in section 5 is a belief, not a fact. Steam IDs, names and addresses do not appear in this file or in any shipped file.
 
 Earlier notes this builds on: `stage12\analysis\steam-transport.md` (the game's Steam path), `stage18\analysis\runtime-role.md` (host / join at run time), `stage21\analysis\one-port.md` (front door),
-`stage19\analysis\overlay.md` (panel), real captures in `stage24\capture\` (a 2-player Steam session: guest observer log, host game log).
+`stage19\analysis\overlay.md` (panel), real captures of a 2-player Steam session (guest observer log, host game log) were used for it; they are not included in this repository.
 
 ## 1. What was built
 

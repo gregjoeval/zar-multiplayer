@@ -1,5 +1,5 @@
 // Offline unit tests for relay.h (stage 4A) using the stage-3 captured three-instance session plus synthetic traffic.
-// usage: test.exe <host-log> <S1-socket>      (e.g. test.exe ..\..\stage3\logs\zarhook-6156.log 2688)
+// usage: test.exe <host-log> <S1-socket>      (the stage-3 session log is not in the repository; see run-unit.ps1)
 //        test.exe dump <log> <sock>
 #include "../mod/relay.h"
 #include <ctype.h>
@@ -173,11 +173,13 @@ static void run_capture_plain(int rc, int sm, int rb) {
 #include "tests_s21.inc"
 #include "tests_s23.inc"
 #include "tests_s24.inc"
+#include "tests_s25.inc"
 
 int main(int argc, char **argv) {
     if (argc < 3) { puts("usage: test.exe <host-log> <S1 socket>"); return 2; }
     load(argv[1], atoi(argv[2])); build_ref();
     printf("capture: %d chunks, %d events, host->G1 %zu bytes, G1->host %zu bytes\n", nch, nev, S_ref.len, R_ref.len);
+    if (getenv("S25_ONLY")) { t_s25_all(); printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks); return fails ? 1 : 0; }
     if (getenv("S24_ONLY")) { t_s24_all(); printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks); return fails ? 1 : 0; }
     if (getenv("S23_ONLY")) { t_s23_all(); printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks); return fails ? 1 : 0; }
     if (getenv("S21_ONLY")) { t_s21_all(); printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks); return fails ? 1 : 0; }
@@ -200,6 +202,7 @@ int main(int argc, char **argv) {
     t_s21_all();
     t_s23_all();
     t_s24_all();
+    t_s25_all();
     printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks);
     return fails ? 1 : 0;
 }

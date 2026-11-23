@@ -27,7 +27,7 @@ typedef enum ZarState {
 
 typedef enum ZarFail {
     ZF_NONE = 0,
-    ZF_UNREACHABLE,         // nothing answers on the host's address / control port
+    ZF_UNREACHABLE,         // nothing answers on the host's address and port
     ZF_WRONG_KEY,           // the host refused the key
     ZF_FULL,                // the host has no free guest slot
     ZF_VERSION,             // the game build is not the one the mod was written for (the mod is inactive)

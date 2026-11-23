@@ -7,7 +7,9 @@
 #define STEAMNET_WIN_H
 #include "steamnet.h"
 #include <mmsystem.h>
+#ifdef ZAR_DEV
 #include "steamnet_fake.h"           // DEVELOPMENT / TEST ONLY switch (ZAR_STEAM_FAKE): a fake Steam hub for live tests with several windows on one PC
+#endif
 
 typedef struct SwFns {
     uint64_t (*CreateLobby)(void *, int, int); uint64_t (*JoinLobby)(void *, uint64_t); void (*LeaveLobby)(void *, uint64_t);
@@ -135,6 +137,7 @@ static void sn_win_try_setup(void) {
     ULONGLONG now = GetTickCount64(); if (!g_sw.t_first) g_sw.t_first = now; if (now - g_sw.t_try < 250) return; g_sw.t_try = now;
     char why[200]; why[0] = 0;
     if (!InterlockedCompareExchange(&g_sn_cs_ready, 1, 1)) { InitializeCriticalSection(&g_sn_cs); InterlockedExchange(&g_sn_cs_ready, 1); }
+#ifdef ZAR_DEV
     char fake[64]; if (env_get("ZAR_STEAM_FAKE", fake, sizeof fake) && g_sl_state == 1) {      // development / tests only: the Steam calls go to a fake hub (steamnet_fake.h)
         if (!fk_connect(fake)) { snprintf(g_sw.why, sizeof g_sw.why, "the fake Steam hub (ZAR_STEAM_FAKE) did not answer"); InterlockedExchange(&g_sw.failed, 1); logf_("STEAMNET: Steam mode DISABLED: %s", g_sw.why); return; }
         SnSteam fst = fk_table(); SnSock fsk = sns_table(&g_sns);
@@ -143,6 +146,7 @@ static void sn_win_try_setup(void) {
         g_sn.enabled = 1; InterlockedExchange(&g_sw.ready, 1);
         logf_("STEAMNET: Steam mode READY with a FAKE STEAM (development switch ZAR_STEAM_FAKE, node %d): this is a test setup, not Steam", g_fk_node); return;
     }
+#endif
     if (g_sl_state != 1) { snprintf(g_sw.why, sizeof g_sw.why, "the Steam import wrappers are not installed (%s)", g_sl_why[0] ? g_sl_why : "not requested"); InterlockedExchange(&g_sw.failed, 1); logf_("STEAMNET: Steam mode DISABLED: %s", g_sw.why); return; }
     int ok = sw_resolve(why, sizeof why) && sw_verify(why, sizeof why);
     if (!ok) {
@@ -156,10 +160,12 @@ static void sn_win_try_setup(void) {
     SnSock sk = sns_table(&g_sns);
     EnterCriticalSection(&g_sn_cs);
     sn_init(&g_sn, &st, &sk, sw_log, NULL, sw_lock, sw_unlock, NULL); g_sn.self = g_sw.self; g_sn.pipe = g_sw.pipe;
+#ifdef ZAR_DEV
     { char e[8]; if (env_get("ZAR_STEAM_NO_OVERLAY", e, sizeof e) && e[0] == '1') g_sn.dbg_flags |= 1; }     // development / tests: the invite dialog call itself is skipped
+#endif
     LeaveCriticalSection(&g_sn_cs);
     g_sn.enabled = 1; InterlockedExchange(&g_sw.ready, 1);
-    logf_("STEAMNET: Steam mode READY: all Steam functions resolved from steam_api64.dll and verified; interfaces: %s; own Steam account recognised (token only: user#self); lobby type %d, tunnel channel %d, protocol %d%s", g_sw.ver, g_sn_lobby_type, SN_CH, SN_PROTO, (g_sn.dbg_flags & 1) ? "; TEST FLAG: the invite dialog call is skipped (ZAR_STEAM_NO_OVERLAY=1)" : "");
+    logf_("STEAMNET: Steam mode READY: all Steam functions resolved from steam_api64.dll and verified; interfaces: %s; own Steam account recognised (token only: user#self); lobby type %d, tunnel channel %d, protocol %d%s", g_sw.ver, g_sn_lobby_type, SN_CH, SN_PROTO, DEV_STR(g_sn.dbg_flags & 1, "; TEST FLAG: the invite dialog call is skipped (ZAR_STEAM_NO_OVERLAY=1)"));
 }
 // the game's own interface pointers (seen by the observer wrappers) must be ours: one log line, once
 static void sw_note_game_iface(void *mm) {

@@ -59,7 +59,9 @@ static void msg_log_mode(int64_t mode) {
     if (g_msg_nmodes < 6) g_msg_modes_seen[g_msg_nmodes++] = mode;
     logf_("MSG main-thread hook: first frame in screen mode %lld (%s)", (long long)mode, (mode & ~4ll) == 0 ? "menu-type: a notice becomes the persistent menu status line" : "HUD: a notice is a flash");
 }
+#ifdef ZAR_DEV
 static void msg_selftest(void *ctx_unused);
+#endif
 static NOINLINE int msg_menu_line_state(void) {      // 0 = the line holds somebody else's text (the game's own), 1 = it still holds this mod's last text, 2 = it is empty
     int64_t p = msg_rd_i64(g_base + MSG_RVA_MENU_LINE), n = msg_rd_i64(g_base + MSG_RVA_MENU_LINE + 8);
     if (n <= 0 || !p) return 2;
@@ -111,7 +113,9 @@ static NOINLINE void msg_layer_body(void *ctx) {      // ctx = the frame's Odin 
             }
         }
     }
+#ifdef ZAR_DEV
     if (g_msg_selftest) msg_selftest(ctx);
+#endif
 }
 // stage 18: a second client of the same verified main-thread call site: g_mt_hook (set by zarhook.c, NULL in the harness) runs the mod's queued calls of the game's own host / join / leave routines
 // (runtime.h). It runs first, on every frame, whatever g_msg_state says (in role menu with no session the notices are off but this must still run).
@@ -145,6 +149,7 @@ void msg_tr_hook(void *out, const void *key, void *args, void *ctx) {
     o_msg_tr(out, key, args, ctx);
     if (p) { p->vptr = save.vptr; p->vlen = save.vlen; }
 }
+#ifdef ZAR_DEV
 // development self-test (ZAR_MSG_SELFTEST=1): the status lines are drawn, not logged, so whenever the roster / latency table changed (at most every 2 s) the REAL game tr_format is run (through the hook)
 // on both keys with synthetic name / ms arguments and the text it produces is logged: the in-game line (patched) and the green globe box (must be exactly the game's own "Test  CONNECTED").
 // Runs on the main thread inside the layer hook, like the game's own formatting calls.
@@ -164,4 +169,5 @@ static NOINLINE void msg_selftest(void *ctx_unused) {
               w ? (!strcmp(b, "Test  CONNECTED") ? " (green box: exactly the game's own text)" : " (!! NOT the game's own text !!)") : "");
     }
 }
+#endif
 #endif

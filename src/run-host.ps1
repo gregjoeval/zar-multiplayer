@@ -1,0 +1,3 @@
+# Starts the host from the game COPY with no command-line arguments (the mod supplies --coop-host from the settings). Dev settings come from ZAR_* variables set for that process only.
+param([int]$Port = 0, [string]$Bind = '', [string]$Key = '', [string]$LogDir = '', [int]$DebugLog = 0, [int]$Pool3 = -1, [int]$Plan3 = -1, [int]$Cursors = -1, [int]$CursorSelftest = -1, [hashtable]$ExtraEnv = @{})
+& "$PSScriptRoot\_launch-common.ps1" -Role host -Label 'HOST' -GamePort $Port -Bind $Bind -Key $Key -LogDir $LogDir -DebugLog $DebugLog -Pool3 $Pool3 -Plan3 $Plan3 -Cursors $Cursors -CursorSelftest $CursorSelftest -ExtraEnv $ExtraEnv

@@ -662,7 +662,9 @@ static void sn_main_tick_l(SnCore *c, int64_t now) {
             if (c->want_invite) {
                 c->want_invite = 0; c->overlay_ok = c->steam.overlay_enabled(c->steam.ud);
                 if (!c->overlay_ok) sn_log(c, "invite dialog NOT opened: the Steam overlay is not available");
+#ifdef ZAR_DEV
                 else if (c->dbg_flags & 1) sn_log(c, "invite dialog skipped (test flag: the overlay call is not made)");
+#endif
                 else { c->steam.invite_dialog(c->steam.ud, c->lobby); sn_log(c, "invite dialog opened for %s", sn_tok(c, c->lobby, 1, t, sizeof t)); }
             }
         }

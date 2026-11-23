@@ -6,9 +6,9 @@
 //
 // Wire (all integers little endian):
 //   client -> host, first bytes of every connection:
-//     control: 'Z' 'C' 'O' 'P' | proto u16 | type 1 | 0                         (8 bytes)   then, after the host's ack, the usual length-prefixed control frames (hello ...)
-//     data:    'Z' 'C' 'O' 'P' | proto u16 | type 2 | 0 | nonce u64              (16 bytes)  then, directly, the game's own stream (nothing is added or removed)
-//   host -> client, only on control connections (answer to the preamble, 8 bytes): 'Z' 'C' 'O' 'P' | proto u16 (the host's) | status u8 | 0
+//     control: 'Z' 'M' 'P' 'L' | proto u16 | type 1 | 0                         (8 bytes)   then, after the host's ack, the usual length-prefixed control frames (hello ...)
+//     data:    'Z' 'M' 'P' 'L' | proto u16 | type 2 | 0 | nonce u64              (16 bytes)  then, directly, the game's own stream (nothing is added or removed)
+//   host -> client, only on control connections (answer to the preamble, 8 bytes): 'Z' 'M' 'P' 'L' | proto u16 (the host's) | status u8 | 0
 //     status 0 = ok, 1 = version differs (the proto field is the host's), 2 = busy / refused (try again shortly)
 // The first six bytes (magic + proto) will never change, so a future version can always tell a different version from junk.
 #ifndef PORTMUX_H

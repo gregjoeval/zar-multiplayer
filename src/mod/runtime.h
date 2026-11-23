@@ -102,7 +102,9 @@ static NOINLINE void mt_pump_body(void *ctx) {      // runs on the game's main t
 }
 static void ovl_pump(void);                           // stage 19: ovlhook.h (the in-game panel; included after this file)
 static void ovl_setup(void);
+#ifdef ZAR_DEV
 static int ovl_tc(const char *line, char *out, size_t n);
+#endif
 // stage 24: the Steam mode's per-frame work, on the game's main thread: verification retries until Steam is ready, the tunnel's main tick (messages in / out, lobby state, timeouts), and the +connect_lobby hand-over
 static NOINLINE uint64_t rd_game_u64(const void *p) { return *(volatile const uint64_t *)p; }
 static NOINLINE void wr_game_u64(void *p, uint64_t v) { *(volatile uint64_t *)p = v; }
@@ -113,7 +115,9 @@ static NOINLINE void sn_pump_main_body(void) {
     if (!g_sn_cfg) return;
     if (!InterlockedCompareExchange(&g_sw.ready, 1, 1)) { sn_win_try_setup(); if (!InterlockedCompareExchange(&g_sw.ready, 1, 1)) return; }
     int64_t now = (int64_t)GetTickCount64();
+#ifdef ZAR_DEV
     if (g_fk_on) { sw_lock(NULL); fk_pump_callbacks(&g_sn, now); sw_unlock(NULL); }       // (development switch ZAR_STEAM_FAKE only)
+#endif
     sn_main_tick(&g_sn, now);
     uint64_t pl = game_pending_lobby();                              // +connect_lobby <id>: the game's per-frame code reads this global right after this hook (call site 0x3A2327 -> 0x3A232F), so taking it here wins the race
     if (pl && sn_cl_take(&g_sn, pl, now)) game_set_pending_lobby(0);
@@ -192,7 +196,9 @@ static void rt_collect_candidates(int port, int lan) {
 // ------------------------------------------------------------------ settings persistence (role menu): last_host and key in zar.ini, atomic (temp file + replace), every other byte kept
 static int rt_ini_path(wchar_t *p, size_t n) { return swprintf(p, n, L"%ls\\zar.ini", g_dlldir) > 0; }
 static void rt_persist(const char *k1, const char *v1, const char *k2, const char *v2) {      // k2 may be NULL. Never logs a value.
+#ifdef ZAR_DEV
     char e[8]; if (env_get("ZAR_NO_PERSIST", e, sizeof e) && e[0] == '1') { logf_("SETTINGS: not saved (ZAR_NO_PERSIST=1)"); return; }
+#endif
     wchar_t ini[MAX_PATH + 32], tmp[MAX_PATH + 48]; if (!rt_ini_path(ini, MAX_PATH + 32)) return;
     swprintf(tmp, MAX_PATH + 48, L"%ls.tmp%lu", ini, GetCurrentProcessId());
     char *old = NULL; DWORD on = 0;
@@ -231,7 +237,8 @@ static void rt_reset_state(int role, const char *key) {
     LeaveCriticalSection(&g_cur_cs); LeaveCriticalSection(&g_ntc_cs);
     g_s1 = INVALID_SOCKET; g_hio_fault = 0;
     for (int g = 0; g <= NG_MAX; g++) { rb_free(&g_x[g].out); rb_free(&g_x[g].held); rb_free(&g_x[g].pre.b); memset(&g_x[g], 0, sizeof g_x[g]); g_x[g].s = INVALID_SOCKET; }
-    for (int i = 0; i < CTL_SLOTS; i++) { rb_free(&g_ctl[i].in.b); memset(&g_ctl[i], 0, sizeof g_ctl[i]); rb_free(&g_cpend[i]); }
+    for (int i = 0; i < CTL_SLOTS; i++) { rb_free(&g_ctl[i].in.b); memset(&g_ctl[i], 0, sizeof g_ctl[i]); cq_free(&g_cq[i]); }
+    cq_free(&g_gq);
     ctl_slots_init(); g_g1_ready = INVALID_SOCKET; g_n_loc_refused = 0; InterlockedExchange(&g_game_lport, 0); InterlockedExchange(&g_front_up, 0);
     LeaveCriticalSection(&g_rcs);
     // guest side + negotiation / latch state
@@ -305,7 +312,9 @@ static void rt_session_begin(int role, const char *key, const char *host_ip, int
     if (role == ROLE_HOST) {
         g_R.allow_merge = g_rt_cmd_hooked && !g_cfg.no_merge; g_neg.host_plan = g_plan3_flag; g_neg.host_want = g_p3_flag; g_neg.host_ok = g_p3_verified; g_neg.tag = P3_TAG; g_R.neg = &g_neg; if (g_plan3_flag) g_R.dumpf = plan_dump_cb;
         if (InterlockedCompareExchange(&g_cur_state, 1, 1) == 1) { g_R.cur.pub = cur_display_cb; g_R.cur.ud = NULL; g_R.cur.selftest = g_cur_selftest; }
+#ifdef ZAR_DEV
         char d[64]; if (env_get("ZAR_LAT_DEBUG_DELAY", d, sizeof d)) { int gi = 2; for (const char *q = d; *q && gi <= NG_MAX; gi++) { int v = atoi(q); if (v < 0) v = 0; if (v > 900) v = 900; g_R.dbg_pong_us[gi] = (int64_t)v * 1000; g_R.lat.dbg_us[gi] = (int64_t)v * 1000; const char *c = strchr(q, ','); if (!c) break; q = c + 1; } }
+#endif
     }
     if (g_msg_tr_ok && g_cfg.messages) InterlockedCompareExchange(&g_msg_state, 1, 0);       // 0 -> 1 (a state of 2 = faulted earlier: stays off)
     rt_ensure_label_thread();
@@ -686,6 +695,7 @@ void zar_state(ZarSnapshot *o) {
     if (o->steam_mode == 2) snprintf(o->peer, sizeof o->peer, "Steam");
 }
 
+#ifdef ZAR_DEV
 // ------------------------------------------------------------------ debug-only test control (ZAR_TEST_CONTROL=1): a named pipe \\.\pipe\zar-multiplayer-test-<pid>, this user only, no remote clients
 static int tc_state_text(char *b, size_t n) {
     ZarSnapshot s; zar_state(&s); int k = 0;
@@ -738,6 +748,7 @@ static DWORD WINAPI tc_thread(LPVOID unused) {
         DisconnectNamedPipe(h);
     }
 }
+#endif
 
 // ------------------------------------------------------------------ role menu start-up (init thread): verify, install the main-thread hook only, say what is installed
 static void rt_menu_init(void) {
@@ -745,10 +756,14 @@ static void rt_menu_init(void) {
     g_req_ev = CreateEventW(NULL, FALSE, FALSE, NULL);
     InitializeCriticalSection(&g_api_cs); ap_init(&g_sm); InterlockedExchange(&g_api_cs_ready, 1);
     snprintf(g_saved_key, sizeof g_saved_key, "%s", g_cfg.key); snprintf(g_saved_last_host, sizeof g_saved_last_host, "%s", g_cfg.last_host);
+#ifdef ZAR_DEV
     char e[8]; int tc = env_get("ZAR_TEST_CONTROL", e, sizeof e) && e[0] == '1';
+#endif
     g_rt_sig_cmd = scan_signature("lockstep_remote_cmd", CMD_SIG, CMD_RVA);
     g_rt_sig_stamp = scan_signature("lockstep_stamp", STAMP_SIG, STAMP_RVA);
+#ifdef ZAR_DEV
     if (env_get("ZAR_FORCE_VERSION_FAIL", e, sizeof e) && e[0] == '1') { logf_("DEBUG: ZAR_FORCE_VERSION_FAIL=1 (development switch): pretending the code verification failed"); g_rt_sig_cmd = 0; }
+#endif
     char why[400]; int ok = g_rt_sig_cmd && g_rt_sig_stamp;
     if (ok && !api_verify(why, sizeof why)) { logf_("VERSION: %s", why); ok = 0; }
     if (ok && !msg_setup(why, sizeof why)) { logf_("VERSION: %s", why); ok = 0; }
@@ -768,6 +783,8 @@ static void rt_menu_init(void) {
                   "NOT installed: no Winsock hook, no lockstep / pool / bar / cursor / status-line hook, no leaderboard guard, no command-line argument. No listener, no socket, no network thread, no control channel exists. The game behaves as unmodified until the in-game menu calls zar_host / zar_host_steam / zar_join (or a Steam invite for a mod lobby is accepted); the Steam wrappers, when installed, pass everything through).", MSG_RVA_LAYER, MSG_RVA_SITE, slx);
         } else { InterlockedExchange(&g_dormant, 1); logf_("MENU: could not install the main-thread hook: the API is refused"); }
     }
+#ifdef ZAR_DEV
     if (tc) { HANDLE t = CreateThread(NULL, 0, tc_thread, NULL, 0, NULL); if (t) CloseHandle(t); }
+#endif
 }
 #endif
