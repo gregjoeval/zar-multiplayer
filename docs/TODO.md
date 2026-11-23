@@ -109,7 +109,24 @@ game sees it. Alternative: route the first guest through the mod's own port too.
 **Until fixed.** Only host for other PCs over a home network or a private
 virtual-LAN tool; do not forward port 27015 to the open internet.
 
-## Retarget tool (BUILT in stage 22; proof on a real game update still pending)
+## Retarget tool (BUILT in stage 22; first real update, v0.43.1 -> v0.44.0, done for mod 22.0)
+
+**First real update (game v0.43.1 -> v0.44.0, Steam build 26799228; mod 22.0).** What the tool found when the
+v0.43.1 inventory was run against the new exe (151 entries): 6 FOUND-SAME, 131 FOUND-MOVED, 6 AMBIGUOUS, 5 NOT-FOUND,
+1 DISAGREE and 2 CHANGED constants (co-op protocol 9 -> 11, co-op block size 0xA30 -> 0xA50); 25 entries were found by
+one recipe only and 10 windows were flagged for review; 12 entries were unresolved in all. The weak spots were the
+predicted ones: mid-function hook points and call-return sites (cursor / ping blocks, the sim tick) and recipes that
+were tied to register numbers, stack offsets, a too-short pattern or one string literal. Every flagged item was settled
+by hand against the decompiled code (the ten windows are the same routines, re-compiled: displacements, registers,
+struct offsets; the executor window also gained a call and the free_all call window became 3 bytes shorter). The wire protocol, the pool / swap machinery and the kind tables did not change;
+only the Plan / Plan_Edit / Start text gained lines (not handled yet). The tool over-reported one thing: the
+`Deploy_Kind` enum is reported as four added members, but only `AC130 = 4` is new (the old inventory already listed the
+other three; a bug in the enum comparison, not fixed). The seeds were then re-based on the new exe (reference RVAs of
+`seeds.txt` replaced, the cross-build recipes of the weak entries written out, geometry of three windows changed);
+`inventory.ini` was re-derived (0 warnings) and the scan of v0.44.0 gives 151 FOUND-SAME. Scanning the old v0.43.1 exe
+with the new inventory gives 7 SAME, 138 MOVED, 3 AMBIGUOUS, 1 DISAGREE, 2 CHANGED (window recipes are per build).
+Limits met: a window entry cannot take explicit recipes (`derive.inc` skips the window set-up when `r1=` is given), and a
+window whose length changes between builds (the free_all call window) cannot be written for two builds.
 
 **Status (stage 22).** Done: `retarget/` (built in stage 22) - `retarget.exe` (static, ~0.5 s per scan; usage and the
 step-by-step retarget procedure in `README.md`), the inventory (`inventory.ini`, 150 entries: functions, mid-function
@@ -121,13 +138,14 @@ queue/batch entry size, co-op block size 0xA30, pool-block footprint of the swap
 stage-21 build). Self-test on the current exe: 150/150 FOUND-SAME, all multi-recipe entries agree. Tested without a second
 real build: synthetic PE files (moved / ambiguous / not found / single-recipe / changed constant) and mutation tests on
 copies of the exe. Run `retarget/run-all-tests.ps1` for all of it.
-**Still open:** (1) the first real game update is the only true test - expect hand work on mid-function hook points
-inside the big inlined functions and on any window whose routine changed (see README "What is verified"); (2) a few
+**Still open:** (1) the update above proved the tool on a real build (it needed hand work on mid-function hook points
+inside the big inlined functions and on windows whose routine was re-compiled); the live behaviour of the mod on
+v0.44.0 is not yet tested; (2) a few
 facts cannot be checked by pattern at all (wire layouts beyond the enums, Deploy payload layout, queue field order);
 (3) the mod still does not find its locations by itself at start-up (the "Later, maybe" below).
 
 **Why.** The mod is built against one exact build of `zombies-arent-real.exe`
-(SHA-256 `E297BC7D...B9A9`, game v0.43.1). Any update that rebuilds the exe moves
+(SHA-256 `EFB71609...E3E3`, game v0.44.0). Any update that rebuilds the exe moves
 the locations the mod depends on; the mod then goes inactive until it is rebuilt.
 Today a rebuild means finding every location again by hand.
 

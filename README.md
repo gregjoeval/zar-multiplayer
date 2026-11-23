@@ -10,17 +10,17 @@ Licence: MIT, see `LICENSE`. It covers this project's own code only and grants n
 
 ## Which game build
 
-The mod is built for exactly one game build: **game v0.43.1**, `zombies-arent-real.exe` with SHA-256
+The mod is built for exactly one game build: **game v0.44.0** (Steam build 26799228), `zombies-arent-real.exe` with SHA-256
 
 ```
-E297BC7DB1174EB67116B2B8387B8640554E1BD46598D8D3178091D9DF19B9A9
+EFB7160961D3CFBEE6B29C78228C9E54F18AE40966B08EDB12BCEE6A5194E3E3
 ```
 
-It checks the game's code at start-up. On any other build it switches itself off for that run (the game then starts as a normal solo game). `retarget\` is a tool for finding the needed locations again after a game update; that has never been tried on a real new game build.
+It checks the game's code at start-up. On any other build, including v0.43.1 (which mod versions up to 21.1 were built for), it switches itself off for that run (the game then starts as a normal solo game). `retarget\` is a tool for finding the needed locations again after a game update; it was used for the update from v0.43.1 to v0.44.0 (see `docs\TODO.md`).
 
 ## Status
 
-Current mod version: 21.1 (development happened in numbered stage folders; this repository starts from the newest one).
+Current mod version: 22.0 (development happened in numbered stage folders; this repository starts from the newest one).
 
 * Direct mode (host listens on one TCP port, guests join by address and password): connecting worked once between two PCs. Battles over a real network are not confirmed.
 * Steam mode (host with a Steam lobby, guests join by accepting a Steam invite, no port forwarding): built and tested on one PC (offline harness with a fake Steam, real Steam for lobby handling, real game windows against a fake Steam hub). It has **never been tested between two real Steam accounts**.
@@ -70,8 +70,8 @@ The result is `dbghelp.dll` and `zar-multiplayer.dll` in `out\build`: the **rele
 
 ```
 dbghelp.dll          ADD0C1114B48340D71A1CB4218120A6B9FC7ECF79ED74DFFD88C2EA870D8AE57   (both builds)
-zar-multiplayer.dll  144BD4E78C2ACF247899E94CB07C1C4FCF3BEC6DFEF4D3EF91BE4AC3F6605127   (release, out\build)
-zar-multiplayer.dll  4EA5F1E8688ECE1009DE70D7B7DEB0BC051A6756351E0319A07A32BDE57AC4E9   (development, out\build-dev)
+zar-multiplayer.dll  AD3BA52D59CF4FD713B508C5B93974AECE8BAA9F8C905A93F83754709FB3EA0C   (release, out\build)
+zar-multiplayer.dll  E5C4182B198C4C01018E488CF1B0E278AE23A4976B4567FFE1D335C927834564   (development, out\build-dev)
 ```
 
 Paths: the scripts look for the tools in the folder named by the environment variable `ZAR_TOOLS` (default `<repo>\tools`) and for a copy of the game folder in `ZAR_GAME_COPY` (default `<repo>\game-copy`). Always use a copy of the game for development, never your Steam install.
@@ -83,7 +83,7 @@ No game, no Steam and no network are used.
 * `src\test\run-unit.ps1`: unit tests of the relay, session, pool, panel and Steam-mode logic, plus the loop-back stub harness. The relay passthrough tests read a captured game session log that is not in this repository (it is game traffic); pass it with `-CaptureLog <path>` or `ZAR_CAPTURE_LOG`. Without it the capture-dependent checks fail (24 failures in `tests_merge.inc` and `tests_bar7.inc`); with it, every check passes.
 * `src\test\build-steamnet-harness.ps1`: the Steam-mode tunnel and session logic over a fake Steam.
 * `src\test\build-ovl-harness.ps1`: renders the panel offscreen.
-* `retarget\run-all-tests.ps1`: the retarget tool's own tests (needs `retarget.exe` built from `retarget.c` and the v0.43.1 game exe).
+* `retarget\run-all-tests.ps1`: the retarget tool's own tests (needs `retarget.exe` built from `retarget.c` and the v0.44.0 game exe).
 
 The live tests (`live-test-direct.ps1`, `live-test-fallbacks.ps1`, `live-test24.ps1`, `live-fake24.ps1`, `smoke-test24.ps1`, `live-test-release.ps1`, `live-test-interop.ps1`) start real game windows from a copy of the game folder and need your own game; they are not part of the offline tests. All of them except `live-test-release.ps1` run against the **development build** (`src\build.ps1 -Dev`, `out\build-dev`), because they drive the mod through its debug pipe. `live-test-release.ps1` runs the **release build** (`out\build`) with settings from `zar.ini` only: one instance with `role = menu` (ready lines, no listener, no debug pipe, development environment variables ignored) and one with `role = off` (inert), plus a string scan of the DLL. `live-test-interop.ps1` joins a 21.0 and a 21.1 instance in direct mode in both directions (needs the 21.0 zip, `-OldZip`; password check, roster of 2, clean leave). `live-test24.ps1` needs the real Steam client running and creates one empty lobby on that account for a moment (no invite, no foreign lobby is joined unless `-WithForeignLobbyJoin`). `live-test-direct.ps1` exercises direct mode end to end (one public port, password check, junk / flood / old-version peers, up to 5 players, start-time roles); add `-LoopbackOnly` to keep every listener on 127.0.0.1 (no Windows Firewall question; the three checks that need a 0.0.0.0 listener are then skipped). `live-test-fallbacks.ps1` is always loop-back only: forced "game version differs" (message box, marker), panel off / failed (`ZAR_OVERLAY=0`, `ZAR_FORCE_OVERLAY_FAIL`), the join / leave notices and roster summary against the real game, `messages = 0`, the wrong-password notice.
 

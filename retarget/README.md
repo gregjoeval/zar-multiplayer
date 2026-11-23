@@ -1,6 +1,6 @@
 # retarget - retargeting the zar-coop mod to a new build of `zombies-arent-real.exe`
 
-The mod (v19.0) is built against ONE exact exe (SHA-256 `E297BC7D...B9A9`, game v0.43.1) and depends on ~150 exact locations in it. When a game update rebuilds the exe, those
+The mod (v22.0) is built against ONE exact exe (SHA-256 `EFB71609...E3E3`, game v0.44.0, Steam build 26799228) and depends on ~150 exact locations in it. When a game update rebuilds the exe, those
 locations move and the mod switches itself off (by design). This tool finds everything again and writes the one header the mod build takes all game specifics from.
 
 Everything here is read-only on the exe. Nothing is installed, nothing is launched, nothing is written outside the folder you give with `--out`.
@@ -11,7 +11,7 @@ Runs on a plain Windows 10/11 machine: `retarget.exe` is a single static exe (bu
 | file | what |
 |---|---|
 | `retarget.exe` (`retarget.c`, `derive.inc`) | the scanner (and the inventory deriver) |
-| `inventory.ini` | the inventory: 150 entries, each with kind, reference RVA, features, source files, analysis note and 1-3 independent locator recipes. **Generated** from `seeds.txt` |
+| `inventory.ini` | the inventory: 151 entries, each with kind, reference RVA, features, source files, analysis note and 1-3 independent locator recipes. **Generated** from `seeds.txt` |
 | `seeds.txt` | the human-written list of "the mod depends on this" (id, kind, reference RVA, options). The only thing you edit to add an entry |
 | `crosscheck.ps1`, `crosscheck-allow.txt` | mechanical check inventory <-> mod sources, both directions |
 | `refactor-apply.ps1` | the one-time, audited transformation of the mod sources to `GA_*` macros (already applied to `..\src`) |
@@ -20,7 +20,7 @@ Runs on a plain Windows 10/11 machine: `retarget.exe` is a single static exe (bu
 | `test\run-mutation-tests.ps1` | mutation tests on copies of the reference exe |
 | `run-all-tests.ps1` | all of the above in one go |
 
-The reference exe is the game's own `zombies-arent-real.exe` v0.43.1 (SHA-256 above); it is NOT part of this repository. The test scripts take it from `%ZAR_GAME_COPY%\zombies-arent-real.exe` (see `src\_paths.ps1`) or from `%ZAR_REFERENCE_EXE%`. Keep an untouched copy: the inventory was derived against it.
+The reference exe is the game's own `zombies-arent-real.exe` v0.44.0 (SHA-256 above); it is NOT part of this repository. The test scripts take it from `%ZAR_REFERENCE_EXE%` or, when that is not set, from `%ZAR_GAME_COPY%\zombies-arent-real.exe` (see `src\_paths.ps1`; the game copy must then be v0.44.0). Keep an untouched copy: the inventory was derived against it. The older reference (v0.43.1, SHA-256 `E297BC7D...B9A9`) is no longer supported by the mod; the first real update, 0.43.1 to 0.44.0, is recorded in `docs\TODO.md`.
 
 ## Retarget procedure after a game update
 
@@ -36,7 +36,7 @@ The reference exe is the game's own `zombies-arent-real.exe` v0.43.1 (SHA-256 ab
    * `AMBIGUOUS (n candidates)` - a recipe matched more than once; the candidates are listed. **Failure** for that entry (the tool never picks one).
    * `NOT-FOUND` - the step of the recipe that failed is named (e.g. `step locfn("link_send") returned 0 candidates`). **Failure.**
    * `DISAGREE` - two recipes found different places. **Failure.**
-   * `CHANGED` - a constant (protocol version 9, struct size/stride, 0xA30 co-op block size) or a footprint differs from the reference.
+   * `CHANGED` - a constant (protocol version (11 in v0.44.0), struct size/stride, co-op block size (0xA50 in v0.44.0)) or a footprint differs from the reference.
    * `SINGLE-RECIPE` - found by one recipe only, the other failed: usable but check it by hand. `REVIEW` - a code window moved and its **bytes changed beyond displacements** (the routine's code is different): re-read the routine before accepting it; a window that differs only in displacement/relative bytes (`disp only`) is accepted automatically.
    * Semantic checks (OK / CHANGED / UNKNOWN): enums read from `.odinti` compared member by member (Msg_Kind 26 members, Side, Link_Kind, Link_State, Coop_Op, Coop_Phase, Coop_Hash_Part, Stock_Item 39, Loadout_Item 19, Deploy_Kind, ...), protocol version constant, queue/batch entry size, co-op block size, the pool-block footprint of the swap routine.
 4. **Resolve the entries that need a human.** For each entry the report names the feature, the mod source files and the analysis note that explains how the location was found (`stage5\analysis\per-seat-state.md` pool/lockstep, `stage6\analysis\planning.md` plan, `stage7\analysis\bar-slot.md` bar, `stage10\analysis\cursors.md` cursors, `stage11\analysis\pings.md` pings, `stage12\analysis\steam-transport.md` Steam, `stage15\analysis\ingame-ui.md`, `stage16\analysis\ingame-messages.md` messages, `stage17\analysis\latency-and-messages.md` status line, `stage18\analysis\runtime-role.md` runtime API, `stage19\analysis\overlay.md` overlay, `stage2\ghidra\protocol.md` protocol). Use `retarget --dump <exe> fn|xref|loc|bytes|eval ...` to explore (see "Debug helpers"). Then either fix the recipe (see "Adding an entry": edit `seeds.txt`, re-derive on the REFERENCE exe) or - if the game changed structurally - update the seed and re-derive. A changed enum / constant / window body means the **mod logic** may need work, not just addresses.
@@ -76,7 +76,7 @@ retarget --dump <exe> stats | fn <rva> | xref <rva> | loc <proc> | findstr <text
 ## Adding an entry (the mod gained a feature that depends on a new location)
 
 1. Add a line to `seeds.txt`: `ID|kind|reference RVA|options|features|source files|note` (see the header of that file for the options, e.g. `loc=<odin proc name>` hint, `of=<id>+delta` for windows, `callee=<func id>` for sites, `size=` for constants, `base=` when the code references the item through a neighbouring address, `modsig=` for a byte string the mod scans for).
-2. Re-derive on the **reference** exe: `retarget --derive seeds.txt ..\reference\zombies-arent-real-0.43.1.exe --out inventory.ini --label 0.43.1`. Every recipe is validated on the reference; warnings (`derive WARN`) name recipes that were dropped; `derive NOTE ... only one recipe` means the entry will be single-recipe.
+2. Re-derive on the **reference** exe: `retarget --derive seeds.txt ..\reference\zombies-arent-real-0.44.0.exe --out inventory.ini --label 0.44.0`. Every recipe is validated on the reference; warnings (`derive WARN`) name recipes that were dropped; `derive NOTE ... only one recipe` means the entry will be single-recipe.
 3. In the mod source use `GA_<ID>` (and `GA_<ID>_LEN`, `GA_<ID>_FNV` for windows, `GA_<ID>_SIG` for `modsig`) instead of a literal. Re-run `retarget` on the reference exe and copy the new `gameaddr.generated.h` into `src\mod\`.
 4. `run-all-tests.ps1` must pass (the cross-check fails if the sources contain an address-like literal that is not in the inventory, or a `GA_` macro is unused). Non-address hex literals go into `crosscheck-allow.txt` with a reason.
 5. For a new enum add `ENUM|pkg.Name` to `seeds.txt`.
@@ -85,10 +85,14 @@ retarget --dump <exe> stats | fn <rva> | xref <rva> | loc <proc> | findstr <text
 The inventory has 151 entries: `G_PENDING_LOBBY` (0x6C8308, the game's pending-join lobby id for `+connect_lobby`) was added for the Steam mode (seeds.txt line, re-derived on the reference exe, `GA_G_PENDING_LOBBY` in the sources).
 The "original sources" cross-check (a stage-21 tree) does not contain it: `crosscheck-allow.txt` has a line `entry:G_PENDING_LOBBY <reason>` for entries added after that tree was written.
 
+### Making the new build the reference (what the port to v0.44.0 did)
+
+The mod supports exactly one build, so after the scan of the new exe has been worked through, the seeds are re-based on it: in `seeds.txt` replace every reference RVA by the new one (the report's tables have them; window geometry such as `of=...;len=...` changes where the code changed), write explicit `r1=..;r2=..` recipes for the entries whose auto-derived recipes are tied to one build (only where each recipe is checked to give exactly the expected RVA on both builds, e.g. with `--dump <exe> eval`; window entries cannot take explicit recipes), then `retarget --derive seeds.txt <new exe> --out inventory.ini --label <version>` (expect no warning), scan the new exe (expect every entry FOUND-SAME), copy `gameaddr.generated.h` to `src\mod\`, and run `retarget\make-gameaddr-check.ps1 -Refreeze` so the pinned values follow. The label (`--label`) is the game version; `derive.inc` writes the game version into the inventory header, so change it there too.
+
 ## What is verified / not verified
 
-* Self-test on the reference exe: 150/150 FOUND-SAME, 121 multi-recipe entries all agree, all semantic checks OK (`run-all-tests.ps1`).
-* The mod built from the refactored sources is **byte-identical** to the stage-21 shipped `zar-coop.dll` / `dbghelp.dll` (deterministic build), so the centralisation provably changed no behaviour.
-* **Behaviour on a genuinely recompiled game build is unproven** until the next real update. Expected weak spots: mid-function hook points and call-return sites inside the huge inlined functions (the cursor/ping blocks, the sim tick 0x3D0EC0), recipes anchored on one string literal, and any window whose routine the developer touched (REVIEW).
+* Self-test on the reference exe (v0.44.0): 151/151 FOUND-SAME, 122 multi-recipe entries all agree, all semantic checks OK (`run-all-tests.ps1`). The same inventory scanned against the previous build (v0.43.1) gives 7 SAME, 138 MOVED, 3 AMBIGUOUS, 1 DISAGREE, 2 CHANGED constants: window recipes are per build, the others mostly follow.
+* Stage 22: the mod built from the refactored sources was **byte-identical** to the stage-21 shipped `zar-coop.dll` / `dbghelp.dll` (deterministic build), so the centralisation provably changed no behaviour (that was for game v0.43.1; mod 22.0 is built for v0.44.0 only).
+* **Behaviour on a genuinely recompiled game build:** the first real update (v0.43.1 -> v0.44.0) is recorded in `docs\TODO.md`. The weak spots expected here were the ones that needed hand work: mid-function hook points and call-return sites inside the huge inlined functions (the cursor/ping blocks, the sim tick), recipes anchored on one string literal, and windows whose routine was re-compiled (REVIEW). Whether the mod works on the live game is a separate test (not part of this tool).
 * Cannot be checked by this tool (listed in every report): field layouts of the per-side state blocks beyond the swap routine's footprint, the Deploy payload layout, the wire layout of the messages beyond the enum + Hello version compare, Plan/Start text formats, the field order of the 32-byte queue entry (only its size), the sender side of the protocol version, Odin calling-convention/ABI details, runtime behaviour of sokol / D3D11 / Steam.
 
