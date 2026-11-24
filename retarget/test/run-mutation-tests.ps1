@@ -59,6 +59,29 @@ $w = 'WIN_COOP_SAY'; $wl = [Convert]::ToInt64($ents[$w].rva.Substring(2), 16); $
 $p = Mutate 'window' { param($b) $b[(Off $site5)] = $b[(Off $site5)] -bxor 0x40 }; $s = Scan $p 'window'; $d = DiffResults $base $s; $exp5 = @(Covering $site5)
 Report 'window' "flip one byte at 0x$('{0:X}' -f $site5) inside the $w window" $exp5 $d | % { $_ }
 Check ($d -contains $w) 'M5: the window entry must change'; $wr = ($s.rows[$w] -split '\|'); Check ($wr[8] -eq 'hash-CHANGED' -and $wr[7] -eq '1') "M5: window must report hash-CHANGED + review, got $($wr[8]) review=$($wr[7])"; foreach ($x in $d) { Check ($exp5 -contains $x) "M5: unexpected collateral change in $x" }
+# ---- M6: enum member comparison. The reference side is edited in a copy of the inventory (the exe stays the unmutated reference), so each case is "inventory enum -> what the exe has"; the report text must name exactly the difference
+$invLines = [IO.File]::ReadAllLines($inv); $enumRef = @{}; for ($i = 0; $i -lt $invLines.Count - 1; $i++) { if ($invLines[$i] -match '^\[ENUM (.+)\]$') { $enumRef[$Matches[1]] = $invLines[$i + 1].Substring(8) } }
+function EnumCase([string]$enum, [string]$members, [string]$name) {
+    $ii = Join-Path $Out "inv-$name.ini"; $o = Join-Path $Out "scan-$name"; $ol = New-Object System.Collections.Generic.List[string]; $hit = $false
+    for ($i = 0; $i -lt $invLines.Count; $i++) { if ($invLines[$i] -eq "[ENUM $enum]") { $ol.Add($invLines[$i]); $ol.Add("members=$members"); $i++; $hit = $true } else { $ol.Add($invLines[$i]) } }
+    if (-not $hit) { throw "enum $enum not in the inventory" }; [IO.File]::WriteAllLines($ii, $ol, (New-Object Text.UTF8Encoding($false))); & $tool $Exe --inventory $ii --out $o --quiet | Out-Null
+    $m = [regex]::Match([IO.File]::ReadAllText((Join-Path $o 'report.txt')), "(?m)^\s*enum $([regex]::Escape($enum))\s+(\S+)(?: : (.*?))?\r?$"); if (-not $m.Success) { throw "no report line for $enum" }
+    [pscustomobject]@{ status = $m.Groups[1].Value; detail = $m.Groups[2].Value } }
+function EnumCheck([string]$name, [string]$enum, [string]$members, [string]$status, [string]$detail) { $r = EnumCase $enum $members $name; Check ($r.status -eq $status -and $r.detail -eq $detail) "M6 $name : expected $status '$detail', got $($r.status) '$($r.detail)'"; $script:report.Add("mutation enum-$name : $enum -> $($r.status) '$($r.detail)'") }
+$dk = @($enumRef['main.Deploy_Kind'] -split ','); $si = @($enumRef['main.Stock_Item'] -split ','); Check ($dk.Count -ge 5) 'M6: Deploy_Kind must have its 5 members in the inventory'; Check ($si.Count -ge 39) 'M6: Stock_Item must have its 39 members in the inventory'
+$last = $dk[-1]; $lastName = $last.Split('=')[0]; $lastVal = [int]$last.Split('=')[1]
+EnumCheck 'unchanged' 'main.Deploy_Kind' $enumRef['main.Deploy_Kind'] 'OK' ''
+EnumCheck 'appended' 'main.Deploy_Kind' (($dk[0..($dk.Count - 2)]) -join ',') 'CHANGED' "added $last"
+EnumCheck 'inserted' 'main.Deploy_Kind' ((@($dk[0..1]) + @($dk[3..4] | % { $p = $_.Split('='); "$($p[0])=$([int]$p[1] - 1)" })) -join ',') 'CHANGED' "value changed $($dk[3].Split('=')[0]): 2 -> 3; value changed $lastName`: $($lastVal - 1) -> $lastVal; added $($dk[2])"
+EnumCheck 'removed' 'main.Deploy_Kind' ($enumRef['main.Deploy_Kind'] + ',Extra=9') 'CHANGED' 'removed Extra=9'
+EnumCheck 'renamed' 'main.Deploy_Kind' ($enumRef['main.Deploy_Kind'].Replace($dk[2].Split('=')[0] + '=', 'Tank=')) 'CHANGED' "renamed Tank -> $($dk[2].Split('=')[0]) (=2)"
+EnumCheck 'valuechanged' 'main.Deploy_Kind' ($enumRef['main.Deploy_Kind'].Replace($dk[3], $dk[3].Split('=')[0] + '=7')) 'CHANGED' "value changed $($dk[3].Split('=')[0]): 7 -> 3"
+EnumCheck 'stock-unchanged' 'main.Stock_Item' $enumRef['main.Stock_Item'] 'OK' ''
+EnumCheck 'stock-appended' 'main.Stock_Item' (($si[0..($si.Count - 2)]) -join ',') 'CHANGED' "added $($si[-1])"
+EnumCheck 'stock-first-added' 'main.Stock_Item' (($si[1..($si.Count - 1)]) -join ',') 'CHANGED' "added $($si[0])"
+EnumCheck 'stock-removed' 'main.Stock_Item' ($enumRef['main.Stock_Item'] + ',Extra=39') 'CHANGED' 'removed Extra=39'
+EnumCheck 'stock-renamed' 'main.Stock_Item' ($enumRef['main.Stock_Item'].Replace($si[20].Split('=')[0] + '=', 'Renamed_Member=')) 'CHANGED' "renamed Renamed_Member -> $($si[20].Split('=')[0]) (=$($si[20].Split('=')[1]))"
+EnumCheck 'stock-order' 'main.Stock_Item' ((@($si[1]) + @($si[0]) + @($si[2..($si.Count - 1)])) -join ',') 'CHANGED' 'same members, different order'
 $lines = New-Object System.Collections.Generic.List[string]; $lines.Add("mutation tests: $checks checks, $fails failure(s)"); $report | % { $lines.Add($_) }; [IO.File]::WriteAllLines((Join-Path $Out '..\mutation-report.txt'), $lines)
 $lines | % { $_ }
 if (-not $Keep) { Get-ChildItem $Out -Filter 'm-*.exe' | Remove-Item -Force }
