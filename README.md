@@ -25,7 +25,7 @@ Current mod version: 22.0 (development happened in numbered stage folders; this 
 * Direct mode (host listens on one TCP port, guests join by address and password): connecting worked once between two PCs. Battles over a real network are not confirmed.
 * Steam mode (host with a Steam lobby, guests join by accepting a Steam invite, no port forwarding): built and tested on one PC (offline harness with a fake Steam, real Steam for lobby handling, real game windows against a fake Steam hub). It has **never been tested between two real Steam accounts**.
 * The Steam test script and the ranked list of untested assumptions are in `docs\steam-mode.md`.
-* Version 22.0 targets game v0.44.0 and has **not been run in that game yet**; the results above are from version 21 on game v0.43.1. The remaining port work is listed at the top of `docs\TODO.md`.
+* Version 22.0 targets game v0.44.0. On one PC it starts, hosts, joins and leaves in that game, in direct mode and over a simulated Steam, and it creates a real Steam lobby (the live test scripts pass). **No battle has been played on it**, so nothing that happens inside a battle is confirmed for v0.44.0. The two results above are from version 21 on game v0.43.1. The remaining port work is listed at the top of `docs\TODO.md`.
 * Windows only. The game also runs on macOS since v0.44.0, but the mod does not, and a mod session cannot be joined from a Mac. Mac is not supported at present; ways to support it are still being looked into.
 * Expect bugs. Open items are in `docs\TODO.md`.
 

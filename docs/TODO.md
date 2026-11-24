@@ -2,7 +2,8 @@
 
 ## Port to game v0.44.0: remaining work
 
-Step 1 (addresses, mod version 22.0) is done. The mod has not been run in game v0.44.0 yet. The items below come from the game's v0.44.0 changelog ("Update #2") and from a static comparison of the two game builds; none has been seen running.
+Done: the addresses and mod version 22.0, and the ping ring colour registers. The live test scripts pass in game v0.44.0 on one PC (start-up, hosting, joining, leaving, notices, a real Steam lobby), but no script can start a battle and none has been played, so
+the ping ring fix and everything else inside a battle are unconfirmed. The unit tests still replay a traffic capture from game v0.43.1; a new one needs a battle. The items below come from the game's v0.44.0 changelog ("Update #2") and from a static comparison of the two game builds; none has been seen running.
 
 Must support:
 
