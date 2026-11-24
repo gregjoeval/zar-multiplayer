@@ -6,6 +6,15 @@ Done:
 * Addresses and mod version 22.0.
 * The ping ring colour registers.
 * The live test scripts pass in game v0.44.0 on one PC: start-up, hosting, joining, leaving, notices, a real Steam lobby.
+* **Guests can no longer delete each other's placements.**
+  * The bug: every guest shares the game's one guest seat, so each guest's game believed it owned every guest's placements. With three players, guest 2's Refund All removed guest 1's garrison and paid guest 2 the refund.
+  * The fix (`own3.h`, used in `relay.h`, host side only): the relay remembers which guest sent each `+ p` line, rewrites every host Plan per guest (its own guest-seat lines stay `g`, other guests' become `p`), and drops a guest's removals of lines it does not own (logged as `PLAN3 OWN WARN`).
+  * Seen on screen on 2026-11-24 with three players: guest 2's Refund All left guest 1's garrison and money alone, before a battle and after Retry; the battle's state checks all matched.
+  * Choices to review:
+    * The Start text still goes to every machine unchanged, so the per-guest view applies in planning only.
+    * A `g` line the mod has never seen (Continue, a new level) counts as guest 1's.
+    * The placements of a guest who leaves belong to nobody while other extra guests remain; no guest can remove them.
+  * Not enforced: a modified client placing a gate on another guest's zone (the host game only knows "a guest's").
 
 Battles: no script can start one, so two were played by hand on one PC on 2026-11-23 (Boston level 1, one turret, no abilities, lost within a minute).
 * Two players: 49 host/guest state checks and 48 extra-pool checks matched, none mismatched.
@@ -16,6 +25,8 @@ Battles: no script can start one, so two were played by hand on one PC on 2026-1
 Open:
 * The unit tests still replay a traffic capture from game v0.43.1. The host log of the two-player battle is not accepted as a capture (24 failures, the same as with no capture).
 * A test-only command that starts a battle would make the battle checks repeatable.
+* An extra guest's money is overwritten with guest 1's at battle start: the game sends "the guest's" money in the Start text and every guest adopts it. Seen on screen (guest 2 went from $1,556 to guest 1's $1,505). Older than v0.44.0; belongs with the money work.
+* After Retry, an extra guest with nothing placed is shown the game's "holds more than their share" notice about another guest's placements, which its game now counts as the host's.
 
 The items below come from the game's v0.44.0 changelog ("Update #2") and a static comparison of the two game builds. None has been seen running.
 

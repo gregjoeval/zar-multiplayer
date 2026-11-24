@@ -33,7 +33,7 @@ Read before you host or join.
 
 * **Direct mode is unencrypted**, password included. The password keeps strangers out; it does not protect against anyone who can watch the network. Don't reuse a real password.
 * **Use the generated password.** A short hand-picked one can be guessed by anyone who can reach your port.
-* **Every guest is trusted like the game's own co-op partner.** Their commands reach the game unchanged. Only play with people you trust.
+* **Every guest is trusted like the game's own co-op partner.** Their commands reach the game unchanged. Only play with people you trust. One thing is checked: a guest's planning edit cannot remove another player's placements.
 * **Steam mode's default friends-only lobby lets any Steam friend of the host join without an invite.** Set `steam_lobby = invite` in `zar.ini` to restrict it.
 * **A broken Steam connection ends the session** for that player; they need a new invite.
 * **The password is stored in plain text** in `mods\zar-multiplayer\zar.ini`. When asking for help, send only the `logs` folder, never `zar.ini`.
@@ -70,8 +70,8 @@ This produces the **release build** (`dbghelp.dll` and `zar-multiplayer.dll` in 
 
 ```
 dbghelp.dll          ADD0C1114B48340D71A1CB4218120A6B9FC7ECF79ED74DFFD88C2EA870D8AE57   (both builds)
-zar-multiplayer.dll  DEFCE63E3216C5B216D4C8F5CCF963CAEF6CE3495EF056E1ED645ACB15C19C9B   (release)
-zar-multiplayer.dll  AF876E75708DB48450D703760ADE6002B766CF8F495FC92C7D23EFD21D76009F   (development)
+zar-multiplayer.dll  E0A6A249F4BAF726DAA64A62EA3F6AB5358E4989D1BC11F4401C87EDF5A5805E   (release)
+zar-multiplayer.dll  42214084E2DA7197B373B32856F21A6D5430CA424BA4F2EAFF5304EF745ECD94   (development)
 ```
 
 Scripts find the tools via `ZAR_TOOLS` (default `<repo>\tools`) and a game copy via `ZAR_GAME_COPY` (default `<repo>\game-copy`). Develop against a copy, never your Steam install.

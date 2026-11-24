@@ -22,7 +22,7 @@ static NW *nw_new(int N, int plan3, int pred, int engaged) {
     for (int g = 0; g <= NG_MAX; g++) w->out[g].len = 0;
     return w;
 }
-static void nw_free(NW *w) { for (int g = 0; g <= NG_MAX; g++) rb_free(&w->out[g]); rb_free(&w->R.c_hello); rb_free(&w->R.c_where); rb_free(&w->R.c_rules); rb_free(&w->R.c_plan); free(w); }
+static void nw_free(NW *w) { for (int g = 0; g <= NG_MAX; g++) rb_free(&w->out[g]); rb_free(&w->R.c_hello); rb_free(&w->R.c_where); rb_free(&w->R.c_rules); rb_free(&w->R.c_plan); ow_free(&w->R.own); free(w); }
 
 // ---------------------------------------------------------------- (a) merge / seal gating / ordering model for N guests
 typedef struct { int party; uint32_t seq, id; int64_t tick; } NCmd;
