@@ -1,5 +1,32 @@
 # zar-multiplayer to-do
 
+## Port to game v0.44.0: remaining work
+
+Step 1 (addresses, mod version 22.0) is done. The mod has not been run in game v0.44.0 yet. The items below come from the game's v0.44.0 changelog ("Update #2") and from a static comparison of the two game builds; none has been seen running.
+
+Must support:
+
+* **Co-op money sharing.** The game's Refund All now evens out the money when one of the two co-op players holds more than half, and a notice at stage start says when one player holds more. On the wire this is the new `gift` / `gtook` lines in the
+  planning text and `gmoney` in the host's plan. The game knows two players; the mod keeps extra guests' money to itself (`relay.h`, `plan3.h`). To do: decide what "even out" means with three or more players; strip `gift` / `gtook` / `gmoney` from an extra
+  guest's Plan_Edit so they cannot be taken for guest 1's; drop the "host Plan never carries gmoney" warning; find out what an extra guest's game does with the host's lines (needs a live test).
+* **The reworked Gunship (deploy kind AC130).** It circles a spot, leaves after a minute and returns 30 seconds later, and can be clicked for status and kills. The battle executor gained a per-kind end-time call just before the point where the mod swaps
+  each player's ability pool. To do: establish where that timing state lives; if it is outside the blocks the swap covers, two players' Gunships would share it.
+
+To check in a live session:
+
+* **Ownership view (Shift+V)** colours buildings by owning player. Every guest shares the game's single guest seat, so all guests show as one colour. Per-player colours would be a new feature.
+* **Continuing a co-op save** now returns the guest's own placements and money. What happens to an extra guest's placements on Continue is unknown.
+* **Battle start with a balance in debt.** The game cannot see extra guests' money, so an extra guest in debt is not caught (see the loadout cost item below).
+* **Charges and costs changed** (cruise missile charges, tank reload, Call to Arms cost, the 15-second lockouts). Confirm that extra guests' pools are built by the game's own routine and that the mod holds no charge count of its own.
+* **Fonts up to 200%, wrapped message boxes, two new languages.** The mod's notices and roster line go through the game's text system; check that the roster line still fits at the largest font.
+* **The game keeps crash logs for the next launch.** Several live tests read the game's own co-op log; the scripts may need adjusting.
+
+Known limits:
+
+* **Mac.** The game now runs on macOS; the mod is Windows-only, and a mod session cannot be joined without the mod. As of 2026-11-23 Mac is not supported (stated in the README), and ways to support it are still being looked into. The cheap route to try first is the Windows game and mod
+  under a Windows compatibility layer on the Mac, with the layer told to load the game folder's `dbghelp.dll`; a native macOS mod would be a second project (loading, hooking, every game address and the panel are Windows-specific).
+* **Custom maps.** A map request (Map_Want) from an extra guest appears to be dropped by the relay, so an extra guest who lacks the host's custom map probably cannot fetch it. Not tested; not new in v0.44.0.
+
 ## Packaging
 
 - The player zip does not contain the project's `LICENSE` file yet (MIT, added after 21.1 was released). Have `package\make-package.ps1` copy it into `mods\zar-multiplayer\` from the next version on.
