@@ -394,11 +394,17 @@ static void dump_enums(void) {
 }
 static EnumFound *find_enum(const char *name) { for (int i = 0; i < NEF; i++) if (!strcmp(EF[i].name, name)) return &EF[i]; return NULL; }
 static void enum_diff(const char *ref, const char *now, char *out, size_t cap) {   // human description of the member differences
-    char a[2400], b[2400]; setstr(a, sizeof a, ref); setstr(b, sizeof b, now); size_t k = 0; out[0] = 0;
-    for (int pass = 0; pass < 2; pass++) { char *src = pass ? b : a, *oth = pass ? a : b; char *sv = NULL; for (char *t = strtok_s(src, ",", &sv); t; t = strtok_s(NULL, ",", &sv)) { char key[100]; setstr(key, sizeof key, t); char *eq = strchr(key, '='); if (eq) *eq = 0; char probe[110]; snprintf(probe, sizeof probe, "%s=", key);
-            char *hit = strstr(oth, probe); int found = hit && (hit == oth || hit[-1] == ',');
-            if (!found && k < cap - 60) k += snprintf(out + k, cap - k, "%s%s %s", k ? "; " : "", pass ? "added" : "missing", t); } }
-    if (!k) snprintf(out, cap, "order or values differ"); }
+    static char an[512][64], bn[512][64]; static long long av[512], bv[512]; static char am[512], bm[512]; int na = 0, nb = 0, trunc = 0; size_t k = 0; out[0] = 0; memset(am, 0, sizeof am); memset(bm, 0, sizeof bm);
+#define ED_ADD(fmt, ...) do { if (k + 100 < cap) k += (size_t)snprintf(out + k, cap - k, "%s" fmt, k ? "; " : "", __VA_ARGS__); else trunc = 1; } while (0)
+    for (int pass = 0; pass < 2; pass++) { const char *p = pass ? now : ref; char (*nm)[64] = pass ? bn : an; long long *vv = pass ? bv : av; int *cnt = pass ? &nb : &na;   // parse "Name=value,..." without modifying the strings
+        while (*p && *cnt < 512) { const char *e = strchr(p, ','); size_t n = e ? (size_t)(e - p) : strlen(p); char t[100]; snprintf(t, sizeof t, "%.*s", (int)n, p); char *eq = strchr(t, '='); long long v = 0; if (eq) { *eq = 0; v = strtoll(eq + 1, NULL, 10); } setstr(nm[*cnt], 64, t); vv[*cnt] = v; (*cnt)++; p += n; if (*p == ',') p++; } }
+    for (int i = 0; i < na; i++) for (int j = 0; j < nb; j++) if (!bm[j] && !strcmp(an[i], bn[j])) { am[i] = bm[j] = 1; if (av[i] != bv[j]) ED_ADD("value changed %s: %lld -> %lld", an[i], av[i], bv[j]); break; }   // same name
+    for (int i = 0; i < na; i++) if (!am[i]) for (int j = 0; j < nb; j++) if (!bm[j] && av[i] == bv[j]) { am[i] = bm[j] = 1; ED_ADD("renamed %s -> %s (=%lld)", an[i], bn[j], av[i]); break; }   // same value, other name
+    for (int i = 0; i < na; i++) if (!am[i]) ED_ADD("removed %s=%lld", an[i], av[i]);
+    for (int j = 0; j < nb; j++) if (!bm[j]) ED_ADD("added %s=%lld", bn[j], bv[j]);
+    if (trunc) snprintf(out + k, cap - k, "; ..."); else if (!k) snprintf(out, cap, "same members, different order");
+#undef ED_ADD
+}
 
 // ============================================================================ report + header
 static const char *kind_label(const char *k) { return k; }

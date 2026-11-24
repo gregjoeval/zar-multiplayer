@@ -10,20 +10,23 @@ Licence: MIT (`LICENSE`), covering this project's code only and granting no righ
 
 ## Game build
 
-Built for exactly one build: **v0.43.1**, `zombies-arent-real.exe`, SHA-256
+Built for exactly one build: **v0.44.0** (Steam build 26799228), `zombies-arent-real.exe`, SHA-256
 
 ```
-E297BC7DB1174EB67116B2B8387B8640554E1BD46598D8D3178091D9DF19B9A9
+EFB7160961D3CFBEE6B29C78228C9E54F18AE40966B08EDB12BCEE6A5194E3E3
 ```
 
-On any other build the mod switches itself off at start-up and the game runs as a normal solo game. `retarget\` finds the needed locations again after a game update; it has not yet been tried on a real new build.
+On any other build, including v0.43.1 (which mod versions up to 21.1 were built for), the mod switches itself off at start-up and the game runs as a normal solo game. `retarget\` finds the needed locations again after a game update; it was used for the update from v0.43.1 to v0.44.0.
 
 ## Status
 
-Mod version 21.1. Expect bugs; open items are in `docs\TODO.md`.
+Mod version 22.0. Expect bugs; open items and the remaining port work are in `docs\TODO.md`.
 
-* **Direct mode** (host listens on one TCP port; guests join by address and password): connected once between two PCs. Battles over a real network are unconfirmed.
+* **Direct mode** (host listens on one TCP port; guests join by address and password): connected once between two PCs, with version 21 on game v0.43.1. Battles over a real network are unconfirmed.
 * **Steam mode** (host opens a Steam lobby; guests accept a Steam invite; no port forwarding): tested on one PC only, **never between two real Steam accounts**. Test script and untested assumptions: `docs\steam-mode.md`.
+* **Game v0.44.0**: on one PC, version 22.0 starts, hosts, joins and leaves, and the live test scripts pass. Two short battles were played by hand, with two and with three players: the game's state checks matched throughout, and each player's cursor and ping showed in its own colour on every screen. **No abilities were used and both battles were lost within a minute**, so per-player ability pools in use, money sharing and longer play are unconfirmed.
+* **Money sharing**: with three or more players the game's money sharing (Refund All evening out the money) is switched off; with two players it works as in the game.
+* **Windows only.** The game also runs on macOS since v0.44.0; the mod does not, and a mod session cannot be joined from a Mac. Ways to support Mac are still being looked into.
 
 ## Security and trust
 
@@ -31,7 +34,7 @@ Read before you host or join.
 
 * **Direct mode is unencrypted**, password included. The password keeps strangers out; it does not protect against anyone who can watch the network. Don't reuse a real password.
 * **Use the generated password.** A short hand-picked one can be guessed by anyone who can reach your port.
-* **Every guest is trusted like the game's own co-op partner.** Their commands reach the game unchanged. Only play with people you trust.
+* **Every guest is trusted like the game's own co-op partner.** Their commands reach the game unchanged. Only play with people you trust. One thing is checked: a guest's planning edit cannot remove another player's placements.
 * **Steam mode's default friends-only lobby lets any Steam friend of the host join without an invite.** Set `steam_lobby = invite` in `zar.ini` to restrict it.
 * **A broken Steam connection ends the session** for that player; they need a new invite.
 * **The password is stored in plain text** in `mods\zar-multiplayer\zar.ini`. When asking for help, send only the `logs` folder, never `zar.ini`.
@@ -68,8 +71,8 @@ This produces the **release build** (`dbghelp.dll` and `zar-multiplayer.dll` in 
 
 ```
 dbghelp.dll          ADD0C1114B48340D71A1CB4218120A6B9FC7ECF79ED74DFFD88C2EA870D8AE57   (both builds)
-zar-multiplayer.dll  144BD4E78C2ACF247899E94CB07C1C4FCF3BEC6DFEF4D3EF91BE4AC3F6605127   (release)
-zar-multiplayer.dll  4EA5F1E8688ECE1009DE70D7B7DEB0BC051A6756351E0319A07A32BDE57AC4E9   (development)
+zar-multiplayer.dll  9C119AC841E1B5A11325F0FC99D204CE3D991C310A8ECD23E0E8CD7460394C22   (release)
+zar-multiplayer.dll  166BEA6D4B5B978FA4F5F699334E9CFCCAF403E8FEF389A70A31DF8A5C91C530   (development)
 ```
 
 Scripts find the tools via `ZAR_TOOLS` (default `<repo>\tools`) and a game copy via `ZAR_GAME_COPY` (default `<repo>\game-copy`). Develop against a copy, never your Steam install.
@@ -81,7 +84,7 @@ Scripts find the tools via `ZAR_TOOLS` (default `<repo>\tools`) and a game copy 
 * `src\test\run-unit.ps1`: unit tests (relay, session, pool, panel, Steam mode) and the loop-back stub harness. The relay passthrough tests need a captured game session log that is not in the repo; pass it with `-CaptureLog <path>` or `ZAR_CAPTURE_LOG`. Without it, 24 checks in `tests_merge.inc` and `tests_bar7.inc` fail.
 * `src\test\build-steamnet-harness.ps1`: Steam-mode tunnel and session over a fake Steam.
 * `src\test\build-ovl-harness.ps1`: renders the panel offscreen.
-* `retarget\run-all-tests.ps1`: retarget tests (needs `retarget.exe` and the v0.43.1 exe).
+* `retarget\run-all-tests.ps1`: retarget tests (needs `retarget.exe` and the v0.44.0 exe).
 
 **Live**: these start real game windows from a game copy. All use the development build except `live-test-release.ps1`.
 

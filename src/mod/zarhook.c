@@ -1,4 +1,4 @@
-// zar-multiplayer.dll (mod 21.1) - the multiplayer mod for zombies-arent-real: host + up to 7 guests. It is loaded by the tiny loader dbghelp.dll next to the game's exe
+// zar-multiplayer.dll (mod 22.0) - the multiplayer mod for zombies-arent-real: host + up to 7 guests. It is loaded by the tiny loader dbghelp.dll next to the game's exe
 // (loader\loader.c) and lives in <game>\mods\zar-multiplayer\ together with its zar.ini and its logs.
 // role (zar.ini / ZAR_ROLE):
 //   off     (default when zar.ini is missing; the shipped zar.ini says menu) = does NOTHING: no hooks, no sockets, no threads, one short line in logs\zar-multiplayer-off.txt; the game behaves as unmodified
@@ -20,6 +20,7 @@
 #include "MinHook.h"
 #include "modcore.h"
 #include "relay.h"
+#include "sharesw.h"
 #include "session.h"
 #include "ctlq.h"                    // mod 21.1: per-connection send queue of the control channel (never sleeps under the relay lock; pure, unit-tested)
 #include "portmux.h"                // stage 21: the one public port: preamble, table of unauthenticated connections, dispatch (pure, unit-tested)
@@ -36,7 +37,7 @@
 
 #define DUMP_CAP 256
 #define LINK_SEND_RVA GA_FN_LINK_SEND
-#define MOD_VERSION "21.1"
+#define MOD_VERSION "22.0"
 #define NOINLINE __attribute__((noinline))   // SEH note (stage 14): with this toolchain a __try only catches faults raised inside CALLED functions, so a guard around direct memory access calls a NOINLINE body (analysis\seh-guards.md)
 // from stage1\functions.csv (link_send). "??" = wildcard.
 static const char *LINK_SEND_SIG = GA_FN_LINK_SEND_SIG;
@@ -1875,6 +1876,23 @@ static void leaderboard_hook_install(void) {
 #define SL_INSTALLED_AT_START 1
 static int g_sl_state; static char g_sl_why[300];    // stage 23: Steam logging inside role = menu: 0 = not requested / not running, 1 = installed (19 slots patched), 2 = refused (nothing patched; g_sl_why says why). Written once in DllMain, read later.
 #include "steamnet_win.h"           // stage 24: the Steam mode (verification of the Steam functions, the SnSteam table, the socket worker)
+// ---- money sharing switched off with three or more players (plan3.h): the HOST game's record of "the guest's money" (sharesw.h has the reasoning, the verification and the one write) ----
+// Main-thread hook (runtime.h mt_pump, once per frame); host role only; clears the game's "guest's money is known" byte while the relay says an extra guest is joined. Faults inside shsw_step are caught here (it is NOINLINE).
+static ShSw g_shsw;
+static NOINLINE int share_step(int on, char *why, size_t wn) {
+    ShCell c = { g_base, GA_WIN_SHARE_GUEST_REC, GA_WIN_SHARE_GUEST_REC_LEN, GA_G_SHARE_GUEST_VALID, 0x1B, GA_WIN_SHARE_GUEST_REC_FNV, fnv64 };
+    return shsw_step(&g_shsw, &c, on, why, wn);
+}
+static void share_pump(void) {
+    if (g_role != ROLE_HOST) return;
+    int on = *(volatile int *)&g_R.sh_on; if (!on && g_shsw.state != 1) return;      // nothing is read or written while the switch is off (and the first check waits for the first extra guest)
+    char why[300]; why[0] = 0; int r, was = g_shsw.state;
+    __try { r = share_step(on, why, sizeof why); } __except (1) { g_shsw.state = 2; r = -3; }
+    if (was == 0 && g_shsw.state == 1) logf_("SHARE: code window of the guest-money store (rva 0x%x, %u bytes) verified: the game's valid flag (rva 0x%x) is cleared once per frame while an extra guest is joined", (unsigned)GA_WIN_SHARE_GUEST_REC, (unsigned)GA_WIN_SHARE_GUEST_REC_LEN, (unsigned)GA_G_SHARE_GUEST_VALID);
+    if (r == -1) logf_("SHARE: the host game's record of the guest's money is NOT cleared (%s). The share lines are still removed from every text, but a record set before the third player joined stays: do not use money sharing in this session", why);
+    else if (r == -3) logf_("SHARE EXCEPTION in the main-thread hook: the host game's record is left alone from now on");
+    else if (r == 1 && (g_shsw.clears <= 3 || (g_shsw.clears % 200) == 0)) logf_("SHARE: the host game's record of the guest's money was valid with an extra guest joined: cleared (%llu so far; code window verified)", (unsigned long long)g_shsw.clears);
+}
 #include "runtime.h"               // stage 18: role menu - run-time host / join / leave engine, the API (zarapi.h), settings persistence, the debug test-control pipe
 #include "ovlhook.h"               // stage 19: role menu - the in-game panel (event hook, swap chain Present patch, D3D11 drawing, clipboard)
 // ---- start-up: part 1 runs inside DllMain (loader lock: kernel32 only, nothing that waits), part 2 on a thread ----

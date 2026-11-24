@@ -14,7 +14,7 @@
 #include "gameaddr.h"
 #define RVA_HOST_START GA_FN_COOP_HOST_START     // coop host start: void (i64 port, Ctx*)       - calls coop_leave, binds 0.0.0.0:port, listens, phase 1 (Waiting) / side 0 (Host)
 #define RVA_JOIN_TCP GA_FN_COOP_JOIN       // coop join:       void (string* "host:port", Ctx*) - calls coop_leave, side 1 (Guest), BLOCKING dial, phase 2 (Connected), queues the Hello
-#define RVA_LEAVE GA_FN_COOP_LEAVE          // coop leave:      void (Ctx*)                      - returns at once when phase == 0; else Bye, closes the link, zeroes the 0xA30-byte co-op block at 0x6C7BA8
+#define RVA_LEAVE GA_FN_COOP_LEAVE          // coop leave:      void (Ctx*)                      - returns at once when phase == 0; else Bye, closes the link, zeroes the 0xA50-byte co-op block at 0x6F1C98
 #define G_PHASE_RVA GA_G_COOP_PHASE        // byte: 0 none, 1 waiting (host), 2 connected
 #define G_SIDE_RVA GA_G_COOP_SIDE         // byte: 0 host, 1 guest
 #define G_LINKST_RVA GA_G_LINK_STATE       // byte: 1 waiting, 2 up, 3 down
@@ -125,7 +125,7 @@ static NOINLINE void sn_pump_main_body(void) {
     uint64_t rl; if (sn_take_restore(&g_sn, &rl) && game_pending_lobby() == 0) { game_set_pending_lobby(rl); logf_("STEAMNET: the launch-argument lobby is not a mod lobby: handed back to the game unchanged"); }
 }
 static void sn_pump_main(void) { __try { sn_pump_main_body(); } __except (1) { static int once; if (!once++) logf_("STEAMNET EXCEPTION in the main-thread tick: skipped this frame"); } }
-static void mt_pump(void *ctx) { mt_pump_body(ctx); sn_pump_main(); ovl_pump(); }
+static void mt_pump(void *ctx) { mt_pump_body(ctx); share_pump(); sn_pump_main(); ovl_pump(); }
 // controller side: post one action and wait for the main thread (<= MT_WAIT_MS). cancel_ok: a pending (not yet started) action may be retracted when the session is being cancelled.
 // Returns 1 = ran (g_mta.ok tells the result), 0 = the main thread did not get to it (retracted), -1 = cancelled before it ran.
 static int rt_leaving(void);

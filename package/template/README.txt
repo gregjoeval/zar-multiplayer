@@ -19,7 +19,7 @@ safe before you try it.
 INSTALL  (once, everybody)
 1. In Steam: right-click the game > Manage > Browse local files. That opens the game
    folder (the one with zombies-arent-real.exe). Keep it open.
-2. Open zar-multiplayer-v21.1.zip and drag EVERYTHING inside it (the file dbghelp.dll, the
+2. Open zar-multiplayer-v22.0.zip and drag EVERYTHING inside it (the file dbghelp.dll, the
    folder "mods" and the text file) into that game folder.
    If Windows asks whether to REPLACE a file named dbghelp.dll, choose Cancel / "Don't
    replace": it means another mod or tool is already installed there. (If it is an
@@ -28,13 +28,15 @@ INSTALL  (once, everybody)
    top-left corner of the window:  MULTIPLAYER MOD.  Click it, or press  Ctrl+Shift+O.
    (menu_key in mods\zar-multiplayer\zar.ini changes the hotkey; "menu_key = off" removes it.)
 
-Everyone in a session needs the same game version AND mod version 21. Update the mod on
-every PC. Versions 19 and earlier cannot join a version 21 host and cannot be joined by it.
+Everyone in a session needs the same game version AND mod version 22. Update the mod on
+every PC. Versions 19 and earlier cannot join a version 22 host and cannot be joined by it.
+Version 22 is built for game version 0.44.0 only (mod version 21 was for game version 0.43.1,
+which Steam no longer offers).
 
 UPGRADING
 From version 20: unzip over it, as in the install steps and answer Replace for the mod's files. The
 zip's zar.ini replaces yours (the saved address and password are lost: the panel asks again).
-From version 19 or earlier: the mod has a new name and a new folder. Unzipping version 21
+From version 19 or earlier: the mod has a new name and a new folder. Unzipping version 22
 over version 19 replaces dbghelp.dll, so the old folder mods\zar-coop is no longer used: delete
 it. Your old settings are not carried over (the panel will ask for the address and password again).
 
@@ -53,7 +55,7 @@ for this; the mod carries the multiplayer connection over Steam.
 JOIN THROUGH STEAM: just accept the Steam invite your friend sends you (in the Steam chat or the
 overlay) while the game is running on the start menu. The panel shows what is happening (joining
 the lobby, connecting) and then the players. You do not type anything.
-Everybody needs the same mod version (21), and Steam running with the overlay on for this game
+Everybody needs the same mod version (22), and Steam running with the overlay on for this game
 (the invite dialog is the overlay). If the Steam overlay is off, the panel says so.
 If you accept a Steam invite that is NOT for a mod session (the game's own 2-player co-op
 invite), the mod does not touch it: it reaches the game like before (it can take up to 3 seconds).
@@ -159,6 +161,6 @@ WHAT IS IN THE FOLDER mods\zar-multiplayer
   dist-manifest.txt  the list of files in the zip
   src\               the complete source code, and build.ps1 to rebuild the two DLLs
   logs\              created when the game runs
-The game's version this mod was built for has the SHA-256
+The game version this mod was built for is 0.44.0; its zombies-arent-real.exe has the SHA-256
   @@EXE_SHA256@@
-(zombies-arent-real.exe). On any other game version the mod switches itself off.
+On any other game version the mod switches itself off.

@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include "plan3.h"
+#include "own3.h"
 #include "cursors.h"
 
 enum { K_NONE = 0, K_HELLO = 1, K_READY = 2, K_SEAL = 3, K_CMD = 4, K_HASH = 5, K_BYE = 6, K_START = 7, K_SPEED = 8,
@@ -287,10 +288,14 @@ typedef struct Relay {
     int p3_pred;           // host's prediction that pool3 will latch ON (used only when neg == NULL; tests)
     const P3Neg *neg;      // host DLL: the control-channel negotiation state (to predict pool3), may be NULL
     PMap pm;               // merged edit counters
+    Own own;               // who placed which guest-seat line (own3.h); used only while an extra guest is joined
     uint32_t pl_host_ack;  // last ack seen in a host Plan
     uint64_t n_pl_edit[NG_MAX + 1], n_pl_plan, n_pl_dropped, n_pl_refused;
     int rd_flag[NG_MAX + 1], rd_sent, g1_ready_obs; PBuf rd_frame[NG_MAX + 1];   // Ready gating: per guest flag + last Ready frame; rd_sent = the host game currently sees the Guest seat ready
-    int64_t xlo[NG_MAX + 1][PL_N]; uint32_t xlo_mask[NG_MAX + 1]; int xlo_valid[NG_MAX + 1]; int64_t x_money[NG_MAX + 1]; int x_has_money[NG_MAX + 1];   // extra guest g's latest own loadout (captured from its Plan_Edits)
+    int64_t xlo[NG_MAX + 1][PL_N]; uint32_t xlo_mask[NG_MAX + 1]; int xlo_valid[NG_MAX + 1]; int64_t x_money[NG_MAX + 1]; int x_has_money[NG_MAX + 1];   // extra guest g's latest own loadout (captured from its Plan_Edits); x_money also for guest 1 while an extra guest is joined
+    int64_t sh_gift;       // money-sharing switch (plan3.h): largest `gift` total of a host Plan this planning phase (guest 1 may still acknowledge it); 0 = none
+    int sh_on;             // 1 while an extra guest is joined = the game's two-player money sharing is switched off (the host DLL also clears the host game's record of the guest's money, zarhook.c share_pump)
+    uint64_t n_sh_edit, n_sh_plan, n_sh_start;   // share lines removed from guests' edits / host Plans / Start texts
     struct { int state, valid, frame_ok, maxidx; int mode[NG_MAX + 1]; int64_t lv[NG_MAX + 1][PL_N]; } fz;   // decision frozen at the host's Start (state bit0 = Start frame seen, bit1 = host Start function entered)
     void (*dumpf)(void *ud, const char *tag, const uint8_t *f, uint32_t n);   // full frame dump, may be NULL
     // ---- names (roster) ----
@@ -343,6 +348,7 @@ static void relay_init(Relay *R, void *ud, void (*emit)(void *, int, const uint8
 static void relay_free(Relay *R) {
     rb_free(&R->host_out.b); for (int g = 0; g <= NG_MAX; g++) { rb_free(&R->gin[g].b); rb_free(&R->ghold[g]); pb_free(&R->rd_frame[g]); }
     rb_free(&R->c_hello); rb_free(&R->c_where); rb_free(&R->c_rules); rb_free(&R->c_plan);
+    ow_free(&R->own);
 }
 // development switch only: send the held-back Pong replies that are due (called by the glue's loop; cheap)
 static void r_emit(Relay *R, int sink, const uint8_t *f, uint32_t n);
@@ -352,6 +358,14 @@ static void relay_dbg_flush(Relay *R) {
     for (int g = 2; g <= NG_MAX; g++) for (int q = 0; q < 4; q++) if (R->dpong[g][q].used && now >= R->dpong[g][q].due) { R->dpong[g][q].used = 0; r_emit(R, g, R->dpong[g][q].f, 9); }
 }
 #endif
+// the money-sharing switch (plan3.h) is on exactly while an extra guest is joined; one log line per change
+static void r_share_note(Relay *R, const char *why) {
+    int on = r_anyx(R);
+    if (on == R->sh_on) return;
+    R->sh_on = on;
+    if (on) RLOG(R, "SHARE OFF (%s): three or more players, the game's two-player money sharing is switched off: no `gift` / `gtook` / `gmoney` line reaches any game, the host game's record of the guest's money is kept invalid, guests keep their own money at Start", why);
+    else RLOG(R, "SHARE ON again (%s): no extra guest is left, the game's two-player money sharing works as in the unmodified game from the next edit on (host gift total seen this phase %lld)", why, (long long)R->sh_gift);
+}
 // host<->G1 socket went away: forget the session (caller also drops every extra guest and resets the HostIO)
 static void relay_s1_reset(Relay *R) {
     fa_reset(&R->host_out); fa_reset(&R->gin[1]);
@@ -359,8 +373,10 @@ static void relay_s1_reset(Relay *R) {
     R->c_hello.len = R->c_where.len = R->c_rules.len = R->c_plan.len = 0;
     R->have_hello = R->have_where = R->have_rules = R->have_plan = 0;
     for (int g = 2; g <= NG_MAX; g++) { R->joined[g] = 0; R->live[g] = 0; R->gholding[g] = 0; R->ghold[g].len = 0; }
+    R->sh_gift = 0; r_share_note(R, "session ended");
     R->merge = R->rx_eng = R->tx_eng = 0;
     pm_reset(&R->pm); R->pl_host_ack = 0; for (int g = 0; g <= NG_MAX; g++) { R->rd_flag[g] = 0; R->xlo_valid[g] = 0; R->xlo_mask[g] = 0; R->x_has_money[g] = 0; }
+    ow_reset(&R->own);
     R->rd_sent = R->g1_ready_obs = 0; memset(&R->fz, 0, sizeof R->fz);
     relay_battle_reset(R);
 }
@@ -474,6 +490,16 @@ static void r_plan_engaged(Relay *R) {
 }
 static void r_plan_disengaged(Relay *R) { pm_reset(&R->pm); RLOG(R, "PLAN3: planning paths back to PASSTHROUGH (edit counters in identity)"); }
 
+// ownership filter of one guest edit (own3.h): returns the text to forward (flt's buffer; NULL when nothing is left) and its length in *bl; counts and logs what was dropped
+static const uint8_t *r_own_edit(Relay *R, unsigned g, uint32_t merged, const uint8_t *t, uint32_t n, PBuf *flt, uint32_t *bl) {
+    OwEdit oe; ow_edit(&R->own, g, merged, t, n, 1, flt, &oe);
+    if (flt->len != (size_t)oe.kept) { RLOG(R, "PLAN3 OWN g%u: out of memory while filtering an edit: its text is NOT forwarded (only its counter, so the guest still gets its ack)", g); *bl = 0; return NULL; }
+    uint64_t tot = 0; for (int k = 0; k < 4; k++) { R->own.n_drop[g][k] += oe.n_drop[k]; tot += R->own.n_drop[g][k]; }
+    if (oe.n_drop[0] + oe.n_drop[1] + oe.n_drop[2] + oe.n_drop[3] && rl_should_log(tot))
+        RLOG(R, "PLAN3 OWN WARN g%u edit: dropped %d diff line(s) before the host game saw them (removal of a line another guest owns: %d, of a line the host owns or that is unknown: %d, malformed or oversized: %d, beyond %u lines: %d); first: \"%s\"; kept +%d/-%d (%llu dropped from g%u so far)",
+             g, oe.n_drop[0] + oe.n_drop[1] + oe.n_drop[2] + oe.n_drop[3], oe.n_drop[0], oe.n_drop[1], oe.n_drop[2], OW_DIFF_MAX, oe.n_drop[3], oe.first, oe.n_add, oe.n_del, (unsigned long long)tot, g);
+    *bl = (uint32_t)flt->len; return flt->p;
+}
 // guest edit -> host game: merged counter; an extra guest's loadout/money lines are kept away from the game and remembered here
 static void r_plan_edit(Relay *R, unsigned g, const uint8_t *f, uint32_t n) {
     PlanFr p; int ex = g >= 2;
@@ -489,6 +515,7 @@ static void r_plan_edit(Relay *R, unsigned g, const uint8_t *f, uint32_t n) {
     uint32_t merged = pm_add(&R->pm, g, p.a);
     R->n_pl_edit[g]++;
     char note[260]; note[0] = 0;
+    const uint8_t *bt; uint32_t bl;
     if (ex) {
         int lv_bad = -1, refuse = pl.n_bad_item || (pl.mask && !p3_lv_check(pl.lv, pl.mask, &lv_bad));      // mod 21.1: levels outside 0..P3_LV_MAX are never taken (plan3.h)
         if (refuse) {
@@ -507,20 +534,59 @@ static void r_plan_edit(Relay *R, unsigned g, const uint8_t *f, uint32_t n) {
             if (p3_money_ok(pl.money)) { R->x_money[g] = pl.money; R->x_has_money[g] = 1; }
             else { R->n_money_refused[g]++; R->x_has_money[g] = 0; if (rl_should_log(R->n_money_refused[g])) RLOG(R, "PLAN3 WARN G%u money value %lld refused (not a finite, non-negative float): ignored (%llu refused so far)", g, (long long)pl.money, (unsigned long long)R->n_money_refused[g]); }
         }
-        plan_build(&out, K_PLAN_EDIT, merged, p.b, p.key, p.klen, p.flag, txt.p, (uint32_t)txt.len);
+        bt = txt.p; bl = (uint32_t)txt.len;
     } else {
-        plan_build(&out, K_PLAN_EDIT, merged, p.b, p.key, p.klen, p.flag, p.text, p.tlen);
+        bt = p.text; bl = p.tlen;
     }
+    PBuf shb = {0};
+    if (r_anyx(R)) {      // money sharing is switched off (plan3.h): the host game never sees a guest's money / gift / gmoney line, nor a gtook it did not earn; the money itself is kept here for every guest
+        if (!ex && pl.has_money) { if (p3_money_ok(pl.money)) { R->x_money[g] = pl.money; R->x_has_money[g] = 1; } else { R->n_money_refused[g]++; R->x_has_money[g] = 0; } }
+        ShStat ss; int r = plan_share_apply(bt, bl, SH_TO_HOST, g == 1 ? R->sh_gift : 0, &shb, &ss);
+        if (r < 0) { RLOG(R, "SHARE WARN g%u edit: out of memory while removing the share lines: its text is NOT forwarded (only its counter, so the guest still gets its ack)", g); bt = NULL; bl = 0; }
+        else if (r > 0) { bt = shb.p; bl = (uint32_t)shb.len; }
+        if (r) { R->n_sh_edit += (uint64_t)ss.n_drop;
+            if (rl_should_log(R->n_sh_edit)) RLOG(R, "SHARE g%u edit: %d share line(s) removed before the host game saw them (money %d, gift %d, gtook %d of which %d passed as an acknowledgement of the host's own gift, gmoney %d; %llu so far)", g, ss.n_drop, ss.n_money, ss.n_gift, ss.n_gtook, ss.n_pass, ss.n_gmoney, (unsigned long long)R->n_sh_edit); }
+    }
+    PBuf flt = {0};
+    if (ex || r_anyx(R)) bt = r_own_edit(R, g, merged, bt, bl, &flt, &bl);      // ownership: a guest may remove only what it placed (own3.h); with no extra guest joined guest 1's text is not looked at
+    plan_build(&out, K_PLAN_EDIT, merged, p.b, p.key, p.klen, p.flag, bt, bl);
     RLOG(R, "PLAN3 EDIT g%u orig_counter=%u -> merged=%u (text %u -> %zu bytes; item lines %d, money %d, diff +%d/-%d lines, stripped %d)%s", g, p.a, merged, p.tlen, ex ? txt.len : (size_t)p.tlen,
          pl.n_item, pl.n_money, pl.n_diff_add, pl.n_diff_del, pl.stripped, note);
     if (pl.n_gitem || pl.n_gmoney) RLOG(R, "PLAN3 WARN g%u Plan_Edit text carries %d gitem / %d gmoney line(s) (not expected from a client)", g, pl.n_gitem, pl.n_gmoney);
     r_emit(R, SINK_HOST, out.p, (uint32_t)out.len);
-    pb_free(&txt); pb_free(&out);
+    pb_free(&txt); pb_free(&out); pb_free(&flt); pb_free(&shb);
 }
 // host Plan -> every guest, ack translated per recipient, refusal attributed to the guest(s) that had an edit in the batch
+static void r_share_gift(Relay *R, const PlanFr *p) {      // remembers the largest `gift` total the host game sent this phase BEFORE the switch went on (the only gtook guest 1 may still acknowledge, plan3.h)
+    if (R->sh_on) return;      // a gift line that shows up while the switch is on was not given to anybody: never acknowledgeable
+    ShStat st; plan_share_off(p->text, p->tlen, SH_START, 0, NULL, &st);
+    if (st.has_gift && st.gift > R->sh_gift) R->sh_gift = st.gift;
+}
 static void r_plan_to_guest(Relay *R, int sink, const PlanFr *p, uint32_t ack, uint8_t flag) {
     PBuf o = {0}; plan_build(&o, K_PLAN, p->a, ack, p->key, p->klen, flag, p->text, p->tlen);
     r_emit(R, sink, o.p, (uint32_t)o.len); pb_free(&o);
+}
+// host Plan -> guest sink with the money sharing switched off (plan3.h): no gift / gtook / gmoney line, the host's `money` shown as SH_NO_CASH (the partner's money, which the guest game uses only for sharing)
+static void r_plan_scrubbed(Relay *R, int sink, const PlanFr *p, uint32_t ack, uint8_t flag) {
+    PBuf sb = {0}; ShStat ss; int r = plan_share_apply(p->text, p->tlen, SH_TO_GUEST, 0, &sb, &ss);
+    if (r < 0) { pb_free(&sb); RLOG(R, "SHARE WARN: out of memory while removing the share lines of the Plan for G%d: this Plan is NOT sent to it (the next one is)", sink); return; }
+    if (r > 0) {
+        PlanFr q = *p; q.text = sb.p; q.tlen = (uint32_t)sb.len;
+        R->n_sh_plan += (uint64_t)(ss.n_drop + ss.n_rep);
+        if (rl_should_log(R->n_sh_plan)) RLOG(R, "SHARE Plan -> G%d: %d share line(s) removed, %d money line(s) shown as the partner's \"no cash\" (gift %d, gtook %d, gmoney %d; %llu so far)", sink, ss.n_drop, ss.n_rep, ss.n_gift, ss.n_gtook, ss.n_gmoney, (unsigned long long)R->n_sh_plan);
+        r_plan_to_guest(R, sink, &q, ack, flag);
+    } else r_plan_to_guest(R, sink, p, ack, flag);
+    pb_free(&sb);
+}
+// host Plan -> guest sink as ITS view (own3.h): its own guest-seat lines stay g , every other guest's become p  (same length), then the money-sharing switch (above); the acks and the rest of the frame are untouched.
+// With no extra guest joined the Plan goes out byte for byte as the host game wrote it.
+static void r_plan_view(Relay *R, int sink, const PlanFr *p, uint32_t ack, uint8_t flag) {
+    if (!r_anyx(R)) { r_plan_to_guest(R, sink, p, ack, flag); return; }
+    PBuf v = {0}; int ch = ow_rewrite(&R->own, p->text, p->tlen, sink, &v);
+    if (v.len != p->tlen) { pb_free(&v); RLOG(R, "PLAN3 OWN WARN: out of memory while rewriting the Plan for G%d: this Plan is NOT sent to it (the next one is)", sink); return; }
+    PlanFr q = *p; q.text = v.p ? v.p : p->text;
+    if (ch) R->own.n_rewritten += (uint64_t)ch;
+    r_plan_scrubbed(R, sink, &q, ack, flag); pb_free(&v);
 }
 static void r_plan_from_host(Relay *R, const uint8_t *f, uint32_t n) {
     PlanFr p;
@@ -529,9 +595,10 @@ static void r_plan_from_host(Relay *R, const uint8_t *f, uint32_t n) {
         r_to_g1(R, f, n); for (int g = 2; g <= NG_MAX; g++) if (R->joined[g]) r_emit(R, g, f, n); return;
     }
     r_plan_ensure(R);
-    uint32_t A = p.b, prev = R->pm.prev_ack; if (A < prev) { RLOG(R, "PLAN3 host ack went backwards (%u -> %u): host plan state was reset", prev, A); prev = 0; }
+    uint32_t A = p.b, prev = R->pm.prev_ack; if (A < prev) { RLOG(R, "PLAN3 host ack went backwards (%u -> %u): host plan state was reset", prev, A); prev = 0; ow_pend_clear(&R->own); }
+    if (r_anyx(R)) ow_apply(&R->own, p.text, p.tlen, A, 0);      // who owns which guest-seat line, from this Plan (own3.h)
     PlanLines pl; plan_text_scan(p.text, p.tlen, 0, NULL, &pl);
-    if (pl.n_gitem || pl.n_gmoney) RLOG(R, "PLAN3 WARN host Plan carries %d gitem / %d gmoney line(s): not expected [decompiled coop_plan_send]; guests' loadouts could be overwritten", pl.n_gitem, pl.n_gmoney);
+    if (pl.n_gitem) RLOG(R, "PLAN3 WARN host Plan carries %d gitem line(s): not expected [decompiled coop_plan_send]; guests' loadouts could be overwritten", pl.n_gitem);      // (`gmoney` is normal: the host's record of the guest's money, v0.44.0; removed for the guests while an extra guest is joined)
     uint32_t ack[NG_MAX + 1]; uint8_t fl[NG_MAX + 1]; int anyfl = 0;
     for (int g = 1; g <= NG_MAX; g++) {
         if (g > 1 && !R->joined[g]) { ack[g] = 0; fl[g] = 0; continue; }
@@ -543,8 +610,8 @@ static void r_plan_from_host(Relay *R, const uint8_t *f, uint32_t n) {
              p.flag && !anyfl ? " (no edit of any guest in the batch)" : ""); }
     if (p.flag) { char ex[100]; int k = 0; for (int g = 1; g <= NG_MAX; g++) if (fl[g]) k += snprintf(ex + k, sizeof ex - k, "g%d ", g); ex[k] = 0;
         RLOG(R, "PLAN3 REFUSAL: the host game refused an edit in the batch (%u..%u]; guest(s) flagged: %s", prev, A, k ? ex : "none"); }
-    r_plan_to_guest(R, SINK_G1, &p, ack[1], fl[1]);
-    for (int g = 2; g <= NG_MAX; g++) if (R->joined[g]) r_plan_to_guest(R, g, &p, ack[g], fl[g]);
+    r_plan_view(R, SINK_G1, &p, ack[1], fl[1]);
+    for (int g = 2; g <= NG_MAX; g++) if (R->joined[g]) r_plan_view(R, g, &p, ack[g], fl[g]);
     R->pm.prev_ack = A; R->pl_host_ack = A;
 }
 static void r_send_plan_gx(Relay *R, int g) {     // cached Plan -> extra guest g (join, Plan_Want): same translation, never a refusal flag
@@ -552,8 +619,12 @@ static void r_send_plan_gx(Relay *R, int g) {     // cached Plan -> extra guest 
     if (plan3_on_fn(R) && R->have_plan && plan_parse(R->c_plan.p, (uint32_t)R->c_plan.len, &p)) {
         uint32_t ack = R->pm.inited ? pm_translate(&R->pm, (unsigned)g, p.b) : 0;
         RLOG(R, "PLAN3 cached Plan (rev=%u host_ack=%u) -> G%d with ack=%u, refused flag cleared", p.a, p.b, g, ack);
-        r_plan_to_guest(R, g, &p, ack, 0);
-    } else if (R->have_plan) r_emit(R, g, R->c_plan.p, (uint32_t)R->c_plan.len);
+        if (r_anyx(R)) ow_apply(&R->own, p.text, p.tlen, p.b, 0);      // the table must describe THIS Plan (idempotent when it is the one the table was built from)
+        r_plan_view(R, g, &p, ack, 0);
+    } else if (R->have_plan) {
+        if (plan_parse(R->c_plan.p, (uint32_t)R->c_plan.len, &p)) r_plan_scrubbed(R, g, &p, p.b, p.flag);      // no planning paths: the cached Plan as the host sent it, only the money-sharing switch applied
+        else r_emit(R, g, R->c_plan.p, (uint32_t)R->c_plan.len);
+    }
 }
 // ---- Ready gating: the host game must see the (single) Guest seat ready only when EVERY connected guest is ----
 static int r_all_ready(const Relay *R) { if (!R->rd_flag[1]) return 0; for (int g = 2; g <= NG_MAX; g++) if (R->joined[g] && !R->rd_flag[g]) return 0; return 1; }
@@ -561,11 +632,14 @@ static int r_first_unready(const Relay *R) { if (!R->rd_flag[1]) return 1; for (
 static void relay_gx_reset(Relay *R, int g) {   // new / lost connection of extra guest g. A running merged battle keeps its renumbering (merge stays) but g stops gating.
     int was_joined = R->joined[g];
     cur_hub_leave(&R->cur, g); cur_hub_dest_reset(&R->cur, g);
-    fa_reset(&R->gin[g]); R->joined[g] = 0; R->reject[g] = 0; R->sentA_g[g] = R->sentB_g[g] = -1;
+    fa_reset(&R->gin[g]); R->joined[g] = 0; R->reject[g] = 0; R->sentA_g[g] = R->sentB_g[g] = -1; r_share_note(R, "extra guest left");
     if (R->live[g]) RLOG(R, "G%d LOST during a merged battle: its seal no longer gates anyone, its frames are no longer spliced; renumbering continues until the paths can return to passthrough", g);
     R->live[g] = 0; R->gholding[g] = 0; R->ghold[g].len = 0;
     // forget g's planning state; a held guest-1 Ready must not block the host for ever
     R->rd_flag[g] = 0; R->rd_frame[g].len = 0; R->xlo_valid[g] = 0; R->xlo_mask[g] = 0; R->x_has_money[g] = 0;
+    // placements of the guest that left: with other extra guests still joined they belong to nobody (every remaining guest sees them as the partner's, the host game still counts them as guest-seat);
+    // with none left the session is a plain two-player one again and every guest-seat line is guest 1's, as in the unmodified game
+    if (r_anyx(R)) ow_owner_left(&R->own, g); else ow_reset(&R->own);
     if (was_joined && R->rd_flag[1] && !R->rd_sent && R->rx_eng && R->rd_frame[1].len >= 18 && r_all_ready(R)) {
         r_emit(R, SINK_HOST, R->rd_frame[1].p, (uint32_t)R->rd_frame[1].len); R->rd_sent = 1;
         RLOG(R, "PLAN3 READY: G%d is gone and every remaining guest is ready: guest 1's held Ready is released to the host game", g);
@@ -740,6 +814,33 @@ static void relay_tick(Relay *R, int64_t now_ms) {
 // ---- frame from the host game's outgoing (host -> G1) stream ----
 static void r_to_g1(Relay *R, const uint8_t *f, uint32_t n) { if (R->tx_eng) r_emit(R, SINK_G1, f, n); }
 static void r_to_x(Relay *R, const uint8_t *f, uint32_t n) { for (int g = 2; g <= NG_MAX; g++) if (R->joined[g]) r_emit(R, g, f, n); }
+// the host's Start frame with the money sharing switched off (plan3.h): without its `gmoney` line(s) every guest keeps its own money across the battle. Returns 1 when it was sent (to guest 1 and every extra guest),
+// 0 when there is nothing to change or the frame cannot be rebuilt (then it goes out unchanged, as before). The frame is [7][u64 id][u32 text length][text][anything after]; only the length and the text change.
+static int r_start_share(Relay *R, const uint8_t *f, uint32_t n) {
+    const uint8_t *st; uint32_t sl;
+    if (f[0] != K_START || !frame_text(f, n, &st, &sl)) return 0;
+    PBuf sb = {0}, o = {0}; ShStat ss; int r = plan_share_apply(st, sl, SH_START, 0, &sb, &ss);
+    if (r < 0) { RLOG(R, "SHARE WARN: out of memory while removing the `gmoney` line from the Start text: Start goes out UNCHANGED (every guest adopts the host's record of the guest's money)"); pb_free(&sb); return 0; }
+    if (r == 0) return 0;
+    uint32_t rest = n - 13 - sl;
+    pb_add(&o, f, 9); pb_u32(&o, (uint32_t)sb.len); pb_add(&o, sb.p, sb.len); pb_add(&o, f + 13 + sl, rest);
+    if (o.len != 13u + sb.len + rest) { RLOG(R, "SHARE WARN: out of memory while rebuilding the Start frame: Start goes out UNCHANGED"); pb_free(&sb); pb_free(&o); return 0; }
+    R->n_sh_start += (uint64_t)ss.n_drop;
+    RLOG(R, "SHARE Start: %d `gmoney` line(s) removed from the Start text (%u -> %zu bytes): every guest keeps its own money (%llu so far)", ss.n_drop, sl, sb.len, (unsigned long long)R->n_sh_start);
+    r_to_g1(R, o.p, (uint32_t)o.len); r_to_x(R, o.p, (uint32_t)o.len);
+    pb_free(&sb); pb_free(&o); return 1;
+}
+// guest 1's Plan_Edit when the planning paths are not engaged but an extra guest is joined: the same share lines leave the text (the counter is not renumbered here); returns 1 when it was sent
+static int r_g1_edit_share(Relay *R, const uint8_t *f, uint32_t n) {
+    PlanFr p; if (!plan_parse(f, n, &p)) return 0;
+    PBuf sb = {0}, o = {0}; ShStat ss; int r = plan_share_apply(p.text, p.tlen, SH_TO_HOST, R->sh_gift, &sb, &ss);
+    if (r == 0) { return 0; }
+    if (r < 0) { RLOG(R, "SHARE WARN g1 edit: out of memory while removing the share lines: its text is NOT forwarded (only its counter)"); sb.len = 0; }
+    plan_build(&o, K_PLAN_EDIT, p.a, p.b, p.key, p.klen, p.flag, sb.p, (uint32_t)sb.len);
+    R->n_sh_edit += (uint64_t)ss.n_drop;
+    if (rl_should_log(R->n_sh_edit)) RLOG(R, "SHARE g1 edit (planning paths not engaged): %d share line(s) removed (%llu so far)", ss.n_drop, (unsigned long long)R->n_sh_edit);
+    r_emit(R, SINK_HOST, o.p, (uint32_t)o.len); pb_free(&sb); pb_free(&o); return 1;
+}
 static void r_name_set(Relay *R, int who, const uint8_t *f, uint32_t n) {
     char nm[NAME_MAX + 1]; int has = name_from_hello(f, n, nm);
     if (!has) nm[0] = 0;
@@ -755,8 +856,12 @@ static void r_host_frame(Relay *R, const uint8_t *f, uint32_t n) {
     case K_RULES: rb_set(&R->c_rules, f, n); R->have_rules = 1; break;
     case K_PLAN:
         rb_set(&R->c_plan, f, n);  R->have_plan = 1;
-        { PlanFr pf; if (plan_parse(f, n, &pf)) R->pl_host_ack = pf.b; }
+        { PlanFr pf; if (plan_parse(f, n, &pf)) { R->pl_host_ack = pf.b; r_share_gift(R, &pf); } }
         if ((plan3_on_fn(R) || R->pm.inited) && R->tx_eng) { r_plan_from_host(R, f, n); return; }
+        if (r_anyx(R)) {      // an extra guest is joined but the planning paths are not engaged: the Plan still goes out without the share lines (guest 1 only when the host game's stream is ours)
+            PlanFr pf;
+            if (plan_parse(f, n, &pf)) { if (R->tx_eng) r_plan_scrubbed(R, SINK_G1, &pf, pf.b, pf.flag); for (int g = 2; g <= NG_MAX; g++) if (R->joined[g]) r_plan_scrubbed(R, g, &pf, pf.b, pf.flag); return; }
+        }
         break;
     case K_PING: case K_PONG: r_to_g1(R, f, n); return;       // never mirrored to extra guests
     case K_SEAL:
@@ -788,7 +893,9 @@ static void r_host_frame(Relay *R, const uint8_t *f, uint32_t n) {
             if (R->fz.frame_ok && R->tx_eng) r_emit_loadout(R);
             else RLOG(R, "PLAN3 LOADOUT frame NOT sent (frame_ok=%d tx_eng=%d): guests copy the Guest seat for the extra pools", R->fz.frame_ok, R->tx_eng);
         }
+        if (r_anyx(R)) { const uint8_t *st; uint32_t sl; if (frame_text(f, n, &st, &sl)) ow_apply(&R->own, st, sl, 0, 1); else ow_pend_clear(&R->own); }      // the Start text (forwarded unchanged to every machine) settles every pending add; the table is kept for RETRY
         pm_reset(&R->pm); R->pl_host_ack = 0; for (int g = 0; g <= NG_MAX; g++) R->rd_flag[g] = 0; R->rd_sent = R->g1_ready_obs = 0;
+        R->sh_gift = 0;      // the game wipes its gift totals when planning ends (337A30)
         relay_battle_reset(R);
         R->merge = 0;
         for (int g = 2; g <= NG_MAX; g++) {
@@ -805,6 +912,7 @@ static void r_host_frame(Relay *R, const uint8_t *f, uint32_t n) {
     }
     default: break;
     }
+    if (k == K_START && r_anyx(R) && r_start_share(R, f, n)) return;
     r_to_g1(R, f, n);
     r_to_x(R, f, n);
 }
@@ -855,6 +963,7 @@ static void r_g1_frame(Relay *R, const uint8_t *f, uint32_t n) {
     case K_PLAN_EDIT:     // with the planning paths engaged G1's edit counter is renumbered into the merged space
         if (R->rx_eng && (R->pm.inited || plan3_on_fn(R))) { r_plan_edit(R, 1, f, n); return; }
         { PlanFr pf; if (plan_parse(f, n, &pf)) R->pm.last_orig[1] = pf.a; }        // passthrough: remember G1's counter (identity region)
+        if (R->rx_eng && r_anyx(R) && r_g1_edit_share(R, f, n)) return;
         goto g1_default;
     case K_READY:
         if (n >= 18) { R->g1_ready_obs = f[17] != 0; R->rd_frame[1].len = 0; pb_add(&R->rd_frame[1], f, n); }
@@ -894,7 +1003,7 @@ static void r_gx_frame(Relay *R, int g, const uint8_t *f, uint32_t n) {
         r_emit(R, g, R->c_hello.p, (uint32_t)R->c_hello.len);
         if (R->have_where) r_emit(R, g, R->c_where.p, (uint32_t)R->c_where.len);
         if (R->have_rules) r_emit(R, g, R->c_rules.p, (uint32_t)R->c_rules.len);
-        R->joined[g] = 1; lat_reset(&R->lat, g);
+        R->joined[g] = 1; lat_reset(&R->lat, g); r_share_note(R, "extra guest joined");
         int first_x = 1; for (int j = 2; j <= NG_MAX; j++) if (j != g && R->joined[j]) first_x = 0;
         if (plan3_on_fn(R) && R->rx_eng && R->rd_frame[1].len >= 18 && (first_x ? R->g1_ready_obs : R->rd_sent)) {      // a new guest who is not ready yet: the host game must not keep seeing the Guest seat ready
             PBuf t = {0}; pb_add(&t, R->rd_frame[1].p, R->rd_frame[1].len); if (t.p && t.len >= 18) { t.p[17] = 0; r_emit(R, SINK_HOST, t.p, (uint32_t)t.len); } pb_free(&t); R->rd_sent = 0; if (first_x) R->rd_flag[1] = 1;

@@ -15,7 +15,7 @@
 #define CUR_RVA_PINGN GA_G_PING_COUNT     // i64 ping count
 #define CUR_RVA_LIM GA_D_CUR_LIMIT       // f32 1e7: the game's own range limit of cursor / ping coordinates
 #define CUR_SITE_N 4
-#define CUR_PING_RVA GA_HK_CUR_PING      // stage 11: inside the game's ping ring loop (FUN_140362cd0), after the entry's colour has been loaded (and after movd ecx,xmm6 / pextrd eax,xmm6,1, which MinHook's length decoder cannot copy): shl rax,32 / or rcx,rax (4 + 3 bytes, no branch target inside)
+#define CUR_PING_RVA GA_HK_CUR_PING      // stage 11: inside the game's ping ring loop (FUN_140362cd0), after the entry's colour has been loaded (and after movd ecx,xmm8 / pextrd eax,xmm8,1, which MinHook's length decoder cannot copy): shl rax,32 / or rcx,rax (4 + 3 bytes, no branch target inside)
 static const uint32_t g_cur_hook_rva[CUR_SITE_N] = { GA_HK_CUR_A_ENTRY, GA_HK_CUR_A_EXIT, GA_HK_CUR_B_ENTRY, GA_HK_CUR_B_EXIT };      // A entry, A exit, B entry, B exit
 extern void cur_stub_a_entry(void), cur_stub_a_exit(void), cur_stub_b_entry(void), cur_stub_b_exit(void), cur_stub_p(void);
 unsigned char g_cur_ctx[5][384] __attribute__((aligned(16)));      // saved registers: [0] A entry, [1] A exit, [2] B entry, [3] B exit, [4] ping colour (16 GPR x 8, then 16 XMM x 16; slot 4 = RSP)
@@ -184,7 +184,7 @@ static __attribute__((noinline)) int cur_c_exit_body(int site, uint64_t rsp_now,
         return 1;
     }
 }
-// stage 11: the game's ping ring loop (right after block A) loads, per list entry, the ring colour into xmm11 (R,G) / xmm7 (B) / xmm10 (A) from the host or the guest config cells according to the
+// stage 11: the game's ping ring loop (right after block A) loads, per list entry, the ring colour into xmm12 (R,G) / xmm6 (B) / xmm11 (A) from the host or the guest config cells according to the
 // entry's flag byte, with r15 = &entry.flag. The hook at CUR_PING_RVA runs right after those loads: it changes ONLY those three registers (in the saved context), never memory, so there is nothing to
 // restore. Which colour: see cur_ping_who (the entry's tag, or this guest's own ping). Any inconsistency (r15 outside the live entries, the registers not holding the expected colour) switches the feature off.
 static __attribute__((noinline)) void cur_c_ping_body(unsigned char *cx);
@@ -202,7 +202,7 @@ static __attribute__((noinline)) void cur_c_ping_body(unsigned char *cx) {
         int who = cur_ping_who(flag, e + 1, g_role == ROLE_GUEST, g_idx());
         if (who < 0) return;
         float host[4], guest[4]; memcpy(host, cur_p(CUR_RVA_COL), 16); memcpy(guest, cur_p(CUR_RVA_COL) + 16, 16);
-        if (!cur_ping_apply(who, flag, host, guest, (float *)(cx + 128 + 16 * 11), (float *)(cx + 128 + 16 * 7), (float *)(cx + 128 + 16 * 10))) { cur_fail("ping ring loop: the colour registers do not hold the configured colour (flag %d)", flag); return; }
+        if (!cur_ping_apply(who, flag, host, guest, (float *)(cx + 128 + 16 * 12), (float *)(cx + 128 + 16 * 6), (float *)(cx + 128 + 16 * 11))) { cur_fail("ping ring loop: the colour registers do not hold the configured colour (flag %d)", flag); return; }
         g_cur_ping_recol++; g_cur_ping_who[who]++;
         static unsigned seen; if (!(seen >> who & 1)) { seen |= 1u << who; float c[4]; cur_palette(who, host, guest, c); logf_("CURSORS ping colour: first ring drawn in player %d's cursor colour (%.2f %.2f %.2f)", who, (double)c[0], (double)c[1], (double)c[2]); }
     }

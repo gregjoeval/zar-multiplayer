@@ -51,14 +51,14 @@ static void t_s25_loadout(void) {
       P3Lo lo; int found = 0; { FrameAsm a; memset(&a, 0, sizeof a); fa_feed(&a, w->out[1].p, w->out[1].len); const uint8_t *f; uint32_t n; while (fa_next(&a, &f, &n) == 1) if (n >= 1 && f[0] == K_P3_LOADOUT && p3lo_parse(f, n, &lo)) found = 1; rb_free(&a.b); }
       CHECK(found && lo.mode[2] == 1 && lo.lv[2][0] == 2 && lo.mode[3] == 0, "S25 E the frame sent to guest 1: guest 2's validated levels, guest 3 (refused) = copy");
       nw_free(w); }
-    // unreadable item / money lines: dropped from an extra guest's edit (the host game would read them as guest 1's loadout), kept for guest 1 as before
+    // unreadable item / money lines: dropped from an extra guest's edit (the host game would read them as guest 1's loadout), kept for guest 1 as before (except a money line: with an extra guest joined every money line of every guest is removed, plan3.h)
     { static const char *const bad_lines[] = { "item = 3 99999999999999999999\n", "item = 19 5\n", "item = 2 3 4\n", "money = abc\n", "item = 7 1e3\n" };
       for (unsigned k = 0; k < sizeof bad_lines / sizeof bad_lines[0]; k++) for (int who = 1; who <= 2; who++) {
         NW *w = nw_new(2, 1, 1, 1); Relay *R = &w->R; memset(lv, 0, sizeof lv); lv[3] = 2; PBuf t = {0}; pb_add(&t, bad_lines[k], strlen(bad_lines[k])); pb_add(&t, "+ p T1 1 1\n", 11);
         for (int g = 0; g <= NG_MAX; g++) w->out[g].len = 0;
         RBuf fr = {0}; p6_frame(&fr, K_PLAN_EDIT, 1, 0, 0, t.p, t.len); nw_feed_g(w, who, &fr); rb_free(&fr);
         int seen = 0, board = 0; { FrameAsm a; memset(&a, 0, sizeof a); fa_feed(&a, w->out[0].p, w->out[0].len); const uint8_t *f; uint32_t n; while (fa_next(&a, &f, &n) == 1) if (n >= 1 && f[0] == K_PLAN_EDIT) { PlanFr pf; if (plan_parse(f, n, &pf)) { for (uint32_t i = 0; i + strlen(bad_lines[k]) <= pf.tlen; i++) if (!memcmp(pf.text + i, bad_lines[k], strlen(bad_lines[k]))) seen = 1; for (uint32_t i = 0; i + 8 <= pf.tlen; i++) if (!memcmp(pf.text + i, "+ p T1 1", 8)) board = 1; } } rb_free(&a.b); }
-        CHECK(board && seen == (who == 1), "S25 E %s: unreadable line %u %s the host game (board line %s)", who == 1 ? "guest 1" : "guest 2", k, seen ? "reaches" : "is kept away from", board ? "kept" : "LOST");
+        CHECK(board && seen == (who == 1 && k != 3), "S25 E %s: unreadable line %u %s the host game (board line %s)", who == 1 ? "guest 1" : "guest 2", k, seen ? "reaches" : "is kept away from", board ? "kept" : "LOST");
         if (who == 2 && k != 3) CHECK(R->n_lo_refused[2] == 1 && !R->xlo_valid[2], "S25 E an unreadable item line refuses the guest's loadout (line %u)", k);
         pb_free(&t); nw_free(w); } }
     // money: boundaries on the wire
