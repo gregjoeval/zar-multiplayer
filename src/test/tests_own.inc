@@ -5,6 +5,7 @@
 #define OWT_ZB "zone = 3 1.000 2.000 3.000 4.000 5.000 6.000 1 1 1"
 #define OWT_MH "mortar = 50.000 60.000 3"
 #define OWT_PK "pick = 70.000 80.000 Radio_Tower"
+#define OWT_NC "money = 4286578688\n"      // the host's `money` line as every guest is shown it while an extra guest is joined (plan3.h SH_NO_CASH_BITS)
 
 typedef struct { uint8_t kind; uint32_t a, b; uint8_t flag; char *text; uint32_t tlen, flen; } OwFr;
 static int own_last(NW *w, int sink, uint8_t kind, OwFr *o) {      // the last frame of `kind` that went to `sink`
@@ -29,28 +30,28 @@ static void t_own_basic(void) {
     // ---- 3 players: guest 1 and guest 2 place, the host has a mortar; every guest gets ITS OWN lines as `g ` and all others as `p `
     NW *w = nw_new(3, 1, 1, 1); Relay *R = &w->R; char *t;
     uint32_t m1 = own_edit(w, 1, 1, "money = 7\n+ p " OWT_GA "\n"); CHECK(m1 != 0, "OWN the edit of guest 1 reaches the host game");
-    { OwFr o; own_last(w, 0, K_PLAN_EDIT, &o); CHECK(own_eq(o.text, "money = 7\n+ p " OWT_GA "\n"), "OWN guest 1's edit is forwarded byte for byte: [%s]", o.text); free(o.text); }
+    { OwFr o; own_last(w, 0, K_PLAN_EDIT, &o); CHECK(own_eq(o.text, "+ p " OWT_GA "\n"), "OWN guest 1's edit is forwarded without its money line: [%s]", o.text); free(o.text); }
     own_plan(w, 2, m1, 0, "money = 9\np " OWT_MH "\ng " OWT_GA "\n");
-    t = own_txt(w, 1, K_PLAN); CHECK(own_eq(t, "money = 9\np " OWT_MH "\ng " OWT_GA "\n"), "OWN guest 1 sees its garrison as g: [%s]", t); free(t);
-    t = own_txt(w, 2, K_PLAN); CHECK(own_eq(t, "money = 9\np " OWT_MH "\np " OWT_GA "\n"), "OWN guest 2 sees guest 1's garrison as p (the bug: it was g): [%s]", t); free(t);
-    t = own_txt(w, 3, K_PLAN); CHECK(own_eq(t, "money = 9\np " OWT_MH "\np " OWT_GA "\n"), "OWN guest 3 sees guest 1's garrison as p"); free(t);
+    t = own_txt(w, 1, K_PLAN); CHECK(own_eq(t, OWT_NC "p " OWT_MH "\ng " OWT_GA "\n"), "OWN guest 1 sees its garrison as g: [%s]", t); free(t);
+    t = own_txt(w, 2, K_PLAN); CHECK(own_eq(t, OWT_NC "p " OWT_MH "\np " OWT_GA "\n"), "OWN guest 2 sees guest 1's garrison as p (the bug: it was g): [%s]", t); free(t);
+    t = own_txt(w, 3, K_PLAN); CHECK(own_eq(t, OWT_NC "p " OWT_MH "\np " OWT_GA "\n"), "OWN guest 3 sees guest 1's garrison as p"); free(t);
     uint32_t m2 = own_edit(w, 2, 1, "money = 8\n+ p " OWT_ZB "\n+ p " OWT_GB "\n"); CHECK(m2 > m1, "OWN guest 2's edit gets the next merged id");
     own_plan(w, 3, m2, 0, "money = 9\np " OWT_MH "\ng " OWT_GA "\ng " OWT_ZB "\ng " OWT_GB "\n");
-    t = own_txt(w, 1, K_PLAN); CHECK(own_eq(t, "money = 9\np " OWT_MH "\ng " OWT_GA "\np " OWT_ZB "\np " OWT_GB "\n"), "OWN guest 1 view after guest 2 placed: [%s]", t); free(t);
-    t = own_txt(w, 2, K_PLAN); CHECK(own_eq(t, "money = 9\np " OWT_MH "\np " OWT_GA "\ng " OWT_ZB "\ng " OWT_GB "\n"), "OWN guest 2 view: [%s]", t); free(t);
-    t = own_txt(w, 3, K_PLAN); CHECK(own_eq(t, "money = 9\np " OWT_MH "\np " OWT_GA "\np " OWT_ZB "\np " OWT_GB "\n"), "OWN guest 3 (placed nothing) sees only partner lines: [%s]", t); free(t);
+    t = own_txt(w, 1, K_PLAN); CHECK(own_eq(t, OWT_NC "p " OWT_MH "\ng " OWT_GA "\np " OWT_ZB "\np " OWT_GB "\n"), "OWN guest 1 view after guest 2 placed: [%s]", t); free(t);
+    t = own_txt(w, 2, K_PLAN); CHECK(own_eq(t, OWT_NC "p " OWT_MH "\np " OWT_GA "\ng " OWT_ZB "\ng " OWT_GB "\n"), "OWN guest 2 view: [%s]", t); free(t);
+    t = own_txt(w, 3, K_PLAN); CHECK(own_eq(t, OWT_NC "p " OWT_MH "\np " OWT_GA "\np " OWT_ZB "\np " OWT_GB "\n"), "OWN guest 3 (placed nothing) sees only partner lines: [%s]", t); free(t);
     // lengths and acks: same frame length for everyone, acks are the per-guest translation (guest 1's counter 1, guest 2's counter 1, guest 3: none)
     { uint32_t L = 0; OwFr o1, o2, o3; own_last(w, 1, K_PLAN, &o1); own_last(w, 2, K_PLAN, &o2); own_last(w, 3, K_PLAN, &o3); L = o1.flen;
       CHECK(o2.flen == L && o3.flen == L && o1.a == 3 && o2.a == 3 && o3.a == 3, "OWN every recipient gets the same length (%u/%u/%u) and revision", o1.flen, o2.flen, o3.flen);
       CHECK(o1.b == 1 && o2.b == 1 && o3.b == 0, "OWN acks are per guest: g1=%u g2=%u g3=%u", o1.b, o2.b, o3.b); free(o1.text); free(o2.text); free(o3.text); }
     // the same Plan with the pending adds resolved: a second identical Plan changes nothing (idempotent), the host's own `p` line is never touched
     own_plan(w, 4, m2, 0, "money = 9\np " OWT_MH "\ng " OWT_GA "\ng " OWT_ZB "\ng " OWT_GB "\n");
-    t = own_txt(w, 2, K_PLAN); CHECK(own_eq(t, "money = 9\np " OWT_MH "\np " OWT_GA "\ng " OWT_ZB "\ng " OWT_GB "\n"), "OWN a repeated Plan gives the same view"); free(t);
+    t = own_txt(w, 2, K_PLAN); CHECK(own_eq(t, OWT_NC "p " OWT_MH "\np " OWT_GA "\ng " OWT_ZB "\ng " OWT_GB "\n"), "OWN a repeated Plan gives the same view"); free(t);
     CHECK(R->own.np == 0, "OWN the acknowledged adds are resolved (pending %u)", R->own.np);
     // a line the table has never seen (Continue of a saved game, a new level): guest 1's, as the unmodified game would mean
     own_plan(w, 5, m2, 0, "money = 9\ng " OWT_PK "\n");
-    t = own_txt(w, 1, K_PLAN); CHECK(own_eq(t, "money = 9\ng " OWT_PK "\n"), "OWN an unknown g line stays g for guest 1"); free(t);
-    t = own_txt(w, 2, K_PLAN); CHECK(own_eq(t, "money = 9\np " OWT_PK "\n"), "OWN ... and is p for guest 2"); free(t);
+    t = own_txt(w, 1, K_PLAN); CHECK(own_eq(t, OWT_NC "g " OWT_PK "\n"), "OWN an unknown g line stays g for guest 1"); free(t);
+    t = own_txt(w, 2, K_PLAN); CHECK(own_eq(t, OWT_NC "p " OWT_PK "\n"), "OWN ... and is p for guest 2"); free(t);
     CHECK(R->own.n_unknown >= 1, "OWN unknown lines are counted");
     // lines removed from the Plan leave the table
     own_plan(w, 6, m2, 0, "money = 9\np " OWT_MH "\n"); CHECK(R->own.t[R->own.cur].n == 0, "OWN the table follows the Plan (%u entries)", R->own.t[R->own.cur].n);
@@ -62,21 +63,21 @@ static void t_own_bug_replay(void) {
     NW *w = nw_new(3, 1, 1, 1); Relay *R = &w->R; char *t;
     uint32_t m1 = own_edit(w, 1, 2, "money = 1153180467\n+ p " OWT_GA "\n");
     own_plan(w, 2, m1, 0, "money = 1153593344\ng " OWT_GA "\n");
-    t = own_txt(w, 2, K_PLAN); CHECK(own_eq(t, "money = 1153593344\np " OWT_GA "\n"), "OWN replay: guest 2's board has guest 1's garrison as p"); free(t);
-    // a client that still removes it (the unmodified game no longer does, a modified one may): the line never reaches the host game; gift is kept (sharing is not part of this fix)
+    t = own_txt(w, 2, K_PLAN); CHECK(own_eq(t, OWT_NC "p " OWT_GA "\n"), "OWN replay: guest 2's board has guest 1's garrison as p"); free(t);
+    // a client that still removes it (the unmodified game no longer does, a modified one may): the line never reaches the host game; the gift line is removed too (money sharing is switched off)
     uint32_t m2 = own_edit(w, 2, 2, "money = 1153801421\n- p " OWT_GA "\ngift = 1103626240\n");
-    { OwFr o; CHECK(m2 != 0 && own_last(w, 0, K_PLAN_EDIT, &o) && own_eq(o.text, "gift = 1103626240\n"), "OWN replay: guest 2's removal is not forwarded, gift is: [%s]", o.text); free(o.text); }
+    { OwFr o; CHECK(m2 != 0 && own_last(w, 0, K_PLAN_EDIT, &o) && o.tlen == 0, "OWN replay: guest 2's removal and its gift line are not forwarded: [%s]", o.text); free(o.text); }
     CHECK(R->own.n_drop[2][0] == 1 && R->own.n_drop[2][1] == 0, "OWN replay: counted as a removal of another guest's line (%llu/%llu)", (unsigned long long)R->own.n_drop[2][0], (unsigned long long)R->own.n_drop[2][1]);
     // the host Plan after it still has the garrison: guest 1 owns it, guest 2 sees it as p again
     own_plan(w, 3, m2, 0, "money = 1153798144\ng " OWT_GA "\n");
-    t = own_txt(w, 1, K_PLAN); CHECK(own_eq(t, "money = 1153798144\ng " OWT_GA "\n"), "OWN replay: guest 1 still owns it"); free(t);
-    t = own_txt(w, 2, K_PLAN); CHECK(own_eq(t, "money = 1153798144\np " OWT_GA "\n"), "OWN replay: guest 2 sees it as p after the dropped edit"); free(t);
+    t = own_txt(w, 1, K_PLAN); CHECK(own_eq(t, OWT_NC "g " OWT_GA "\n"), "OWN replay: guest 1 still owns it"); free(t);
+    t = own_txt(w, 2, K_PLAN); CHECK(own_eq(t, OWT_NC "p " OWT_GA "\n"), "OWN replay: guest 2 sees it as p after the dropped edit"); free(t);
     { OwFr o; own_last(w, 2, K_PLAN, &o); CHECK(o.b == 2, "OWN replay: guest 2's edit counter 2 is still acknowledged (ack %u)", o.b); free(o.text); }
     // guest 1 removes its own garrison: forwarded unchanged
     uint32_t m3 = own_edit(w, 1, 3, "money = 1153593344\n- p " OWT_GA "\n");
-    { OwFr o; CHECK(m3 != 0 && own_last(w, 0, K_PLAN_EDIT, &o) && own_eq(o.text, "money = 1153593344\n- p " OWT_GA "\n"), "OWN replay: guest 1's own removal passes"); free(o.text); }
+    { OwFr o; CHECK(m3 != 0 && own_last(w, 0, K_PLAN_EDIT, &o) && own_eq(o.text, "- p " OWT_GA "\n"), "OWN replay: guest 1's own removal passes"); free(o.text); }
     own_plan(w, 4, m3, 0, "money = 1153798144\n");
-    t = own_txt(w, 2, K_PLAN); CHECK(own_eq(t, "money = 1153798144\n"), "OWN replay: the garrison is gone for everybody"); free(t);
+    t = own_txt(w, 2, K_PLAN); CHECK(own_eq(t, OWT_NC ""), "OWN replay: the garrison is gone for everybody"); free(t);
     nw_free(w);
 }
 
@@ -86,7 +87,7 @@ static void t_own_edit_rules(void) {
     own_plan(w, 2, m + 1, 0, "p " OWT_MH "\ng " OWT_GA "\ng " OWT_ZB "\n");
     // guest 2 removes: its own zone (kept), guest 1's garrison (dropped), the host's mortar (dropped), a line nobody has (dropped); a mixed edit keeps the rest in order, byte for byte
     own_edit(w, 2, 2, "money = 3\n- p " OWT_GA "\n- p " OWT_ZB "\n- p " OWT_MH "\n- p nothing = 1 2 3\n+ p " OWT_GB "\nitem = 1 0\ngift = 5\n");
-    own_last(w, 0, K_PLAN_EDIT, &o); CHECK(own_eq(o.text, "- p " OWT_ZB "\n+ p " OWT_GB "\ngift = 5\n"), "OWN mixed edit: [%s]", o.text); free(o.text);
+    own_last(w, 0, K_PLAN_EDIT, &o); CHECK(own_eq(o.text, "- p " OWT_ZB "\n+ p " OWT_GB "\n"), "OWN mixed edit (the gift line is gone too): [%s]", o.text); free(o.text);
     CHECK(R->own.n_drop[2][0] == 1 && R->own.n_drop[2][1] == 2, "OWN mixed edit: other-owner %llu, host/unknown %llu", (unsigned long long)R->own.n_drop[2][0], (unsigned long long)R->own.n_drop[2][1]);
     // guest 1 may not touch the host's line or guest 2's line either (the host game would have taken both)
     own_edit(w, 1, 2, "- p " OWT_MH "\n- p " OWT_ZB "\n- p " OWT_GA "\n"); own_last(w, 0, K_PLAN_EDIT, &o); CHECK(own_eq(o.text, "- p " OWT_GA "\n"), "OWN guest 1: only its own removal passes: [%s]", o.text); free(o.text);
@@ -95,8 +96,8 @@ static void t_own_edit_rules(void) {
     // malformed diff lines and raw board lines never reach the host game
     { static const char *const bad[] = { " - p x = 1\n", "-p x = 1\n", "- p \n", "+ x = 1\n", "- \n", "+\n", "\t+ p x = 1\n", "p x = 1\n", "g x = 1\n", " g x = 1\n", "+ q x = 1\n", "- px = 1\n" };
       for (unsigned k = 0; k < sizeof bad / sizeof bad[0]; k++) for (int who = 1; who <= 3; who++) {
-        char tx[200]; snprintf(tx, sizeof tx, "money = 1\n%sgift = 2\n", bad[k]); own_edit(w, who, 10 + k, tx);
-        int ok = own_last(w, 0, K_PLAN_EDIT, &o) && own_eq(o.text, who == 1 ? "money = 1\ngift = 2\n" : "gift = 2\n");
+        char tx[200]; snprintf(tx, sizeof tx, "money = 1\n%smarker = 2\n", bad[k]); own_edit(w, who, 10 + k, tx);
+        int ok = own_last(w, 0, K_PLAN_EDIT, &o) && own_eq(o.text, "marker = 2\n");
         CHECK(ok, "OWN malformed line %u from guest %d: dropped, the rest kept: [%s]", k, who, o.text ? o.text : "(none)"); free(o.text); } }
     CHECK(R->own.n_drop[1][2] + R->own.n_drop[2][2] + R->own.n_drop[3][2] >= 36, "OWN malformed lines are counted");
     // CR line ends: "- p x\r\n" matches the line "g x" of the Plan
@@ -169,12 +170,12 @@ static void t_own_sizes(void) {
     for (int N = 2; N <= NG_MAX; N += (N == 3 ? 4 : 1)) {       // 2, 3 and 7 guests
         NW *w = nw_new(N, 1, 1, 1); static char exp[NG_MAX + 1][2048]; char plan[2048]; uint32_t last = 0;
         for (int g = 1; g <= N; g++) { char l[120]; snprintf(l, sizeof l, "+ p garrison = %d.000 %d.000 1\n", 10 * g, 20 * g); last = own_edit(w, g, 1, l); }
-        strcpy(plan, "money = 5\n"); for (int r = 1; r <= N; r++) strcpy(exp[r], "money = 5\n");
+        strcpy(plan, "money = 5\n"); for (int r = 1; r <= N; r++) strcpy(exp[r], OWT_NC);
         for (int g = 1; g <= N; g++) { char l[120]; snprintf(l, sizeof l, "g garrison = %d.000 %d.000 1\n", 10 * g, 20 * g); strcat(plan, l);
             for (int r = 1; r <= N; r++) { size_t k = strlen(exp[r]); strcat(exp[r], l); if (r != g) exp[r][k] = 'p'; } }
         own_plan(w, 2, last, 0, plan);
         uint32_t L = 0;
-        for (int g = 1; g <= N; g++) { OwFr o; int ok = own_last(w, g, K_PLAN, &o); if (g == 1) L = o.flen; CHECK(ok && own_eq(o.text, exp[g]) && o.flen == L && o.flen == 18 + strlen(P6_KEY) + strlen(plan), "OWN N=%d guest %d view [%s] expected [%s]", N, g, o.text, exp[g]); free(o.text); }
+        for (int g = 1; g <= N; g++) { OwFr o; int ok = own_last(w, g, K_PLAN, &o); if (g == 1) L = o.flen; CHECK(ok && own_eq(o.text, exp[g]) && o.flen == L && o.flen == 18 + strlen(P6_KEY) + strlen(exp[g]), "OWN N=%d guest %d view [%s] expected [%s]", N, g, o.text, exp[g]); free(o.text); }
         nw_free(w);
     }
 }
@@ -194,9 +195,9 @@ static void t_own_passthrough(void) {
 static void t_own_bounds(void) {
     NW *w = nw_new(3, 1, 1, 1); Relay *R = &w->R; OwFr o; char *t;
     // more removals than OW_DIFF_MAX: the surplus is dropped and counted, nothing else happens
-    { PBuf e = {0}; for (int k = 0; k < (int)OW_DIFF_MAX + 904; k++) { char l[40]; int n = snprintf(l, sizeof l, "- p u%d\n", k); pb_add(&e, l, (size_t)n); } pb_add(&e, "gift = 1\n", 9);
+    { PBuf e = {0}; for (int k = 0; k < (int)OW_DIFF_MAX + 904; k++) { char l[40]; int n = snprintf(l, sizeof l, "- p u%d\n", k); pb_add(&e, l, (size_t)n); } pb_add(&e, "marker = 1\n", 11);
       char *tx = (char *)malloc(e.len + 1); memcpy(tx, e.p, e.len); tx[e.len] = 0; own_edit(w, 2, 1, tx); free(tx);
-      CHECK(own_last(w, 0, K_PLAN_EDIT, &o) && own_eq(o.text, "gift = 1\n"), "OWN a flood of removals is dropped: [%.40s]", o.text); free(o.text); pb_free(&e);
+      CHECK(own_last(w, 0, K_PLAN_EDIT, &o) && own_eq(o.text, "marker = 1\n"), "OWN a flood of removals is dropped: [%.40s]", o.text); free(o.text); pb_free(&e);
       CHECK(R->own.n_drop[2][1] == OW_DIFF_MAX && R->own.n_drop[2][3] == 904, "OWN ... %llu unknown + %llu beyond the cap", (unsigned long long)R->own.n_drop[2][1], (unsigned long long)R->own.n_drop[2][3]); }
     // a removal longer than OW_LINE_MAX is malformed
     { PBuf e = {0}; pb_add(&e, "- p ", 4); for (unsigned k = 0; k < OW_LINE_MAX + 1; k++) pb_add(&e, "x", 1); pb_add(&e, "\n", 1); char *tx = (char *)malloc(e.len + 1); memcpy(tx, e.p, e.len); tx[e.len] = 0; uint64_t before = R->own.n_drop[2][2];
@@ -207,7 +208,7 @@ static void t_own_bounds(void) {
       CHECK(R->own.np == OW_PEND_MAX && R->own.n_pend_full == 10, "OWN pending table is bounded (%u, %llu not remembered)", R->own.np, (unsigned long long)R->own.n_pend_full); }
     own_plan(w, 2, 1000, 0, "money = 1\n");
     // a Plan with more guest lines than the table holds, and a line longer than OW_LINE_MAX: nothing breaks, the surplus counts as guest 1's, the frame length is unchanged
-    { PBuf e = {0}; pb_add(&e, "money = 1\n", 10); for (int k = 0; k < (int)OW_ENT_MAX + 20; k++) { char l[40]; int n = snprintf(l, sizeof l, "g b%d = 1\n", k); pb_add(&e, l, (size_t)n); }
+    { PBuf e = {0}; for (int k = 0; k < (int)OW_ENT_MAX + 20; k++) { char l[40]; int n = snprintf(l, sizeof l, "g b%d = 1\n", k); pb_add(&e, l, (size_t)n); }
       pb_add(&e, "g ", 2); for (unsigned k = 0; k < OW_LINE_MAX + 5; k++) pb_add(&e, "y", 1); pb_add(&e, "\n", 1);
       char *tx = (char *)malloc(e.len + 1); memcpy(tx, e.p, e.len); tx[e.len] = 0; own_plan(w, 3, 1000, 0, tx);
       OwFr o1, o2; own_last(w, 1, K_PLAN, &o1); own_last(w, 2, K_PLAN, &o2);

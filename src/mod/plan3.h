@@ -5,9 +5,10 @@
 //   Plan      (13, host -> guest) : [13][u32 plan revision][u32 ack][u32 klen][key][u8 refused][u32 tlen][text]
 //   Plan_Edit (14, guest -> host) : [14][u32 edit counter ][u32 0  ][u32 klen][key][u8 flag   ][u32 tlen][text]
 //   Plan_Want (15)                : same shape, empty text
-// Plan_Edit text = "money = N\n" + 19 x "item = i level\n" (the SENDING guest's own money and loadout) + diff lines "+ p ..." / "- p ..." / "+ g ..."
-// Plan text      = "money = N\n" + 19 x "item = i level\n" (the HOST's money/loadout) + board lines "p ..." / "g ..."   (no gitem / gmoney lines)
-// Start text     = Plan-style text + 19 x "gitem = i level\n" (host record of the guest loadout, 0x6c7fa0) + "gmoney = N\n"   [decompiled: coop_try_start 2DFB10]
+// Plan_Edit text = "money = N\n" + 19 x "item = i level\n" (the SENDING guest's own money and loadout) + diff lines "+ p ..." / "- p ..." / "+ g ..." + (game v0.44.0, money sharing) "gift = N" / "gtook = N"
+// Plan text      = "money = N\n" + 19 x "item = i level\n" (the HOST's money/loadout) + board lines "p ..." / "g ..." + (v0.44.0) "gmoney = N" (the host's record of the guest's money, from a co-op save, until the first guest edit) / "gift = N" / "gtook = N"
+// Start text     = Plan-style text + 19 x "gitem = i level\n" (host record of the guest loadout, 0x6c7fa0) + "gmoney = N\n" (the host's record of the guest's money; every guest game adopts it)   [decompiled: coop_try_start 3042A0]
+// money / gift / gtook / gmoney: N is the bit pattern of a float (money, cumulative totals), printed as a decimal integer; see the money-sharing switch below.
 #ifndef PLAN3_H
 #define PLAN3_H
 #include <stdint.h>
@@ -144,6 +145,101 @@ static void plan_text_scan(const uint8_t *t, uint32_t n, int strip, PBuf *out, P
     }
 }
 #define PL_ALL_ITEMS ((1u << PL_N) - 1u)
+
+// ---- the game's two-player money sharing, switched OFF while an extra guest is joined ------------------------------------------------------------------------------------------
+// Game v0.44.0: after Refund All the player who then holds more than half of the two players' money hands half the difference to "the partner" (one partner only; every guest of the mod sits on the game's
+// single guest seat). It travels as text lines: the giver's `gift = <cumulative total>`, the receiver's `gtook = <cumulative total taken>`, the sender's own `money`, and the host's record of the guest's money as
+// `gmoney`. With three or more players that created money (one host gift taken by both guests), overwrote an extra guest's money at Start and showed notices about the wrong placements. Stop-gap: no sharing at all.
+//   guest edit -> host game  : `money`, `gift`, `gmoney` removed (the host game then holds no record of the guest's money: it hands nothing over, shows no notice, writes no `gmoney`), `gtook` removed except an
+//                              acknowledgement of a host gift total the host itself already sent (<= gtook_max), so a gift taken just before the third player joined can still be acknowledged (the Start gate gift <= max gtook)
+//   host Plan -> guest game  : `gift`, `gtook`, `gmoney` removed; `money` (the host's cash, which the guest game keeps as "the partner's money") replaced by SH_NO_CASH, see below
+//   host Start -> guest game : `gmoney` removed (every guest keeps its own money across the battle); everything else untouched
+// SH_NO_CASH = -infinity as float bits (0xFF800000). The guest game reads the partner's money only in its Refund All share step (329A70) and its opening notice (386B90) [xrefs of 0x6F2138: 329A70, 337A30 (reset),
+// 379A90 (the store)]. Share step: x = (float)(((own - (max(gift - maxgtook, 0) + P)) - board) * 0.5) converted with cvttss2si to int64 and handed over only if > 0; P = -inf gives +inf, and the conversion of
+// +inf is the "integer indefinite" value INT64_MIN, so nothing is ever handed over. Notice: shown unless `min > surplus` (ucomiss + ja): surplus = ((board + P + pending) - own) * 0.5 = -inf, never shown (NaN, or any P
+// that is not very negative, WOULD show it). The parser takes the value as an unsigned 64 bit integer (Odin parse_int, 87230) and keeps its low 32 bits, so 4286578688 reads back as 0xFF800000.
+// Grammar of a line as the game reads it [decompiled 39EC50]: the line ends at '\n' (one '\r' before it is dropped); the key is the text before the FIRST '=', trimmed of Unicode white space on both ends
+// (2FAB40 / 2FBF40: ASCII 9..13 and 32, U+0085, U+00A0, U+1680, U+2000..200A, U+2028, U+2029, U+202F, U+205F, U+3000, as UTF-8); the key must then equal one of the words exactly. Lines without '=' are skipped by the game.
+// The scan below removes a line by its KEY alone (whatever follows the '=') so that a hostile spelling cannot get a share line through.
+#define SH_NO_CASH_BITS 4286578688LL
+enum { SH_TO_HOST = 1, SH_TO_GUEST = 2, SH_START = 3 };
+typedef struct { int n_money, n_gift, n_gtook, n_gmoney, n_drop, n_rep, n_pass; int64_t gift; int has_gift; size_t out_len; } ShStat;
+static int sh_ws_fwd(const uint8_t *p, const uint8_t *e) {      // length of the white space character at p (0 = none)
+    if (p >= e) return 0;
+    uint8_t c = p[0];
+    if ((c >= 9 && c <= 13) || c == 32) return 1;
+    if (c == 0xC2 && e - p >= 2 && (p[1] == 0x85 || p[1] == 0xA0)) return 2;
+    if (e - p >= 3) {
+        if (c == 0xE1 && p[1] == 0x9A && p[2] == 0x80) return 3;
+        if (c == 0xE2 && p[1] == 0x80 && ((p[2] >= 0x80 && p[2] <= 0x8A) || p[2] == 0xA8 || p[2] == 0xA9 || p[2] == 0xAF)) return 3;
+        if (c == 0xE2 && p[1] == 0x81 && p[2] == 0x9F) return 3;
+        if (c == 0xE3 && p[1] == 0x80 && p[2] == 0x80) return 3;
+    }
+    return 0;
+}
+static int sh_ws_back(const uint8_t *s, const uint8_t *e) { for (int k = 3; k >= 1; k--) if (e - s >= k && sh_ws_fwd(e - k, e) == k) return k; return 0; }
+// 1 money, 2 gift, 3 gtook, 4 gmoney, 0 anything else; s..e = one line without its terminator. *eq = the '=' (NULL when the key is none of them)
+static int sh_key(const uint8_t *s, const uint8_t *e, const uint8_t **eq) {
+    const uint8_t *q = s; while (q < e && *q != '=') q++;
+    if (eq) *eq = NULL;
+    if (q == e) return 0;
+    const uint8_t *k0 = s, *k1 = q; int w;
+    while ((w = sh_ws_fwd(k0, k1)) > 0) k0 += w;
+    while ((w = sh_ws_back(k0, k1)) > 0) k1 -= w;
+    size_t n = (size_t)(k1 - k0); int r = 0;
+    if (n == 5 && !memcmp(k0, "money", 5)) r = 1;
+    else if (n == 4 && !memcmp(k0, "gift", 4)) r = 2;
+    else if (n == 5 && !memcmp(k0, "gtook", 5)) r = 3;
+    else if (n == 6 && !memcmp(k0, "gmoney", 6)) r = 4;
+    if (r && eq) *eq = q;
+    return r;
+}
+// the value of a share line as a plain decimal integer (what the mod itself writes and what the game prints); 0 for any other spelling
+static int sh_val(const uint8_t *eq, const uint8_t *e, int64_t *v) {
+    const uint8_t *p = eq + 1; int w;
+    while ((w = sh_ws_fwd(p, e)) > 0) p += w;
+    int64_t x = 0; int nd = 0;
+    while (p < e && *p >= '0' && *p <= '9') { x = x * 10 + (*p - '0'); p++; if (++nd > 18) return 0; }
+    if (!nd) return 0;
+    while ((w = sh_ws_fwd(p, e)) > 0) p += w;
+    if (p != e) return 0;
+    *v = x; return 1;
+}
+// One pass over a Plan / Plan_Edit / Start text for direction dir. out may be NULL (statistics only); with out the result is appended (out->len == st->out_len unless an allocation failed).
+// gtook_max: SH_TO_HOST keeps a `gtook` whose value is a plain integer 0..gtook_max (float bits of non-negative floats order like integers).
+static void plan_share_off(const uint8_t *t, uint32_t n, int dir, int64_t gtook_max, PBuf *out, ShStat *st) {
+    static const char cash[] = "money = 4286578688";
+    memset(st, 0, sizeof *st);
+    uint32_t i = 0;
+    while (i < n) {
+        uint32_t j = i; while (j < n && t[j] != '\n') j++;
+        uint32_t jt = j < n ? j + 1 : j;
+        const uint8_t *s = t + i, *e = t + j; if (e > s && e[-1] == '\r') e--;
+        const uint8_t *eq; int k = sh_key(s, e, &eq), mode = 0;      // 0 keep, 1 drop, 2 money -> SH_NO_CASH
+        int64_t v;
+        if (k == 1) { st->n_money++; mode = dir == SH_TO_HOST ? 1 : dir == SH_TO_GUEST ? 2 : 0; }
+        else if (k == 2) { st->n_gift++; if (sh_val(eq, e, &v)) { st->has_gift = 1; if (v > st->gift) st->gift = v; } mode = dir == SH_START ? 0 : 1; }
+        else if (k == 3) {
+            st->n_gtook++; mode = dir == SH_START ? 0 : 1;
+            if (dir == SH_TO_HOST && sh_val(eq, e, &v) && v >= 0 && v <= gtook_max) { mode = 0; st->n_pass++; }
+        }
+        else if (k == 4) { st->n_gmoney++; mode = 1; }
+        if (mode == 1) st->n_drop++;
+        else if (mode == 2) {
+            uint32_t tail = jt - (uint32_t)(e - t); st->n_rep++;
+            if (out) { pb_add(out, cash, sizeof cash - 1); pb_add(out, e, tail); }
+            st->out_len += (sizeof cash - 1) + tail;
+        } else { if (out) pb_add(out, t + i, jt - i); st->out_len += jt - i; }
+        i = jt;
+    }
+}
+// 0 = nothing to change (out stays empty, the caller keeps the original bytes), 1 = out holds the new text, -1 = out of memory
+static int plan_share_apply(const uint8_t *t, uint32_t n, int dir, int64_t gtook_max, PBuf *out, ShStat *st) {
+    plan_share_off(t, n, dir, gtook_max, NULL, st);
+    if (!st->n_drop && !st->n_rep) return 0;
+    ShStat s2; out->len = 0; plan_share_off(t, n, dir, gtook_max, out, &s2);
+    return out->len == s2.out_len ? 1 : -1;
+}
 
 // ---- edit-counter merging (host side) ---------------------------------------------------------------------------------------------
 // Both guests number their Plan_Edits 1,2,3,... independently (global 0x6c7ecc, reset per planning session). The host game keeps ONE counter space

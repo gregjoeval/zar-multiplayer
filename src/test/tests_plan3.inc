@@ -114,7 +114,7 @@ static void hm_poll(HostM *H) {
             if (!tg) { CHECK(0, "edit without tag"); continue; }
             PlanLines pl; plan_text_scan(p.text, p.tlen, 0, NULL, &pl);
             if (g_p6_check_text) {
-                if (g == 1) { CHECK(pl.mask == PL_ALL_ITEMS && pl.has_money, "G1 edit lost its item/money lines"); H->g1_text_ok++; }
+                if (g == 1) { CHECK(pl.mask == PL_ALL_ITEMS && (pl.has_money != 0) == !RL->joined[2], "G1 edit lost its item lines, or its money line is %s (the money line is removed while an extra guest is joined: money sharing is switched off; G2 joined %d)", pl.has_money ? "present" : "missing", RL->joined[2]); H->g1_text_ok++; }
                 else { CHECK(pl.n_item == 0 && pl.n_money == 0, "G2 edit still carries %d item / %d money lines at the host game", pl.n_item, pl.n_money); CHECK(pl.n_diff_add >= 1, "G2 edit lost its diff line"); H->g2_text_ok++; }
             }
             CHECK(p.klen == 11 && !memcmp(p.key, P6_KEY, 11), "key changed");
@@ -328,8 +328,10 @@ static void t_plan_passthrough(void) {
     p6_guest_edit(2, &c2, 0, 5); for (int i = 0; i < 6; i++) { sim_drain(); p6_ping_host(); sim_flush(); } hm_poll(H);
     CHECK(H->edits[2] == 0 && !RL->rx_eng && !RL->tx_eng, "flag off: G2 edit forwarded or paths engaged");
     RBuf w = {0}; uint8_t pw[10]; PBuf e = {0}; pb_add(&e, "", 0); p6_frame(&w, K_PLAN_WANT, 0, 0, 0, NULL, 0); (void)pw; sim_g2_feed(w.p, w.len, 0); rb_free(&w); pb_free(&e);
-    Fr *v; int nv; parse_all(SM.g2out.p, SM.g2out.len, &v, &nv); int cached = 0; for (int i = 0; i < nv; i++) if (v[i].p[0] == K_PLAN && v[i].n == RL->c_plan.len && !memcmp(v[i].p, RL->c_plan.p, v[i].n)) cached++;
-    CHECK(cached >= 2, "flag off: cached Plan must be sent to G2 unchanged on join and on Plan_Want (%d copies)", cached); free_frs(v, nv); free(H);
+    Fr *v; int nv; parse_all(SM.g2out.p, SM.g2out.len, &v, &nv); int cached = 0;
+    PBuf cx = {0}; { PlanFr cp; PBuf sb = {0}; ShStat ss; if (plan_parse(RL->c_plan.p, (uint32_t)RL->c_plan.len, &cp) && plan_share_apply(cp.text, cp.tlen, SH_TO_GUEST, 0, &sb, &ss) > 0) plan_build(&cx, K_PLAN, cp.a, cp.b, cp.key, cp.klen, cp.flag, sb.p, (uint32_t)sb.len); else pb_add(&cx, RL->c_plan.p, RL->c_plan.len); pb_free(&sb); }      // the cached Plan as the money-sharing switch (plan3.h) shows it to an extra guest: its money line is the partner's "no cash"
+    for (int i = 0; i < nv; i++) if (v[i].p[0] == K_PLAN && v[i].n == cx.len && !memcmp(v[i].p, cx.p, v[i].n)) cached++;
+    CHECK(cached >= 2, "flag off: cached Plan must be sent to G2 on join and on Plan_Want, only without its share lines (%d copies)", cached); free_frs(v, nv); pb_free(&cx); free(H);
     printf("T-P6e no-G2 passthrough with the flag on (16 split patterns over the captured session): RX/TX bytes identical, never engaged; flag off with G2: G2 edits dropped, cached Plan unchanged\n");
 }
 

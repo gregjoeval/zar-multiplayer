@@ -76,6 +76,7 @@ _Static_assert((unsigned long long)GA_G_STOCK_MINE == (unsigned long long)GAF_G_
 _Static_assert((unsigned long long)GA_G_STOCK_PARTNER == (unsigned long long)GAF_G_STOCK_PARTNER, "GA_G_STOCK_PARTNER differs from the value in gameaddr_frozen.h");
 _Static_assert((unsigned long long)GA_G_TICKNO == (unsigned long long)GAF_G_TICKNO, "GA_G_TICKNO differs from the value in gameaddr_frozen.h");
 _Static_assert((unsigned long long)GA_G_WINDOW_HWND == (unsigned long long)GAF_G_WINDOW_HWND, "GA_G_WINDOW_HWND differs from the value in gameaddr_frozen.h");
+_Static_assert((unsigned long long)GA_G_SHARE_GUEST_VALID == (unsigned long long)GAF_G_SHARE_GUEST_VALID, "GA_G_SHARE_GUEST_VALID differs from the value in gameaddr_frozen.h");
 _Static_assert((unsigned long long)GA_HK_CUR_A_ENTRY == (unsigned long long)GAF_HK_CUR_A_ENTRY, "GA_HK_CUR_A_ENTRY differs from the value in gameaddr_frozen.h");
 _Static_assert((unsigned long long)GA_HK_CUR_A_EXIT == (unsigned long long)GAF_HK_CUR_A_EXIT, "GA_HK_CUR_A_EXIT differs from the value in gameaddr_frozen.h");
 _Static_assert((unsigned long long)GA_HK_CUR_B_ENTRY == (unsigned long long)GAF_HK_CUR_B_ENTRY, "GA_HK_CUR_B_ENTRY differs from the value in gameaddr_frozen.h");
@@ -169,6 +170,9 @@ _Static_assert((unsigned long long)GA_WIN_SOKOL_CALL_EVENT_FNV == (unsigned long
 _Static_assert((unsigned long long)GA_WIN_SOKOL_CALL_EVENT_LEN == (unsigned long long)GAF_WIN_SOKOL_CALL_EVENT_LEN, "GA_WIN_SOKOL_CALL_EVENT_LEN differs from the value in gameaddr_frozen.h");
 _Static_assert((unsigned long long)GA_WIN_SOKOL_EVENT_FNV == (unsigned long long)GAF_WIN_SOKOL_EVENT_FNV, "GA_WIN_SOKOL_EVENT_FNV differs from the value in gameaddr_frozen.h");
 _Static_assert((unsigned long long)GA_WIN_SOKOL_EVENT_LEN == (unsigned long long)GAF_WIN_SOKOL_EVENT_LEN, "GA_WIN_SOKOL_EVENT_LEN differs from the value in gameaddr_frozen.h");
+_Static_assert((unsigned long long)GA_WIN_SHARE_GUEST_REC == (unsigned long long)GAF_WIN_SHARE_GUEST_REC, "GA_WIN_SHARE_GUEST_REC differs from the value in gameaddr_frozen.h");
+_Static_assert((unsigned long long)GA_WIN_SHARE_GUEST_REC_FNV == (unsigned long long)GAF_WIN_SHARE_GUEST_REC_FNV, "GA_WIN_SHARE_GUEST_REC_FNV differs from the value in gameaddr_frozen.h");
+_Static_assert((unsigned long long)GA_WIN_SHARE_GUEST_REC_LEN == (unsigned long long)GAF_WIN_SHARE_GUEST_REC_LEN, "GA_WIN_SHARE_GUEST_REC_LEN differs from the value in gameaddr_frozen.h");
 _Static_assert((unsigned long long)GA_WIN_START_PROLOGUE == (unsigned long long)GAF_WIN_START_PROLOGUE, "GA_WIN_START_PROLOGUE differs from the value in gameaddr_frozen.h");
 _Static_assert((unsigned long long)GA_WIN_START_PROLOGUE_FNV == (unsigned long long)GAF_WIN_START_PROLOGUE_FNV, "GA_WIN_START_PROLOGUE_FNV differs from the value in gameaddr_frozen.h");
 _Static_assert((unsigned long long)GA_WIN_START_PROLOGUE_LEN == (unsigned long long)GAF_WIN_START_PROLOGUE_LEN, "GA_WIN_START_PROLOGUE_LEN differs from the value in gameaddr_frozen.h");
@@ -195,6 +199,6 @@ int main(void) {
     if (strcmp(GA_FN_LINK_SEND_SIG, GAF_FN_LINK_SEND_SIG)) { printf("MISMATCH GA_FN_LINK_SEND_SIG\n"); bad++; }
     if (strcmp(GA_FN_LOCKSTEP_REMOTE_CMD_SIG, GAF_FN_LOCKSTEP_REMOTE_CMD_SIG)) { printf("MISMATCH GA_FN_LOCKSTEP_REMOTE_CMD_SIG\n"); bad++; }
     if (strcmp(GA_FN_LOCKSTEP_STAMP_SIG, GAF_FN_LOCKSTEP_STAMP_SIG)) { printf("MISMATCH GA_FN_LOCKSTEP_STAMP_SIG\n"); bad++; }
-    printf("gameaddr-check: %d integer macros compared at compile time, %d signature strings compared at run time: %s\n", 186, 3, bad ? "FAIL" : "OK");
+    printf("gameaddr-check: %d integer macros compared at compile time, %d signature strings compared at run time: %s\n", 190, 3, bad ? "FAIL" : "OK");
     return bad ? 1 : 0;
 }

@@ -175,11 +175,13 @@ static void run_capture_plain(int rc, int sm, int rb) {
 #include "tests_s24.inc"
 #include "tests_s25.inc"
 #include "tests_own.inc"
+#include "tests_share.inc"
 
 int main(int argc, char **argv) {
     if (argc < 3) { puts("usage: test.exe <host-log> <S1 socket>"); return 2; }
     load(argv[1], atoi(argv[2])); build_ref();
     printf("capture: %d chunks, %d events, host->G1 %zu bytes, G1->host %zu bytes\n", nch, nev, S_ref.len, R_ref.len);
+    if (getenv("SHARE_ONLY")) { t_share_all(); printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks); return fails ? 1 : 0; }
     if (getenv("OWN_ONLY")) { t_own_all(); printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks); return fails ? 1 : 0; }
     if (getenv("S25_ONLY")) { t_s25_all(); printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks); return fails ? 1 : 0; }
     if (getenv("S24_ONLY")) { t_s24_all(); printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks); return fails ? 1 : 0; }
@@ -206,6 +208,7 @@ int main(int argc, char **argv) {
     t_s24_all();
     t_s25_all();
     t_own_all();
+    t_share_all();
     printf(fails ? "RESULT: %d FAILURES (%d checks)\n" : "RESULT: ALL PASSED (%d checks)\n", fails ? fails : nchecks, nchecks);
     return fails ? 1 : 0;
 }

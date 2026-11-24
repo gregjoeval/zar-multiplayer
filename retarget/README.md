@@ -11,7 +11,7 @@ Runs on a plain Windows 10/11 machine: `retarget.exe` is a single static exe (bu
 | file | what |
 |---|---|
 | `retarget.exe` (`retarget.c`, `derive.inc`) | the scanner (and the inventory deriver) |
-| `inventory.ini` | the inventory: 151 entries, each with kind, reference RVA, features, source files, analysis note and 1-3 independent locator recipes. **Generated** from `seeds.txt` |
+| `inventory.ini` | the inventory: 153 entries, each with kind, reference RVA, features, source files, analysis note and 1-3 independent locator recipes. **Generated** from `seeds.txt` |
 | `seeds.txt` | the human-written list of "the mod depends on this" (id, kind, reference RVA, options). The only thing you edit to add an entry |
 | `crosscheck.ps1`, `crosscheck-allow.txt` | mechanical check inventory <-> mod sources, both directions |
 | `refactor-apply.ps1` | the one-time, audited transformation of the mod sources to `GA_*` macros (already applied to `..\src`) |
@@ -82,7 +82,7 @@ retarget --dump <exe> stats | fn <rva> | xref <rva> | loc <proc> | findstr <text
 5. For a new enum add `ENUM|pkg.Name` to `seeds.txt`.
 
 ### Stage 24 addition
-The inventory has 151 entries: `G_PENDING_LOBBY` (0x6C8308, the game's pending-join lobby id for `+connect_lobby`) was added for the Steam mode (seeds.txt line, re-derived on the reference exe, `GA_G_PENDING_LOBBY` in the sources).
+The inventory has 153 entries: `G_SHARE_GUEST_VALID` (0x6F212C) and the window `WIN_SHARE_GUEST_REC` (0x343388, 0x29 bytes) were added for the money-sharing switch (the host game's "guest's money is known" byte, `sharesw.h`); `G_PENDING_LOBBY` (0x6C8308, the game's pending-join lobby id for `+connect_lobby`) was added for the Steam mode (seeds.txt line, re-derived on the reference exe, `GA_G_PENDING_LOBBY` in the sources).
 The "original sources" cross-check (a stage-21 tree) does not contain it: `crosscheck-allow.txt` has a line `entry:G_PENDING_LOBBY <reason>` for entries added after that tree was written.
 
 ### Making the new build the reference (what the port to v0.44.0 did)
@@ -91,7 +91,7 @@ The mod supports exactly one build, so after the scan of the new exe has been wo
 
 ## What is verified / not verified
 
-* Self-test on the reference exe (v0.44.0): 151/151 FOUND-SAME, 122 multi-recipe entries all agree, all semantic checks OK (`run-all-tests.ps1`). The same inventory scanned against the previous build (v0.43.1) gives 7 SAME, 138 MOVED, 3 AMBIGUOUS, 1 DISAGREE, 2 CHANGED constants: window recipes are per build, the others mostly follow.
+* Self-test on the reference exe (v0.44.0): 153/153 FOUND-SAME, 124 multi-recipe entries all agree, all semantic checks OK (`run-all-tests.ps1`). The same inventory scanned against the previous build (v0.43.1) gives 7 SAME, 138 MOVED, 3 AMBIGUOUS, 1 DISAGREE, 2 CHANGED constants: window recipes are per build, the others mostly follow.
 * Stage 22: the mod built from the refactored sources was **byte-identical** to the stage-21 shipped `zar-coop.dll` / `dbghelp.dll` (deterministic build), so the centralisation provably changed no behaviour (that was for game v0.43.1; mod 22.0 is built for v0.44.0 only).
 * **Behaviour on a genuinely recompiled game build:** the first real update (v0.43.1 -> v0.44.0) is recorded in `docs\TODO.md`. The weak spots expected here were the ones that needed hand work: mid-function hook points and call-return sites inside the huge inlined functions (the cursor/ping blocks, the sim tick), recipes anchored on one string literal, and windows whose routine was re-compiled (REVIEW). Whether the mod works on the live game is a separate test (not part of this tool).
 * Cannot be checked by this tool (listed in every report): field layouts of the per-side state blocks beyond the swap routine's footprint, the Deploy payload layout, the wire layout of the messages beyond the enum + Hello version compare, Plan/Start text formats, the field order of the 32-byte queue entry (only its size), the sender side of the protocol version, Odin calling-convention/ABI details, runtime behaviour of sokol / D3D11 / Steam.

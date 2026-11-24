@@ -190,7 +190,7 @@ static void t_n_plan_one(int N, uint64_t seed) {
         // host game consumes what reached it
         const uint8_t *f; uint32_t n; FrameAsm a; memset(&a, 0, sizeof a); fa_feed(&a, w->out[0].p + hpos, w->out[0].len - hpos); hpos = w->out[0].len;
         while (fa_next(&a, &f, &n) == 1) if (f[0] == K_PLAN_EDIT) { PlanFr p; CHECK(plan_parse(f, n, &p), "host Plan_Edit parse"); CHECK(p.a > last_m, "merged counters must strictly increase"); last_m = p.a; if (nm < 4096) { map[nm].merged = p.a; map[nm].g = g; map[nm].orig = c[g]; nm++; }
-            PlanLines pl; plan_text_scan(p.text, p.tlen, 0, NULL, &pl); if (g >= 2) CHECK(pl.n_item == 0 && pl.n_money == 0, "extra guest %d loadout/money lines reached the host game", g); else CHECK(pl.mask == PL_ALL_ITEMS && pl.has_money, "G1 lines altered"); }
+            PlanLines pl; plan_text_scan(p.text, p.tlen, 0, NULL, &pl); if (g >= 2) CHECK(pl.n_item == 0 && pl.n_money == 0, "extra guest %d loadout/money lines reached the host game", g); else CHECK(pl.mask == PL_ALL_ITEMS && (pl.has_money != 0) == !r_anyx(R), "G1 lines altered (items kept; the money line is removed while an extra guest is joined)"); }
         rb_free(&a.b); pb_free(&t);
         if (nr(3) == 0 && last_m > A) {       // host game answers: ack = latest merged counter, sometimes refused
             A = last_m - (nr(2) && last_m > A + 1 ? 1 : 0); if (A < prev) A = prev; int refuse = nr(4) == 0;

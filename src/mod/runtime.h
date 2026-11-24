@@ -125,7 +125,7 @@ static NOINLINE void sn_pump_main_body(void) {
     uint64_t rl; if (sn_take_restore(&g_sn, &rl) && game_pending_lobby() == 0) { game_set_pending_lobby(rl); logf_("STEAMNET: the launch-argument lobby is not a mod lobby: handed back to the game unchanged"); }
 }
 static void sn_pump_main(void) { __try { sn_pump_main_body(); } __except (1) { static int once; if (!once++) logf_("STEAMNET EXCEPTION in the main-thread tick: skipped this frame"); } }
-static void mt_pump(void *ctx) { mt_pump_body(ctx); sn_pump_main(); ovl_pump(); }
+static void mt_pump(void *ctx) { mt_pump_body(ctx); share_pump(); sn_pump_main(); ovl_pump(); }
 // controller side: post one action and wait for the main thread (<= MT_WAIT_MS). cancel_ok: a pending (not yet started) action may be retracted when the session is being cancelled.
 // Returns 1 = ran (g_mta.ok tells the result), 0 = the main thread did not get to it (retracted), -1 = cancelled before it ran.
 static int rt_leaving(void);

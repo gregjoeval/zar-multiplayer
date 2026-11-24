@@ -25,23 +25,29 @@ Battles: no script can start one, so two were played by hand on one PC on 2026-1
 Open:
 * The unit tests still replay a traffic capture from game v0.43.1. The host log of the two-player battle is not accepted as a capture (24 failures, the same as with no capture).
 * A test-only command that starts a battle would make the battle checks repeatable.
-* An extra guest's money is overwritten with guest 1's at battle start: the game sends "the guest's" money in the Start text and every guest adopts it. Seen on screen (guest 2 went from $1,556 to guest 1's $1,505). Older than v0.44.0; belongs with the money work.
-* After Retry, an extra guest with nothing placed is shown the game's "holds more than their share" notice about another guest's placements, which its game now counts as the host's.
 
 The items below come from the game's v0.44.0 changelog ("Update #2") and a static comparison of the two game builds. None has been seen running.
 
 Must support:
 
-* **Co-op money sharing.**
-  * The game's Refund All now evens out the money when one of the two co-op players holds more than half, and a notice at stage start says when one player holds more.
-  * On the wire this is the new `gift` / `gtook` lines in the planning text and `gmoney` in the host's plan.
-  * The game knows two players; the mod keeps extra guests' money to itself (`relay.h`, `plan3.h`).
-  * To do:
-    * decide what "even out" means with three or more players;
-    * strip `gift` / `gtook` / `gmoney` from an extra guest's Plan_Edit so they cannot be taken for guest 1's;
-    * drop the "host Plan never carries gmoney" warning;
-    * find out what an extra guest's game does with the host's lines (needs a live test).
-
+* **Co-op money sharing is switched off with three or more players (stop-gap, not yet seen on screen).**
+  * The game's Refund All evens out the money when one of the two co-op players holds more than half (`gift` / `gtook` lines, the host's record of the guest's money as `gmoney`, a notice at stage start). The game knows one partner; every guest of the mod sits on its one guest seat.
+  * Seen on screen with three players before the stop-gap:
+    * one host gift of $10,352 went to both guests and both took it, so money was created; guest 2's `gtook` and `gift` reached the host game as guest 1's;
+    * an extra guest's money was overwritten at battle start (guest 2 went from $1,556 to guest 1's $1,505; older than v0.44.0);
+    * an extra guest with nothing placed was shown the "holds more than their share" notice about another guest's placements.
+  * While an extra guest is joined (`plan3.h`, `relay.h`, `sharesw.h`):
+    * a guest's edit loses its `money`, `gift`, `gmoney` and `gtook` lines (guest 1's too); the relay keeps each guest's money itself;
+    * the host's Plan to every guest loses `gift`, `gtook` and `gmoney`, and the host's `money` becomes minus infinity, so no guest's game can hand money over and none shows the notice;
+    * the Start text loses `gmoney`, so every guest keeps its own money across a battle;
+    * the host game's "guest's money is known" byte is cleared once per frame (verified code window, see `retarget\`), so it hands nothing over, shows no notice, and writes no `gmoney`;
+    * one exception: guest 1 may still acknowledge a host gift made before the third player joined, so the Start gate (gift taken) can open.
+  * With two players, or after the last extra guest leaves, everything is the game's own again (checked byte for byte in the unit tests).
+  * Remaining:
+    * sharing across all players (what "even out" means with three or more; the half rule is the game's);
+    * a co-op save made with three or more players probably has no guest money note (the game writes it only while it knows the guest's money; not checked), so a later two-player Continue may not give the guest its money back;
+    * Continue with three players does not hand the guest its saved money either;
+    * a host gift made in the same instant the third player joins can be lost (its `gift` line is removed before the guest takes it).
 To check in a live session:
 
 * **The reworked Gunship.**

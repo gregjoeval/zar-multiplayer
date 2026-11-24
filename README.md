@@ -25,6 +25,7 @@ Mod version 22.0. Expect bugs; open items and the remaining port work are in `do
 * **Direct mode** (host listens on one TCP port; guests join by address and password): connected once between two PCs, with version 21 on game v0.43.1. Battles over a real network are unconfirmed.
 * **Steam mode** (host opens a Steam lobby; guests accept a Steam invite; no port forwarding): tested on one PC only, **never between two real Steam accounts**. Test script and untested assumptions: `docs\steam-mode.md`.
 * **Game v0.44.0**: on one PC, version 22.0 starts, hosts, joins and leaves, and the live test scripts pass. Two short battles were played by hand, with two and with three players: the game's state checks matched throughout, and each player's cursor and ping showed in its own colour on every screen. **No abilities were used and both battles were lost within a minute**, so per-player ability pools in use, money sharing and longer play are unconfirmed.
+* **Money sharing**: with three or more players the game's money sharing (Refund All evening out the money) is switched off; with two players it works as in the game.
 * **Windows only.** The game also runs on macOS since v0.44.0; the mod does not, and a mod session cannot be joined from a Mac. Ways to support Mac are still being looked into.
 
 ## Security and trust
@@ -70,8 +71,8 @@ This produces the **release build** (`dbghelp.dll` and `zar-multiplayer.dll` in 
 
 ```
 dbghelp.dll          ADD0C1114B48340D71A1CB4218120A6B9FC7ECF79ED74DFFD88C2EA870D8AE57   (both builds)
-zar-multiplayer.dll  E0A6A249F4BAF726DAA64A62EA3F6AB5358E4989D1BC11F4401C87EDF5A5805E   (release)
-zar-multiplayer.dll  42214084E2DA7197B373B32856F21A6D5430CA424BA4F2EAFF5304EF745ECD94   (development)
+zar-multiplayer.dll  9C119AC841E1B5A11325F0FC99D204CE3D991C310A8ECD23E0E8CD7460394C22   (release)
+zar-multiplayer.dll  166BEA6D4B5B978FA4F5F699334E9CFCCAF403E8FEF389A70A31DF8A5C91C530   (development)
 ```
 
 Scripts find the tools via `ZAR_TOOLS` (default `<repo>\tools`) and a game copy via `ZAR_GAME_COPY` (default `<repo>\game-copy`). Develop against a copy, never your Steam install.

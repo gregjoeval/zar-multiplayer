@@ -91,6 +91,7 @@ G_CFG_POLICE|global|0x6d91b0||pool3 (Start-formula inputs)|zarhook.c|config: pol
 G_CFG_COOLDOWN|global|0x6d9d28||pool3 (Start-formula inputs)|zarhook.c|config: cooldown table
 G_CFG_CHARGES|global|0x6d9e10||pool3 (Start-formula inputs)|zarhook.c|config: charges table
 G_CHEAT|global|0x6ff910||pool3 (Start-formula inputs)|zarhook.c|cheat flag
+G_SHARE_GUEST_VALID|global|0x6f212c||money sharing switched off with 3+ players (host)|zarhook.c|byte: the host game holds a valid record of the guest's money (0x6f2128), set when a guest edit with a money line is accepted, cleared at the end of planning; sharing and the Start text read it
 D_KIND2ITEM|data|0x631280||pool3 (Deploy kind to item)|zarhook.c|table: Deploy_Kind -> Loadout_Item (22 bytes)
 D_ITEM2TOOL|data|0x6338c0||bar7|zarhook.c|table: Loadout_Item -> main.Tool (19 bytes)
 D_ITEM2STOCK|data|0x633fec||pool3 / bar7|zarhook.c|table: Loadout_Item -> Stock_Item (18 bytes)
@@ -142,6 +143,7 @@ WIN_COOP_SAY|window|0x2b3a0|of=FN_COOP_SAY;len=0x1B7|messages verify|zarhook.c|c
 WIN_FREE_ALL|window|0x76b20|of=FN_FREE_ALL;len=0x41|messages verify|zarhook.c|free_all whole function
 WIN_FRAME_FREE_CALL|window|0x3c1f80|of=SITE_FRAME_FREE_ALL-0x14;len=0x14|messages verify|zarhook.c|the call of free_all in the frame function
 WIN_TR_FORMAT|window|0xbc5a0|of=FN_TR_FORMAT;len=0x90|status line verify|zarhook.c|tr_format prologue
+WIN_SHARE_GUEST_REC|window|0x343388|len=0x29|money sharing switched off with 3+ players (host) verify|zarhook.c|host plan routine: if the edit's money line was read, store it as the guest's money, set the valid flag (0x6f212c) to 1 and clear the saved-guest-money flag (0x6f2134)
 WIN_BAR_RECONCILE|window|0xa4860|of=FN_BAR_RECONCILE;len=0x120|bar7 verify|zarhook.c|reconcile routine
 WIN_SOKOL_EVENT|window|0x46b720|of=FN_SOKOL_EVENT;len=0x170|overlay verify|ovlhook.h|sokol event callback
 WIN_SOKOL_CALL_EVENT|window|0x4df770|of=FN_SOKOL_CALL_EVENT;len=0xF1|overlay verify|ovlhook.h|_sapp_call_event
