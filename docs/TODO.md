@@ -2,8 +2,11 @@
 
 ## Port to game v0.44.0: remaining work
 
-Done: the addresses and mod version 22.0, and the ping ring colour registers. The live test scripts pass in game v0.44.0 on one PC (start-up, hosting, joining, leaving, notices, a real Steam lobby), but no script can start a battle and none has been played, so
-the ping ring fix and everything else inside a battle are unconfirmed. The unit tests still replay a traffic capture from game v0.43.1; a new one needs a battle. The items below come from the game's v0.44.0 changelog ("Update #2") and from a static comparison of the two game builds; none has been seen running.
+Done: the addresses and mod version 22.0, and the ping ring colour registers. The live test scripts pass in game v0.44.0 on one PC (start-up, hosting, joining, leaving, notices, a real Steam lobby). No script can start a battle, so two were played by hand
+on one PC on 2026-11-23 (Boston level 1, lost within a minute, one turret, no abilities): with two players 49 host/guest state checks and 48 extra-pool checks matched and none mismatched; with three players 50 + 50 state checks and 49 extra-pool checks
+matched and none mismatched, guest 2 was merged into the battle, Ready was gated on both guests, and pings showed in the host's, guest 1's and guest 2's colours on all three screens in planning and in battle, which confirms the ping ring fix. Not exercised:
+any ability (so the pool swap never had to charge one to a player), guests placing units, money sharing, the Gunship, a long battle. The unit tests still replay a traffic capture from game v0.43.1: the host log of the two-player battle is not accepted
+by the tests as a capture (24 failures, the same as with no capture), which needs looking into. A test-only command that starts a battle would make all of this repeatable. The items below come from the game's v0.44.0 changelog ("Update #2") and from a static comparison of the two game builds; none has been seen running.
 
 Must support:
 
@@ -18,7 +21,6 @@ To check in a live session:
   change to the mod is expected. To confirm with three players: two players' Gunships active at once, each debiting its own pool, and both returning on every PC with the state hashes still matching.
 * **Early-battle lockouts with three or more players.** The 15-second lockouts (Call to Arms, Detonate, the air strikes) are computed from the battle clock and, on a guest, from data mirrored from the host's session. Check that an extra guest's game holds that
   data too: an ability accepted on one PC and refused on another in the first seconds of a battle would be the symptom.
-
 * **Ownership view (Shift+V)** colours buildings by owning player. Every guest shares the game's single guest seat, so all guests show as one colour. Per-player colours would be a new feature.
 * **Continuing a co-op save** now returns the guest's own placements and money. What happens to an extra guest's placements on Continue is unknown.
 * **Battle start with a balance in debt.** The game cannot see extra guests' money, so an extra guest in debt is not caught (see the loadout cost item below).
