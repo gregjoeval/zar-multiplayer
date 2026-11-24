@@ -10,10 +10,14 @@ Must support:
 * **Co-op money sharing.** The game's Refund All now evens out the money when one of the two co-op players holds more than half, and a notice at stage start says when one player holds more. On the wire this is the new `gift` / `gtook` lines in the
   planning text and `gmoney` in the host's plan. The game knows two players; the mod keeps extra guests' money to itself (`relay.h`, `plan3.h`). To do: decide what "even out" means with three or more players; strip `gift` / `gtook` / `gmoney` from an extra
   guest's Plan_Edit so they cannot be taken for guest 1's; drop the "host Plan never carries gmoney" warning; find out what an extra guest's game does with the host's lines (needs a live test).
-* **The reworked Gunship (deploy kind AC130).** It circles a spot, leaves after a minute and returns 30 seconds later, and can be clicked for status and kills. The battle executor gained a per-kind end-time call just before the point where the mod swaps
-  each player's ability pool. To do: establish where that timing state lives; if it is outside the blocks the swap covers, two players' Gunships would share it.
 
 To check in a live session:
+
+* **The reworked Gunship.** It circles a spot, leaves after a minute and returns 30 seconds later, and can be clicked for status and kills. A static reading of game v0.44.0 found no per-seat state for it outside the pool blocks the mod swaps: each Gunship is
+  its own entity in a global list that carries its phase, return countdown and kills; its charges come from the swapped stock block; and the per-kind end-time call that the battle executor gained only reads the ability kind and configuration values. So no
+  change to the mod is expected. To confirm with three players: two players' Gunships active at once, each debiting its own pool, and both returning on every PC with the state hashes still matching.
+* **Early-battle lockouts with three or more players.** The 15-second lockouts (Call to Arms, Detonate, the air strikes) are computed from the battle clock and, on a guest, from data mirrored from the host's session. Check that an extra guest's game holds that
+  data too: an ability accepted on one PC and refused on another in the first seconds of a battle would be the symptom.
 
 * **Ownership view (Shift+V)** colours buildings by owning player. Every guest shares the game's single guest seat, so all guests show as one colour. Per-player colours would be a new feature.
 * **Continuing a co-op save** now returns the guest's own placements and money. What happens to an extra guest's placements on Continue is unknown.
@@ -148,8 +152,8 @@ were tied to register numbers, stack offsets, a too-short pattern or one string 
 by hand against the decompiled code (the ten windows are the same routines, re-compiled: displacements, registers,
 struct offsets; the executor window also gained a call and the free_all call window became 3 bytes shorter). The wire protocol, the pool / swap machinery and the kind tables did not change;
 only the Plan / Plan_Edit / Start text gained lines (not handled yet). The tool over-reported one thing: the
-`Deploy_Kind` enum is reported as four added members, but only `AC130 = 4` is new (the old inventory already listed the
-other three; a bug in the enum comparison, not fixed). The seeds were then re-based on the new exe (reference RVAs of
+`Deploy_Kind` enum was reported as four added members, but only `AC130 = 4` is new (the old inventory already listed the
+other three). Fixed: the comparison split the reference list with `strtok_s`, which cut that list short, so every member after the first looked new; it now parses both lists without changing them and reports added / removed / renamed / value-changed members. The seeds were then re-based on the new exe (reference RVAs of
 `seeds.txt` replaced, the cross-build recipes of the weak entries written out, geometry of three windows changed);
 `inventory.ini` was re-derived (0 warnings) and the scan of v0.44.0 gives 151 FOUND-SAME. Scanning the old v0.43.1 exe
 with the new inventory gives 7 SAME, 138 MOVED, 3 AMBIGUOUS, 1 DISAGREE, 2 CHANGED (window recipes are per build).
