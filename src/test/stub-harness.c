@@ -95,25 +95,25 @@ extern void fake_ping_render(void); extern unsigned char fake_ping_site[];
 __asm__(
     ".intel_syntax noprefix\n.text\n"
     ".globl fake_ping_render\nfake_ping_render:\n"
-    "  push rbx\n  push rsi\n  push rdi\n  push rbp\n  push r12\n  push r13\n  push r14\n  push r15\n  sub rsp, 0x48\n"
-    "  movaps [rsp+0x00], xmm6\n  movaps [rsp+0x10], xmm7\n  movaps [rsp+0x20], xmm10\n  movaps [rsp+0x30], xmm11\n"
+    "  push rbx\n  push rsi\n  push rdi\n  push rbp\n  push r12\n  push r13\n  push r14\n  push r15\n  sub rsp, 0x58\n"
+    "  movaps [rsp+0x00], xmm6\n  movaps [rsp+0x10], xmm7\n  movaps [rsp+0x20], xmm8\n  movaps [rsp+0x30], xmm11\n  movaps [rsp+0x40], xmm12\n"
     "  lea r15, [rip + G + " GAS(GA_G_PING_LIST) " + 0xC]\n  xor r12d, r12d\n  lea rdi, [rip + G + " GAS(GA_G_CUR_COLORS) " + 0x8]\n  lea r13, [rip + G + " GAS(GA_G_CUR_COLORS) " + 0xC]\n  lea rbp, [rip + G + " GAS(GA_G_CUR_COLORS) " + 0x1C]\n"
     "  cmp qword ptr [rip + G + " GAS(GA_G_PING_COUNT) "], 0\n  jle 2f\n"
     "1:\n"
-    "  movq xmm6, qword ptr [r15 - 0xc]\n  movss xmm4, dword ptr [r15 - 4]\n  xor eax, eax\n  cmp byte ptr [r15], 0\n  sete al\n"
-    "  movsd xmm11, qword ptr [rip + G + " GAS(GA_G_CUR_COLORS) "]\n  movsd xmm1, qword ptr [rip + G + " GAS(GA_G_CUR_COLORS) " + 0x10]\n"
-    "  movd xmm0, eax\n  pshufd xmm0, xmm0, 0x50\n  pslld xmm0, 0x1f\n  blendvps xmm11, xmm1, xmm0\n"
-    "  mov rax, rdi\n  lea rcx, [rip + G + " GAS(GA_G_CUR_COLORS) " + 0x18]\n  cmove rax, rcx\n  movss xmm7, dword ptr [rax]\n"
-    "  mov rax, r13\n  cmove rax, rbp\n  movss xmm10, dword ptr [rax]\n"
-    "  movd ecx, xmm6\n  pextrd eax, xmm6, 1\n"
+    "  movq xmm8, qword ptr [r15 - 0xc]\n  movss xmm7, dword ptr [r15 - 4]\n  xor eax, eax\n  cmp byte ptr [r15], 0\n  sete al\n"
+    "  movsd xmm12, qword ptr [rip + G + " GAS(GA_G_CUR_COLORS) "]\n  movsd xmm1, qword ptr [rip + G + " GAS(GA_G_CUR_COLORS) " + 0x10]\n"
+    "  movd xmm0, eax\n  pshufd xmm0, xmm0, 0x50\n  pslld xmm0, 0x1f\n  blendvps xmm12, xmm1, xmm0\n"
+    "  mov rax, rdi\n  lea rcx, [rip + G + " GAS(GA_G_CUR_COLORS) " + 0x18]\n  cmove rax, rcx\n  movss xmm6, dword ptr [rax]\n"
+    "  mov rax, r13\n  cmove rax, rbp\n  movss xmm11, dword ptr [rax]\n"
+    "  movd ecx, xmm8\n  pextrd eax, xmm8, 1\n"
     ".globl fake_ping_site\nfake_ping_site:\n"
     "  shl rax, 0x20\n  or rcx, rax\n"
     "  lea rax, [r12 + r12*2]\n  shl rax, 3\n  lea rdx, [rip + ring_log]\n  add rdx, rax\n"
-    "  movlps qword ptr [rdx], xmm11\n  movss dword ptr [rdx+8], xmm7\n  movss dword ptr [rdx+12], xmm10\n  mov qword ptr [rdx+16], rcx\n"
+    "  movlps qword ptr [rdx], xmm12\n  movss dword ptr [rdx+8], xmm6\n  movss dword ptr [rdx+12], xmm11\n  mov qword ptr [rdx+16], rcx\n"
     "  inc r12\n  add r15, 0x10\n  cmp r12, qword ptr [rip + G + " GAS(GA_G_PING_COUNT) "]\n  jl 1b\n"
     "2:\n"
-    "  movaps xmm6, [rsp+0x00]\n  movaps xmm7, [rsp+0x10]\n  movaps xmm10, [rsp+0x20]\n  movaps xmm11, [rsp+0x30]\n"
-    "  add rsp, 0x48\n  pop r15\n  pop r14\n  pop r13\n  pop r12\n  pop rbp\n  pop rdi\n  pop rsi\n  pop rbx\n  ret\n"
+    "  movaps xmm6, [rsp+0x00]\n  movaps xmm7, [rsp+0x10]\n  movaps xmm8, [rsp+0x20]\n  movaps xmm11, [rsp+0x30]\n  movaps xmm12, [rsp+0x40]\n"
+    "  add rsp, 0x58\n  pop r15\n  pop r14\n  pop r13\n  pop r12\n  pop rbp\n  pop rdi\n  pop rsi\n  pop rbx\n  ret\n"
     ".att_syntax\n"
 );
 typedef struct { float x, y, age; uint8_t flag, pad[3]; } PE;
@@ -213,7 +213,7 @@ static void ping_tests(void) {
     set_cols(); PCNT = 0;
     // 5) failure injection: direct calls of the hook with a crafted context
     { g_role = ROLE_GUEST; g_idxv = 3; PCNT = 2; game_insert(0, 0, 0); PCNT = 1; unsigned char *cx = g_cur_ctx[4]; memset(cx, 0, 384); uint64_t b0 = (uint64_t)(uintptr_t)(G + CUR_RVA_PINGS) + 12;
-      float *x11 = (float *)(cx + 128 + 16 * 11), *x7 = (float *)(cx + 128 + 16 * 7), *x10 = (float *)(cx + 128 + 16 * 10);
+      float *x11 = (float *)(cx + 128 + 16 * 12), *x7 = (float *)(cx + 128 + 16 * 6), *x10 = (float *)(cx + 128 + 16 * 11);
       // a) registers do not hold the configured colour -> nothing changed, feature off
       memcpy(x11, (float *)(G + CUR_RVA_COL) + 4, 8); x11[0] += 0.01f; x7[0] = cellf(6); x10[0] = cellf(7); *(uint64_t *)(cx + 120) = b0; float keep[4] = { x11[0], x11[1], x7[0], x10[0] };
       InterlockedExchange(&g_cur_state, 1); cur_c_ping(cx); CHECK(g_cur_state == 2 && x11[0] == keep[0] && x11[1] == keep[1] && x7[0] == keep[2] && x10[0] == keep[3], "register mismatch: feature off, registers untouched");

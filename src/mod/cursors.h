@@ -258,7 +258,7 @@ static int cur_ping_who(int flag, const uint8_t pad[3], int i_am_guest, int my_i
     if (flag == 0 && i_am_guest && my_idx >= 2 && my_idx < CUR_P) return my_idx;
     return -1;
 }
-// The game loaded, for this entry, xmm11 = {R,G,0,0}, xmm7 = {B,..}, xmm10 = {A,..} from the host cells (flag != 0) or the guest cells. Check exactly that, then replace the colour by
+// The game loaded, for this entry, xmm12 = {R,G,0,0}, xmm6 = {B,..}, xmm11 = {A,..} (parameters x11 / x7 / x10 = R,G / B / A, named after the older build) from the host cells (flag != 0) or the guest cells. Check exactly that, then replace the colour by
 // player `who`'s. Returns 1 = replaced, 0 = the registers did not hold what the code analysis says (nothing is changed).
 static int cur_ping_apply(int who, int flag, const float host[4], const float guest[4], float x11[4], float x7[4], float x10[4]) {
     const float *sel = flag ? host : guest;

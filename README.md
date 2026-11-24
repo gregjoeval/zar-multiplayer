@@ -72,8 +72,8 @@ The result is `dbghelp.dll` and `zar-multiplayer.dll` in `out\build`: the **rele
 
 ```
 dbghelp.dll          ADD0C1114B48340D71A1CB4218120A6B9FC7ECF79ED74DFFD88C2EA870D8AE57   (both builds)
-zar-multiplayer.dll  AD3BA52D59CF4FD713B508C5B93974AECE8BAA9F8C905A93F83754709FB3EA0C   (release, out\build)
-zar-multiplayer.dll  E5C4182B198C4C01018E488CF1B0E278AE23A4976B4567FFE1D335C927834564   (development, out\build-dev)
+zar-multiplayer.dll  DEFCE63E3216C5B216D4C8F5CCF963CAEF6CE3495EF056E1ED645ACB15C19C9B   (release, out\build)
+zar-multiplayer.dll  AF876E75708DB48450D703760ADE6002B766CF8F495FC92C7D23EFD21D76009F   (development, out\build-dev)
 ```
 
 Paths: the scripts look for the tools in the folder named by the environment variable `ZAR_TOOLS` (default `<repo>\tools`) and for a copy of the game folder in `ZAR_GAME_COPY` (default `<repo>\game-copy`). Always use a copy of the game for development, never your Steam install.
