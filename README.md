@@ -57,6 +57,7 @@ Read before you host or join.
 | `retarget\` | tool for re-finding addresses after a game update, with its inventory and tests |
 | `docs\` | `steam-mode.md`, `TODO.md`; `history\` holds earlier stages' design notes |
 | `scripts\get-tools.ps1` | downloads build tools, each checked against a pinned SHA-256 |
+| `scripts\release.ps1` | builds and checks the player zip; with `-Draft` or `-Publish` creates the GitHub release. Notes come from `docs\releases\v<version>.md` |
 
 Git-ignored: `tools\`, `game-copy\`, `out\`, `dist\`, `logs\`, `capture\`, `gc\` and all built files.
 
